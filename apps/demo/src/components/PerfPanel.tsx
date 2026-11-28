@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { COLORS } from '../theme.js';
 import { EMPTY_SNAPSHOT, type PerfEntry, type PerfSnapshot } from '../world/perf.js';
 import type { World } from '../world/world.js';
+import { CollapseHeader } from './CollapseHeader.js';
 
 interface PerfPanelProps {
   world: World;
@@ -37,15 +38,20 @@ function budgetColor(ms: number): string {
   return ms <= BUDGET_MS ? COLORS.perfWarn : COLORS.perfBad;
 }
 
-/**
- * Live timing readout for the playground: frame budget, the phases the
- * simulation spends it in, and the size of the structures behind them.
- *
- * Grid rebuild and route planning run on the 10 Hz planning tick, not
- * every frame — their "/s" column says how often they actually ran, which is
- * what makes their millisecond cost comparable to the per-frame phases.
- */
 export function PerfPanel({ world }: PerfPanelProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section
+      aria-label="Performance"
+      className={`flex flex-col gap-1 rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm${open ? ' w-56' : ''}`}
+    >
+      <CollapseHeader title="PERFORMANCE" subject="performance" open={open} onToggle={() => setOpen(!open)} />
+      {open && <PerfContent world={world} />}
+    </section>
+  );
+}
+
+function PerfContent({ world }: PerfPanelProps) {
   const [snapshot, setSnapshot] = useState<PerfSnapshot>(EMPTY_SNAPSHOT);
 
   useEffect(() => {
@@ -59,12 +65,7 @@ export function PerfPanel({ world }: PerfPanelProps) {
   const fps = Math.round(snapshot.fps);
 
   return (
-    <div
-      className="absolute top-3.5 left-3.5 w-56 rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm"
-      aria-live="off"
-    >
-      <div className="mb-2 border-b border-divider pb-1 tracking-[0.08em] text-[10px] text-section">PERFORMANCE</div>
-
+    <div aria-live="off">
       <div className="flex items-baseline justify-between">
         <span className="text-lg leading-none text-fg" style={{ color: budgetColor(snapshot.frame.avg) }}>
           {fps}
