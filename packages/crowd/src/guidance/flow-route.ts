@@ -9,6 +9,7 @@ import {
   type TileDelta,
 } from '@leptoquark1/openage-pfadfinder';
 import type { CrowdContext } from '../context.js';
+import { nonNegative, positive } from '../options.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './types.js';
@@ -16,7 +17,12 @@ import { type GuidanceProvider, GuidanceStatus, Invalidation } from './types.js'
 export interface FlowRouteGuidanceOptions {
   /** Routes planned per tick at most; replanning `UNSAFE` routes does not count. Default 8. */
   readonly maxPlansPerTick?: number;
-  /** Cells followed ahead along the flow to aim at, while in straight sight. Default 3. */
+  /**
+   * Cells followed ahead along the flow to aim at the furthest one in
+   * straight sight (an integer, at least 1). The flow fields of transit
+   * sectors lead to their exit portal cell by cell, as a staircase along the
+   * sector borders; looking far ahead lets agents cut across it. Default 24.
+   */
   readonly lookahead?: number;
   /** Agents slow down linearly within this distance of their goal (cells). Default 1.5. */
   readonly slowRadius?: number;
@@ -37,6 +43,7 @@ interface RouteRecord {
   readonly versions: readonly number[];
   status: number;
   lastUsed: number;
+  readonly aims: Map<number, number>;
 }
 
 interface AgentGuide {
@@ -62,22 +69,23 @@ interface AgentGuide {
  * budget replans them; unsafe ones are dropped and their agents replan at
  * once, outside the budget.
  *
- * The preferred velocity aims at the cell the flow leads to, or up to
- * `lookahead` cells further while the straight line there is clear, and
+ * The preferred velocity aims at the furthest cell up to `lookahead` cells
+ * along the flow that is in straight sight (at least the next one), and
  * slows down near the goal.
  */
 export class FlowRouteGuidance implements GuidanceProvider {
   private readonly pathfinder: Pathfinder;
   private readonly gridId: GridId;
   private readonly grid: Grid;
-  private readonly maxPlansPerTick: number;
-  private readonly lookahead: number;
-  private readonly slowRadius: number;
-  private readonly retryInterval: number;
-  private readonly routeTtl: number;
+  private maxPlansPerTick = 8;
+  private lookahead = 24;
+  private slowRadius = 1.5;
+  private retryInterval = 20;
+  private routeTtl = 200;
 
   private readonly routes = new Map<number, RouteRecord[]>();
   private readonly guides = new Map<AgentId, AgentGuide>();
+  private readonly groupSlots = new Map<number, number>();
   private readonly staleAt = new Map<SectorId, number>();
   private readonly unsafeAt = new Map<SectorId, number>();
   private epoch = 0;
@@ -93,11 +101,42 @@ export class FlowRouteGuidance implements GuidanceProvider {
     this.pathfinder = pathfinder;
     this.gridId = gridId;
     this.grid = grid;
-    this.maxPlansPerTick = options.maxPlansPerTick ?? 8;
-    this.lookahead = Math.max(1, options.lookahead ?? 3);
-    this.slowRadius = options.slowRadius ?? 1.5;
-    this.retryInterval = options.retryInterval ?? 20;
-    this.routeTtl = options.routeTtl ?? 200;
+    this.configure(options);
+  }
+
+  /** Change options while the simulation runs; omitted ones keep their value. */
+  configure(options: FlowRouteGuidanceOptions): void {
+    const maxPlansPerTick = nonNegative('maxPlansPerTick', options.maxPlansPerTick ?? this.maxPlansPerTick);
+    const lookahead = positive('lookahead', options.lookahead ?? this.lookahead);
+    if (!Number.isInteger(lookahead)) {
+      throw new RangeError(`lookahead must be an integer, got ${lookahead}`);
+    }
+    const slowRadius = nonNegative('slowRadius', options.slowRadius ?? this.slowRadius);
+    const retryInterval = nonNegative('retryInterval', options.retryInterval ?? this.retryInterval);
+    const routeTtl = nonNegative('routeTtl', options.routeTtl ?? this.routeTtl);
+    if (lookahead !== this.lookahead) {
+      for (const list of this.routes.values()) {
+        for (const rec of list) {
+          rec.aims.clear();
+        }
+      }
+    }
+    this.maxPlansPerTick = maxPlansPerTick;
+    this.lookahead = lookahead;
+    this.slowRadius = slowRadius;
+    this.retryInterval = retryInterval;
+    this.routeTtl = routeTtl;
+  }
+
+  /** Current options. */
+  get options(): Required<FlowRouteGuidanceOptions> {
+    return {
+      maxPlansPerTick: this.maxPlansPerTick,
+      lookahead: this.lookahead,
+      slowRadius: this.slowRadius,
+      retryInterval: this.retryInterval,
+      routeTtl: this.routeTtl,
+    };
   }
 
   /** Routes planned so far (for tests and statistics). */
@@ -191,18 +230,15 @@ export class FlowRouteGuidance implements GuidanceProvider {
     }
     rec.lastUsed = this.tick;
 
-    let next = rec.route.next(ne, se)!;
-    let aimNe = next.ne;
-    let aimSe = next.se;
-    for (let k = 1; k < this.lookahead && !(aimNe === goalNe && aimSe === goalSe); k++) {
-      const further = rec.route.next(next.ne, next.se);
-      if (!further || !isLineWalkable(this.grid, ne, se, further.ne, further.se)) {
-        break;
-      }
-      next = further;
-      aimNe = further.ne;
-      aimSe = further.se;
+    const width = nav.width;
+    const cell = ne + se * width;
+    let aimCell = rec.aims.get(cell);
+    if (aimCell === undefined) {
+      aimCell = this.aimAlong(rec.route, ne, se, goalNe, goalSe, width);
+      rec.aims.set(cell, aimCell);
     }
+    const aimNe = aimCell % width;
+    const aimSe = (aimCell - aimNe) / width;
     this.aim(x, y, aimNe, aimSe, goalNe, goalSe, maxSpeed, out);
     return GuidanceStatus.OK;
   }
@@ -233,6 +269,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
   dispose(): void {
     this.routes.clear();
     this.guides.clear();
+    this.groupSlots.clear();
     this.staleAt.clear();
     this.unsafeAt.clear();
   }
@@ -303,6 +340,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
       versions: costFields.map(cf => cf.getVersion()),
       status: FRESH,
       lastUsed: this.tick,
+      aims: new Map(),
     };
     const list = this.routes.get(key);
     if (list) {
@@ -334,6 +372,46 @@ export class FlowRouteGuidance implements GuidanceProvider {
     return this.grid.getSector(sectorId)?.getCostField().getVersion();
   }
 
+  private aimAlong(route: FlowRoute, ne: number, se: number, goalNe: number, goalSe: number, width: number): number {
+    const next = route.next(ne, se)!;
+    let aimNe = next.ne;
+    let aimSe = next.se;
+    let curNe = next.ne;
+    let curSe = next.se;
+    let dirNe = curNe - ne;
+    let dirSe = curSe - se;
+    let ahead = 1;
+    let blocked = false;
+    while (ahead < this.lookahead && !(curNe === goalNe && curSe === goalSe)) {
+      const further = route.next(curNe, curSe);
+      if (!further) {
+        break;
+      }
+      const dNe = further.ne - curNe;
+      const dSe = further.se - curSe;
+      if (dNe !== dirNe || dSe !== dirSe) {
+        if (!(curNe === aimNe && curSe === aimSe)) {
+          if (!isLineWalkable(this.grid, ne, se, curNe, curSe)) {
+            blocked = true;
+            break;
+          }
+          aimNe = curNe;
+          aimSe = curSe;
+        }
+        dirNe = dNe;
+        dirSe = dSe;
+      }
+      curNe = further.ne;
+      curSe = further.se;
+      ahead++;
+    }
+    if (!blocked && !(curNe === aimNe && curSe === aimSe) && isLineWalkable(this.grid, ne, se, curNe, curSe)) {
+      aimNe = curNe;
+      aimSe = curSe;
+    }
+    return aimNe + aimSe * width;
+  }
+
   private aim(
     x: number,
     y: number,
@@ -359,6 +437,11 @@ export class FlowRouteGuidance implements GuidanceProvider {
   }
 
   private keyOf(group: number, ne: number, se: number, width: number, height: number): number {
-    return (group * height + se) * width + ne;
+    let slot = this.groupSlots.get(group);
+    if (slot === undefined) {
+      slot = this.groupSlots.size;
+      this.groupSlots.set(group, slot);
+    }
+    return (slot * height + se) * width + ne;
   }
 }
