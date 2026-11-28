@@ -1,3 +1,4 @@
+import { GripHorizontal } from 'lucide-react';
 import { useCallback, useId, useState } from 'react';
 import {
   CROWD_SETTING_RANGES,
@@ -7,6 +8,7 @@ import {
   type SideSetting,
 } from '../world/crowd.js';
 import type { World } from '../world/world.js';
+import { useDraggable } from './useDraggable.js';
 
 interface CrowdPanelProps {
   world: World;
@@ -15,10 +17,12 @@ interface CrowdPanelProps {
 /**
  * HUD for the crowd parameters: side rule, guidance, avoidance, personal
  * space, replan interval and congestion. Changes go straight to the world,
- * which applies them to the running simulation.
+ * which applies them to the running simulation. Always shown in the crowd
+ * scene; dragged by its title.
  */
 export function CrowdPanel({ world }: CrowdPanelProps) {
   const [settings, setSettings] = useState<CrowdSettings>(() => world.getCrowdSettings());
+  const { panelRef, position, onDragStart } = useDraggable();
 
   const update = useCallback(
     (patch: Partial<CrowdSettings>) => {
@@ -30,11 +34,23 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
 
   return (
     <section
+      ref={panelRef}
       aria-label="Crowd settings"
-      className="absolute top-16 right-3.5 flex w-64 flex-col gap-2.5 rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm"
+      // right edge, vertically centered, until dragged elsewhere
+      className={`absolute flex max-h-[calc(100%-1.75rem)] w-64 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm scrollbar-subtle ${
+        position ? '' : 'top-1/2 right-3.5 -translate-y-1/2'
+      }`}
+      style={position ? { left: position.x, top: position.y } : undefined}
     >
-      <div className="flex items-center justify-between border-b border-divider pb-1">
-        <span className="tracking-[0.08em] text-[10px] text-section">CROWD</span>
+      <div className="flex items-center justify-between gap-2 border-b border-divider pb-1">
+        <div
+          onPointerDown={onDragStart}
+          className="flex flex-1 cursor-grab touch-none items-center justify-between tracking-[0.08em] text-[10px] text-section select-none active:cursor-grabbing"
+          title="Drag to move"
+        >
+          CROWD
+          <GripHorizontal size={13} />
+        </div>
         <button
           type="button"
           className="rounded px-1 text-[10px] text-muted hover:text-fg"
@@ -62,6 +78,14 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
           { value: 'path', label: 'Single path' },
         ]}
         onChange={guidance => update({ guidance })}
+      />
+      <Slider
+        label="Route look-ahead"
+        value={settings.routeLookahead}
+        range={CROWD_SETTING_RANGES.routeLookahead}
+        format={v => `${v} cells`}
+        disabled={settings.guidance !== 'flow'}
+        onChange={routeLookahead => update({ routeLookahead })}
       />
 
       <Slider

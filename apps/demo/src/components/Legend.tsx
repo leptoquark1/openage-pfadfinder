@@ -1,6 +1,8 @@
 import { type LucideIcon, MouseLeft, MouseRight } from 'lucide-react';
+import { useState } from 'react';
 import { COLORS, TERRAIN_COLORS } from '../theme.js';
 import { TERRAINS } from '../world/terrain.js';
+import { CollapseHeader } from './CollapseHeader.js';
 
 const ACTIONS: { label: string; icon: LucideIcon }[] = [
   { icon: MouseLeft, label: 'Place Object' },
@@ -26,9 +28,23 @@ function LegendSectionTitle({ label }: { label: string }) {
   );
 }
 
+/** The HUD legend, bottom right beside the performance panel; collapsed to its title by default. */
 export function Legend() {
+  const [open, setOpen] = useState(false);
   return (
-    <div className="absolute bottom-3.5 right-3.5 flex flex-col gap-1 rounded-lg border border-border bg-panel/85 px-3 py-2 backdrop-blur-sm text-[11px] text-muted font-mono max-w-96">
+    <section
+      aria-label="Legend"
+      className="flex flex-col gap-1 rounded-lg border border-border bg-panel/85 px-3 py-2 backdrop-blur-sm text-[11px] text-muted font-mono max-w-96"
+    >
+      <CollapseHeader title="LEGEND" subject="legend" open={open} onToggle={() => setOpen(!open)} />
+      {open && <LegendContent />}
+    </section>
+  );
+}
+
+function LegendContent() {
+  return (
+    <>
       <LegendSectionTitle label="Actions" />
 
       <div className="flex flex-row gap-3.5">
@@ -80,6 +96,6 @@ export function Legend() {
           </div>
         ))}
       </div>
-    </div>
+    </>
   );
 }

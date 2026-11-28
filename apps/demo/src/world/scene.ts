@@ -57,6 +57,8 @@ const MEDIUM_GROUP = 30;
 const CORNER_INSET = 2;
 /** All remaining mobs must be stuck this long (simulated seconds) before a run counts as stuck. */
 const STUCK_GRACE = 2;
+/** Quiet time (ms) after the last placement change before a run restarts, so a dragged slider restarts once. */
+export const RESTART_DEBOUNCE_MS = 300;
 /** Mob offsets within a spawn cell (px from its center): four mobs per cell. */
 const CELL_SLOTS: readonly [number, number][] = [
   [-8, -8],
@@ -93,10 +95,12 @@ export class CrowdScene extends World {
   private simTime = 0;
   private speed = 1;
   private stuckSince: number | null = null;
+  /** Frame time of the latest `step()`, for the restart debounce. */
+  private nowMs = 0;
+  /** Frame time at which a placement change restarts the run, null for none. */
+  private restartAt: number | null = null;
   private viewCols = 0;
   private viewRows = 0;
-  /** What the mobs were placed from at the last setup: group id → its placement settings. */
-  private placedFrom = new Map<number, string>();
 
   // --- groups ---
 
@@ -150,37 +154,42 @@ export class CrowdScene extends World {
       delay: 0,
     });
     this.selected = id;
-    this.afterGroupEdit();
+    this.afterPlacementEdit();
     return id;
   }
 
   removeGroup(id: number): void {
     this.groups = this.groups.filter(g => g.id !== id);
-    this.dropMobs(m => m.group === id);
-    this.placedFrom.delete(id); // gone at once, nothing left to apply
+    this.dropMobs(m => m.group === id); // gone at once, the others walk on
     if (this.selected === id) {
       this.selected = this.groups[0]?.id ?? -1;
     }
-    this.afterGroupEdit();
+    if (this.phase === 'setup') {
+      this.placeMobs();
+    }
   }
 
   /**
-   * Change a group's settings; numbers are clamped into their ranges. Before
-   * the start the mobs are placed again; during a run size, start, speed and
-   * delay apply from the next restart (`hasPendingChanges()`), a new goal
-   * and the name at once.
+   * Change a group's settings; numbers are clamped into their ranges. Size,
+   * start, speed and delay take effect at once: in the setup the mobs are
+   * placed again; otherwise the scene restarts with them, once the changes
+   * have paused for `RESTART_DEBOUNCE_MS`. A new goal and the name apply
+   * without that, also during a run.
    */
   updateGroup(id: number, patch: Partial<GroupConfig>): void {
     const group = this.groups.find(g => g.id === id);
     if (!group) {
       return;
     }
-    const prevGoal = group.config.goal;
+    const prev = group.config;
     group.config = clampGroup({ ...group.config, ...patch });
-    if (group.released && (prevGoal.ne !== group.config.goal.ne || prevGoal.se !== group.config.goal.se)) {
+    if (placementKey(prev) !== placementKey(group.config)) {
+      this.afterPlacementEdit();
+      return;
+    }
+    if (group.released && (prev.goal.ne !== group.config.goal.ne || prev.goal.se !== group.config.goal.se)) {
       this.resendGroup(group);
     }
-    this.afterGroupEdit();
   }
 
   /** The Start tool: move the selected group's start to the clicked cell. */
@@ -304,19 +313,9 @@ export class CrowdScene extends World {
     this.start();
   }
 
-  /**
-   * True when groups were added or their size, start, speed or delay changed
-   * since the mobs were placed: a restart applies them.
-   */
-  hasPendingChanges(): boolean {
-    if (this.phase === 'setup') {
-      return false;
-    }
-    return this.groups.some(g => this.placedFrom.get(g.id) !== placementKey(g.config));
-  }
-
   /** Back to the start positions, waiting for `start()`. */
   toSetup(): void {
+    this.restartAt = null;
     this.phase = 'setup';
     this.endReason = null;
     this.simTime = 0;
@@ -328,7 +327,7 @@ export class CrowdScene extends World {
     this.placeMobs();
   }
 
-  /** One line for the status badge. */
+  /** One line on the run, for the simulation panel. */
   statusText(): string {
     const groups = this.getGroups();
     const total = groups.reduce((n, g) => n + g.total, 0);
@@ -349,6 +348,10 @@ export class CrowdScene extends World {
   }
 
   override step(dtMs: number, nowMs: number): void {
+    this.nowMs = nowMs;
+    if (this.restartAt !== null && nowMs >= this.restartAt) {
+      this.restart();
+    }
     this.paused = this.phase !== 'running';
     this.timeScale = this.speed;
     super.step(dtMs, nowMs);
@@ -407,16 +410,21 @@ export class CrowdScene extends World {
     return id;
   }
 
-  private afterGroupEdit(): void {
+  /**
+   * The mobs' placement changed: placed again at once in the setup; any
+   * other phase restarts with it, debounced (each change pushes it back).
+   */
+  private afterPlacementEdit(): void {
     if (this.phase === 'setup') {
       this.placeMobs();
+      return;
     }
+    this.restartAt = this.nowMs + RESTART_DEBOUNCE_MS;
   }
 
   /** Every group's mobs around its start: four per free cell, nearest cells first. */
   private placeMobs(): void {
     this.dropMobs(() => true);
-    this.placedFrom = new Map(this.groups.map(g => [g.id, placementKey(g.config)]));
     const taken = new Set<number>();
     for (const group of this.groups) {
       const cells = this.spawnCells(group.config.start, Math.ceil(group.config.count / CELL_SLOTS.length), taken);
@@ -557,7 +565,7 @@ export class CrowdScene extends World {
   }
 }
 
-/** The settings mobs are placed from; a change to them needs a restart during a run. */
+/** The settings mobs are placed from; a change to them places the mobs again. */
 function placementKey(config: GroupConfig): string {
   const { count, start, speed, speedVariance, delay } = config;
   return JSON.stringify([count, start.ne, start.se, speed, speedVariance, delay]);

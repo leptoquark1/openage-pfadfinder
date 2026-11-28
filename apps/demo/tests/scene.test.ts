@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CrowdScene, GROUP_RANGES } from '../src/world/scene.js';
+import { CrowdScene, GROUP_RANGES, RESTART_DEBOUNCE_MS } from '../src/world/scene.js';
 import { CELL_SIZE } from '../src/world/world.js';
 
 const px = (cell: number) => cell * CELL_SIZE + CELL_SIZE / 2;
@@ -179,29 +179,44 @@ describe('CrowdScene', () => {
     expect(s.getMobs().some(m => m.group === added)).toBe(false);
   });
 
-  it('reports changes that wait for a restart, and applies them with it', () => {
+  it('restarts with changed size, start, speed and delay, once the changes pause', () => {
     const s = scene();
     const [a, b] = s.getGroups();
     s.updateGroup(a!.id, { count: 10 });
-    expect(s.hasPendingChanges()).toBe(false); // before the start: placed at once
+    expect(s.getGroups().find(g => g.id === a!.id)!.total).toBe(10); // in the setup: placed at once
     s.start();
-    run(s, 10);
-    s.updateGroup(a!.id, { name: 'Renamed', goal: { ne: 20, se: 2 } });
-    expect(s.hasPendingChanges()).toBe(false); // name and goal apply at once
-    s.updateGroup(a!.id, { count: 12 });
-    expect(s.hasPendingChanges()).toBe(true);
-    s.updateGroup(a!.id, { count: 10 });
-    expect(s.hasPendingChanges()).toBe(false); // back to what was placed
-    s.updateGroup(b!.id, { delay: 3 });
-    expect(s.hasPendingChanges()).toBe(true);
-    s.restart();
-    expect(s.hasPendingChanges()).toBe(false);
-    expect(s.getGroups().find(g => g.id === a!.id)!.total).toBe(10);
+    run(s, 30); // frames at 1000 … 1464 ms
 
-    s.addGroup(); // no mobs until the restart
-    expect(s.hasPendingChanges()).toBe(true);
-    s.removeGroup(s.getSelectedGroup()); // gone at once
-    expect(s.hasPendingChanges()).toBe(false);
+    s.updateGroup(a!.id, { name: 'Renamed', goal: { ne: 20, se: 2 } });
+    run(s, 30, undefined, 1480);
+    expect(s.getSimTime()).toBeGreaterThan(0.6); // name and goal: no restart
+
+    // a dragged slider: one change per frame, restarted once they pause
+    for (const count of [11, 12, 13]) {
+      s.updateGroup(a!.id, { count });
+      run(s, 1, undefined, 2000 + count * 16);
+    }
+    expect(s.getGroups().find(g => g.id === a!.id)!.total).toBe(10); // still the old run
+    run(s, 1, undefined, 2208 + RESTART_DEBOUNCE_MS);
+    expect(s.getPhase()).toBe('running'); // restarted, not paused
+    expect(s.getSimTime()).toBeLessThan(0.1);
+    expect(s.getGroups().find(g => g.id === a!.id)!.total).toBe(13);
+
+    s.pause();
+    s.updateGroup(b!.id, { delay: 3 }); // paused too: restarts and runs
+    run(s, 1, undefined, 3000);
+    run(s, 1, undefined, 3000 + RESTART_DEBOUNCE_MS);
+    expect(s.getPhase()).toBe('running');
+
+    const id = s.addGroup(); // a new group restarts the run as well
+    run(s, 1, undefined, 4000);
+    run(s, 1, undefined, 4000 + RESTART_DEBOUNCE_MS);
+    expect(s.getGroups().find(g => g.id === id)!.total).toBeGreaterThan(0);
+    run(s, 10, undefined, 5000);
+    s.removeGroup(id); // gone at once, the others walk on
+    run(s, 1, undefined, 6000);
+    expect(s.getSimTime()).toBeGreaterThan(0.1);
+    expect(s.getGroups().some(g => g.id === id)).toBe(false);
   });
 
   it('changes a goal during the run at once', () => {

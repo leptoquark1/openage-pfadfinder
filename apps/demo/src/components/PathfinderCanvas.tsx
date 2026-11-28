@@ -24,20 +24,30 @@ import { terrainByCost } from '../world/terrain.js';
 import { Legend } from './Legend.js';
 import { CrowdPanel } from './CrowdPanel.js';
 import { PerfPanel } from './PerfPanel.js';
-import { RepoLink } from './RepoLink.js';
 import { ScenePanel } from './ScenePanel.js';
-import { StatusBadge } from './StatusBadge.js';
+import { FooterBar } from './FooterBar.js';
+import { PaintPanel } from './PaintPanel.js';
+import { type Scene, SceneSwitch } from './SceneSwitch.js';
 import { TitleBar } from './TitleBar.js';
+import { ViewPanel } from './ViewPanel.js';
 
 interface PathfinderCanvasProps {
   world: World;
+  scene: Scene;
+  onScene: (scene: Scene) => void;
   mode: Mode;
+  onMode: (mode: Mode) => void;
+  mazeActive: boolean;
+  onToggleLabyrinth: () => void;
+  onScatterWalls: () => void;
+  /** Why scatter is disabled, null while it can be used. */
+  scatterHint: string | null;
+  onReset: () => void;
   showFlow: boolean;
+  onShowFlow: (show: boolean) => void;
   showTraces: boolean;
-  showPerf: boolean;
-  showCrowd: boolean;
-  showLegend: boolean;
-  /** Hint line for the status badge, derived from the latest stats. */
+  onShowTraces: (show: boolean) => void;
+  /** Hint line of the view panel, derived from the latest stats. */
   status: string;
   onStats: (stats: WorldStats) => void;
   /** Called once the target has actually been placed. */
@@ -71,12 +81,19 @@ function isPaintMode(mode: Mode): boolean {
 
 export function PathfinderCanvas({
   world,
+  scene,
+  onScene,
   mode,
+  onMode,
+  mazeActive,
+  onToggleLabyrinth,
+  onScatterWalls,
+  scatterHint,
+  onReset,
   showFlow,
+  onShowFlow,
   showTraces,
-  showPerf,
-  showCrowd,
-  showLegend,
+  onShowTraces,
   status,
   onStats,
   onTargetPlaced,
@@ -302,18 +319,31 @@ export function PathfinderCanvas({
     <div ref={containerRef} className="relative min-w-0 flex-1">
       <canvas ref={canvasRef} className="block cursor-none touch-none" />
       <TitleBar />
-      <StatusBadge
+      <SceneSwitch scene={scene} onScene={onScene} />
+      <PaintPanel
+        scene={scene}
+        onReset={onReset}
         mode={mode}
+        onMode={onMode}
+        mazeActive={mazeActive}
+        onToggleLabyrinth={onToggleLabyrinth}
+        onScatterWalls={onScatterWalls}
+        scatterHint={scatterHint}
+      />
+      <ViewPanel
+        showFlow={showFlow}
+        onShowFlow={onShowFlow}
+        showTraces={showTraces}
+        onShowTraces={onShowTraces}
         status={status}
-        {...(world instanceof CrowdScene && mode === 'target' ? { modeLabel: 'Goal' } : {})}
       />
       {world instanceof CrowdScene && <ScenePanel scene={world} />}
-      {showPerf && (
-        <PerfPanel world={world} {...(world instanceof CrowdScene ? { position: 'bottom-16 left-3.5' } : {})} />
-      )}
-      {showCrowd && <CrowdPanel world={world} />}
-      {showLegend && <Legend />}
-      <RepoLink />
+      {world instanceof CrowdScene && <CrowdPanel world={world} />}
+      <div className="absolute right-3.5 bottom-3.5 flex items-end gap-2">
+        <PerfPanel world={world} />
+        <Legend />
+      </div>
+      <FooterBar />
     </div>
   );
 }
