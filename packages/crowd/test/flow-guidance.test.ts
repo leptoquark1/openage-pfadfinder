@@ -195,4 +195,69 @@ describe('FlowRouteGuidance', () => {
     expect(guidance.getPlanCount()).toBe(2);
     expect(guidance.getRoute(a)).not.toBe(guidance.getRoute(b));
   });
+
+  it('cuts across the staircase of the transit sectors by looking far ahead', () => {
+    // corner to corner over seven sectors: the flow leads along the sector
+    // borders, as a staircase; the line of sight ahead straightens it
+    const walk = (lookahead: number) => {
+      const world = openWorld(40, 24);
+      const guidance = new FlowRouteGuidance(world.pathfinder, 0, { lookahead });
+      const sim = simulation(world, { guidance, preferredModifiers: [] });
+      const id = sim.addAgent({ position: { x: 2.5, y: 2.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 37, se: 21 } });
+      let length = 0;
+      let prev = sim.getPosition(id);
+      runUntil(
+        sim,
+        () => {
+          const p = sim.getPosition(id);
+          length += Math.hypot(p.x - prev.x, p.y - prev.y);
+          prev = p;
+          return sim.getState(id) === 'ARRIVED';
+        },
+        1000,
+      );
+      expect(sim.getState(id)).toBe('ARRIVED');
+      return length;
+    };
+    const straight = Math.hypot(35, 19);
+    expect(walk(3)).toBeGreaterThan(straight * 1.1);
+    expect(walk(24)).toBeLessThan(straight * 1.02);
+  });
+
+  it('changes its options live and validates them', () => {
+    const world = openWorld(16, 16);
+    const guidance = new FlowRouteGuidance(world.pathfinder, 0);
+    expect(guidance.options).toEqual({
+      maxPlansPerTick: 8,
+      lookahead: 24,
+      slowRadius: 1.5,
+      retryInterval: 20,
+      routeTtl: 200,
+    });
+    guidance.configure({ lookahead: 6 });
+    expect(guidance.options.lookahead).toBe(6);
+    expect(guidance.options.slowRadius).toBe(1.5); // kept
+    for (const lookahead of [0, -1, 2.5, Number.NaN, Infinity]) {
+      expect(() => guidance.configure({ lookahead, slowRadius: 3 })).toThrow(RangeError);
+    }
+    expect(guidance.options).toMatchObject({ lookahead: 6, slowRadius: 1.5 }); // nothing changed
+    expect(() => new FlowRouteGuidance(world.pathfinder, 0, { maxPlansPerTick: -1 })).toThrow(RangeError);
+  });
+
+  it('looks ahead as far as newly configured, also on routes in use', () => {
+    const world = openWorld(40, 24);
+    const guidance = new FlowRouteGuidance(world.pathfinder, 0);
+    const sim = simulation(world, { guidance, preferredModifiers: [], forces: [] });
+    const id = sim.addAgent({ position: { x: 2.5, y: 2.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 37, se: 21 } });
+    for (let t = 0; t < 20; t++) {
+      sim.step();
+    }
+    expect(sim.getVelocity(id).y).toBeGreaterThan(0.3); // heading diagonally, across the staircase
+    guidance.configure({ lookahead: 1 });
+    for (let t = 0; t < 20; t++) {
+      sim.step();
+    }
+    // cell by cell: east, out of the start sector (what is left decays with ξ)
+    expect(Math.abs(sim.getVelocity(id).y)).toBeLessThan(0.1);
+  });
 });
