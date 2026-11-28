@@ -35,7 +35,7 @@ function frame(dtSeconds: number) {
 }
 ```
 
-Strategies change while the simulation runs: `PowerLawAvoidance`, `Separation`, `SideRule`, `DensityCostModel` and `PathGuidance` have `configure(options)` (omitted options keep their value, invalid ones throw a `RangeError`) and an `options` getter. `addAgent()` takes an optional initial `velocity`, e.g. to carry agents over into a new simulation.
+Strategies change while the simulation runs: `FlowRouteGuidance`, `PathGuidance`, `PowerLawAvoidance`, `Separation`, `SideRule` and `DensityCostModel` have `configure(options)` (omitted options keep their value, invalid ones throw a `RangeError`) and an `options` getter. `addAgent()` takes an optional initial `velocity`, e.g. to carry agents over into a new simulation.
 
 More on the simulation: `plan()` plans routes without moving anyone (e.g. right after goals or terrain changed, to draw the routes before the next step), `setMaxSpeed()` changes an agent's top speed (e.g. by the terrain under it), `teleport()`, `removeAgent()`, `forEachNeighbor()`. `FlowRouteGuidance.getRoute(agent)` returns the route an agent follows, to draw it. The playground in [`apps/demo`](../../apps/demo/src/world/world.ts) is a complete consumer.
 
@@ -81,7 +81,7 @@ The side rule acts on the *preferred* velocity, before avoidance, so avoidance a
 | `stuckDistance` / `stuckTime` | 0.5 / 2 s | `STUCK` detection |
 | **`FlowRouteGuidance`** | | |
 | `maxPlansPerTick` | 8 | Route plans per tick (UNSAFE replans do not count) |
-| `lookahead` | 3 | Cells aimed ahead along the flow while the line is clear |
+| `lookahead` | 24 | Cells followed ahead along the flow; agents aim at the furthest one in straight sight. Transit-sector flow fields lead along the sector borders as a staircase, a long look-ahead cuts across it (1: cell by cell) |
 | `slowRadius` | 1.5 | Braking distance before the goal |
 | `retryInterval` / `routeTtl` | 20 / 200 ticks | Retry of unreachable goals / drop of unused routes |
 | **`PathGuidance`** | | |
