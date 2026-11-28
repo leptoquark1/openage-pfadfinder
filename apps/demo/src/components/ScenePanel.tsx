@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, GripHorizontal, Pause, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
-import { type PointerEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import {
   type CrowdGroup,
   type CrowdScene,
@@ -8,6 +8,7 @@ import {
   SCENE_SPEEDS,
   type ScenePhase,
 } from '../world/scene.js';
+import { useDraggable } from './useDraggable.js';
 
 interface ScenePanelProps {
   scene: CrowdScene;
@@ -23,7 +24,6 @@ interface Snapshot {
   readonly status: string;
   readonly groups: readonly CrowdGroup[];
   readonly selected: number;
-  readonly pending: boolean;
 }
 
 function snapshotOf(scene: CrowdScene): Snapshot {
@@ -34,7 +34,6 @@ function snapshotOf(scene: CrowdScene): Snapshot {
     status: scene.statusText(),
     groups: scene.getGroups(),
     selected: scene.getSelectedGroup(),
-    pending: scene.hasPendingChanges(),
   };
 }
 
@@ -46,7 +45,7 @@ function snapshotOf(scene: CrowdScene): Snapshot {
  */
 export function ScenePanel({ scene }: ScenePanelProps) {
   const [snap, setSnap] = useState<Snapshot>(() => snapshotOf(scene));
-  const [editorOpen, setEditorOpen] = useState(true);
+  const [editorOpen, setEditorOpen] = useState(false);
   const { panelRef, position, onDragStart } = useDraggable();
   const refresh = useCallback(() => setSnap(snapshotOf(scene)), [scene]);
 
@@ -105,19 +104,11 @@ export function ScenePanel({ scene }: ScenePanelProps) {
         <button
           type="button"
           onClick={act(() => scene.restart())}
-          className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 ${
-            snap.pending
-              ? 'border-secondary bg-secondary/15 text-secondary hover:bg-secondary/25'
-              : 'border-border hover:text-fg'
-          }`}
-          title={
-            snap.pending
-              ? 'Restart with the changed groups: size, start, speed and delay'
-              : 'Every group back to its start, then run again'
-          }
+          className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1.5 hover:text-fg"
+          title="Every group back to its start, then run again"
         >
           <RotateCcw size={14} />
-          {snap.pending ? 'Apply changes' : 'Restart'}
+          Restart
         </button>
       </div>
 
@@ -330,47 +321,4 @@ function Slider({
       />
     </div>
   );
-}
-
-/**
- * Drag a panel by a handle within its positioned parent. Until the first
- * drag the panel keeps its CSS position; then it sits at the dragged
- * place, kept inside the parent.
- */
-function useDraggable() {
-  const panelRef = useRef<HTMLElement>(null);
-  const [position, setPosition] = useState<{ x: number; y: number } | null>(null);
-
-  const onDragStart = useCallback((e: PointerEvent<HTMLElement>) => {
-    const panel = panelRef.current;
-    const parent = panel?.offsetParent;
-    if (!panel || !(parent instanceof HTMLElement) || e.button !== 0) {
-      return;
-    }
-    e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    const panelRect = panel.getBoundingClientRect();
-    const parentRect = parent.getBoundingClientRect();
-    const grabX = e.clientX - panelRect.left;
-    const grabY = e.clientY - panelRect.top;
-    const move = (ev: globalThis.PointerEvent) => {
-      const maxX = parentRect.width - panelRect.width;
-      const maxY = parentRect.height - panelRect.height;
-      setPosition({
-        x: Math.min(Math.max(0, ev.clientX - parentRect.left - grabX), Math.max(0, maxX)),
-        y: Math.min(Math.max(0, ev.clientY - parentRect.top - grabY), Math.max(0, maxY)),
-      });
-    };
-    const up = () => {
-      handle.removeEventListener('pointermove', move);
-      handle.removeEventListener('pointerup', up);
-      handle.removeEventListener('pointercancel', up);
-    };
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', up);
-    handle.addEventListener('pointercancel', up);
-  }, []);
-
-  return { panelRef, position, onDragStart };
 }

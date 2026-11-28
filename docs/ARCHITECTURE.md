@@ -861,24 +861,36 @@ spread) and a start delay walk to their goals and come to rest there. A run is s
 panel, at 0.25× to 4× speed, and ends once every group arrived or every mob that has not arrived has been stuck for
 2 s. It opens with the "crossing" template: four groups of 30 ± 20 % mobs, each from a corner to the opposite one.
 Walls, terrain and moving obstacles are edited as in the playground; mobs come from the groups only. The Start and
-Goal tools move the selected group's start and goal. `World` offers the hooks for it: `goalFor()`, `onArrived()`, a time scale and pause.
+Goal tools move the selected group's start and goal. A change to a group's size, start, speed or delay (or a new
+group) takes effect at once: in the setup the mobs are placed again, otherwise the scene restarts with them once the
+changes have paused for 300 ms (a dragged slider restarts once); names and goals change without a restart. `World` offers the hooks for it: `goalFor()`, `onArrived()`, a time scale and pause.
 
 What stays in the demo is the world around the crowd: walls, labyrinths, terrain, moving obstacles (a `SteeringForce` of
 the demo keeps mobs off them between planning ticks, and the planning tick stamps them into the cost layer), the
-respawn of arrived mobs and the terrain slowdown (`setMaxSpeed()` by the cost of the mob's cell). The crowd panel (toolbar
-"Tuning") sets the side rule (left, right, off), the steering (`FlowRouteGuidance` or `PathGuidance`), avoidance strength,
-look-ahead, personal space, the replan interval (the planning tick, and the path replan interval) and congestion costs;
+respawn of arrived mobs and the terrain slowdown (`setMaxSpeed()` by the cost of the mob's cell). The crowd panel (always
+shown in the crowd scene, draggable like the simulation panel) sets the side rule (left, right, off), the steering (`FlowRouteGuidance` or `PathGuidance`), the route
+look-ahead of the flow fields (cells followed ahead to cut across the staircase the transit-sector fields lead along the
+sector borders), avoidance strength and look-ahead, personal space, the replan interval (the planning tick, and the path replan interval) and congestion costs;
 numbers change the running strategies through `configure()`, the switches build a new crowd that keeps positions and
 velocities. A mob counts as
 blocked when the library has no route for it. The traces and the flow overlay show the routes the agents follow
-(`FlowRouteGuidance.getRoute()`), so sectors no mob's route passes through show no arrows.
+(`FlowRouteGuidance.getRoute()`), so sectors no mob's route passes through show no arrows; the view panel top right
+switches both on and off and shows the playground's hints (no target, mobs without a path). The target and mobs (in the
+crowd scene: goal and start), walls, moving and patrol obstacles and terrain are placed and painted with the paint panel
+at the bottom center of the canvas, which ends with the reset button; a popover on its wall button
+holds the maze and the scattered walls (scatter rewrites the cells around the target, so it is disabled without one and in the crowd scene). The scene
+switch top left toggles between the playground and the crowd scene; the credits bottom left sit beside the link to
+the guide, and the performance panel and the legend bottom right are collapsed to their titles until opened. Every control is a HUD element on the canvas, there is no toolbar.
 
 ```mermaid
 flowchart TD
     subgraph UI["React"]
         App["App"] --> Canvas["PathfinderCanvas"]
-        App --> Toolbar["Toolbar"]
         Canvas --> Perf["PerfPanel"]
+        Canvas --> Paint["PaintPanel"]
+        Canvas --> View["ViewPanel"]
+        Canvas --> SceneSw["SceneSwitch"]
+        Canvas --> Footer["FooterBar"]
     end
 
     Canvas -- "step() per frame" --> World

@@ -9,7 +9,7 @@ const linkClass =
 /** Credits badge: GitHub user and repository of the library. */
 export function RepoLink() {
   return (
-    <div className="absolute bottom-3.5 left-3.5 flex items-start gap-2 rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm group">
+    <div className="flex items-start gap-2 rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm group">
       <FolderGit2 size={14} strokeWidth={1.75} aria-hidden="true" className="group-hover:hidden" />
       <Heart
         size={14}

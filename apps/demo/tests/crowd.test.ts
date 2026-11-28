@@ -98,6 +98,26 @@ describe('mobs as a crowd', () => {
     });
   });
 
+  it('changes the route look-ahead live, as whole cells within its range', () => {
+    const world = new World();
+    world.resize(16, 16);
+    world.addMob(px(2), px(2));
+    world.setTargetAt(px(12), px(12));
+    world.step(0, 100);
+    const agent = world.getMobs()[0]!.agent;
+    world.setCrowdSettings({ routeLookahead: 6 });
+    expect(world.getMobs()[0]!.agent).toBe(agent); // the same crowd
+    expect(world.getCrowdSettings().routeLookahead).toBe(6);
+    world.setCrowdSettings({ routeLookahead: 7.4 });
+    expect(world.getCrowdSettings().routeLookahead).toBe(7);
+    world.setCrowdSettings({ routeLookahead: 0 });
+    expect(world.getCrowdSettings().routeLookahead).toBe(CROWD_SETTING_RANGES.routeLookahead.min);
+    world.setCrowdSettings({ guidance: 'path', routeLookahead: 12 }); // kept for the flow fields
+    run(world, 10, 200);
+    world.setCrowdSettings({ guidance: 'flow' });
+    expect(world.getCrowdSettings().routeLookahead).toBe(12);
+  });
+
   it('runs the planning tick at the replan interval', () => {
     const plansIn = (interval: number) => {
       const world = new World();

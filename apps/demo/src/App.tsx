@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
 import { PathfinderCanvas } from './components/PathfinderCanvas.js';
-import { type Scene, Toolbar } from './components/Toolbar.js';
+import type { Scene } from './components/SceneSwitch.js';
 import { WelcomeDialog } from './components/WelcomeDialog.js';
 import { isUnseen, markSeen, WELCOME_KEY } from './seen.js';
 import type { Mode } from './theme.js';
@@ -21,9 +21,6 @@ export function App() {
   const lastDrawMode = useRef<Exclude<Mode, 'target'>>('obstacle');
   const [showFlow, setShowFlow] = useState(true);
   const [showTraces, setShowTraces] = useState(true);
-  const [showPerf, setShowPerf] = useState(false);
-  const [showCrowd, setShowCrowd] = useState(false);
-  const [showLegend, setShowLegend] = useState(true);
   const [mazeActive, setMazeActive] = useState(false);
   // Obstacles the labyrinth would remove, while its confirmation is open.
   const [mazeConfirm, setMazeConfirm] = useState<{ walls: number; moving: number } | null>(null);
@@ -116,40 +113,33 @@ export function App() {
     world.scatterWallsAroundTarget();
   }, [world]);
 
-  const status = world instanceof CrowdScene ? world.statusText() : statusText(stats, mode);
+  // scatter rewrites the cells around the playground's target: nothing to do without one
+  const scatterHint =
+    world instanceof CrowdScene
+      ? 'Scatter has no effect in the crowd scene'
+      : stats.hasTarget
+        ? null
+        : 'Place a target first: scatter puts walls around it';
+  // the crowd scene reports its run in its own panel
+  const status = world instanceof CrowdScene ? '' : statusText(stats, mode);
 
   return (
     <div className="flex h-screen w-screen bg-bg font-sans text-fg">
-      <Toolbar
+      <PathfinderCanvas
+        world={world}
         scene={scene}
         onScene={handleScene}
         mode={mode}
         onMode={handleMode}
+        mazeActive={mazeActive}
+        onToggleLabyrinth={handleToggleLabyrinth}
+        onScatterWalls={handleScatterWalls}
+        scatterHint={scatterHint}
+        onReset={handleReset}
         showFlow={showFlow}
         onShowFlow={setShowFlow}
         showTraces={showTraces}
         onShowTraces={setShowTraces}
-        showPerf={showPerf}
-        onShowPerf={setShowPerf}
-        showLegend={showLegend}
-        onShowLegend={setShowLegend}
-        onReset={handleReset}
-        mazeActive={mazeActive}
-        onToggleLabyrinth={handleToggleLabyrinth}
-        onScatterWalls={handleScatterWalls}
-        showCrowd={showCrowd}
-        onShowCrowd={setShowCrowd}
-        mobCount={stats.mobs}
-        obstacleCount={stats.obstacles}
-      />
-      <PathfinderCanvas
-        world={world}
-        mode={mode}
-        showFlow={showFlow}
-        showTraces={showTraces}
-        showPerf={showPerf}
-        showCrowd={showCrowd}
-        showLegend={showLegend}
         status={status}
         onStats={setStats}
         onTargetPlaced={handleTargetPlaced}
@@ -170,7 +160,7 @@ export function App() {
   );
 }
 
-/** Hint shown in the status badge — what the playground is currently missing. */
+/** Hint shown in the view panel — what the playground is currently missing. */
 function statusText(stats: WorldStats, mode: Mode): string {
   if (!stats.hasTarget && (stats.mobs > 0 || mode === 'mob')) {
     return 'no target set';

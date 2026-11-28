@@ -30,6 +30,12 @@ export interface CrowdSettings {
   readonly side: SideSetting;
   /** Shared flow fields (`FlowRouteGuidance`) or one path per agent (`PathGuidance`). */
   readonly guidance: GuidanceMode;
+  /**
+   * Flow field mode: cells followed ahead along the route, aiming at the
+   * furthest one in straight sight; small values follow the flow's staircase
+   * along the sector borders, large ones cut across it.
+   */
+  readonly routeLookahead: number;
   /** Strength k of the predictive avoidance (power law). */
   readonly avoidance: number;
   /** Look-ahead of the avoidance in seconds: collisions further away are ignored. */
@@ -47,6 +53,7 @@ export interface CrowdSettings {
 export const DEFAULT_CROWD_SETTINGS: CrowdSettings = {
   side: 'right',
   guidance: 'flow',
+  routeLookahead: 24,
   avoidance: 1.5,
   lookahead: 3,
   personalSpace: 0.2,
@@ -57,6 +64,7 @@ export const DEFAULT_CROWD_SETTINGS: CrowdSettings = {
 
 /** Slider ranges of the numeric settings. */
 export const CROWD_SETTING_RANGES = {
+  routeLookahead: { min: 1, max: 48, step: 1 },
   avoidance: { min: 0, max: 5, step: 0.1 },
   lookahead: { min: 0.5, max: 6, step: 0.1 },
   personalSpace: { min: 0.05, max: 1, step: 0.05 },
@@ -161,7 +169,7 @@ export function createCrowd(
   const guidance =
     settings.guidance === 'path'
       ? new PathGuidance(pathfinder, gridId, { replanInterval: settings.replanInterval / 1000 })
-      : new FlowRouteGuidance(pathfinder, gridId);
+      : new FlowRouteGuidance(pathfinder, gridId, { lookahead: settings.routeLookahead });
   const sideRule = new SideRule({ side: settings.side === 'left' ? 'left' : 'right' });
   const avoidance = new PowerLawAvoidance({ strength: settings.avoidance, horizon: settings.lookahead });
   const separation = new Separation({ range: settings.personalSpace });
@@ -199,6 +207,8 @@ export function applyCrowdSettings(crowd: Crowd, settings: CrowdSettings): void 
   crowd.congestion?.configure({ costPerDensity: settings.congestionCost });
   if (crowd.guidance instanceof PathGuidance) {
     crowd.guidance.configure({ replanInterval: settings.replanInterval / 1000 });
+  } else {
+    crowd.guidance.configure({ lookahead: settings.routeLookahead });
   }
 }
 
@@ -210,6 +220,7 @@ export function clampCrowdSettings(settings: CrowdSettings): CrowdSettings {
   };
   return {
     ...settings,
+    routeLookahead: Math.round(clamp('routeLookahead', settings.routeLookahead)),
     avoidance: clamp('avoidance', settings.avoidance),
     lookahead: clamp('lookahead', settings.lookahead),
     personalSpace: clamp('personalSpace', settings.personalSpace),
