@@ -1,4 +1,6 @@
-# Benchmark
+# Benchmarks
+
+## Pathfinder
 
 <!-- benchmark:start -->
 Host: _Node v26 · AMD Ryzen 7 9800X3D 8-Core · x64_
@@ -34,7 +36,7 @@ Time per path (`getPath`), **1000 paths**, median of **16 passes**
 |  | Shared target | 18.0&#x2009;<small>µs</small> |
 <!-- benchmark:end -->
 
-## Usage
+### Usage
 
 ```bash
 pnpm benchmark                  # Markdown matrix (--pretty: terminal, --json: JSON, --full: larger run)
@@ -42,7 +44,7 @@ pnpm benchmark latest           # compare with a published version (latest, 1.1.
 pnpm benchmark <dir>            # compare with a local build (package dir or dist/)
 pnpm benchmark main             # compare with a git ref (branch, tag, commit hash)
 pnpm benchmark latest --silent  # only the exit code
-pnpm benchmark --docs           # updates the results below (+larger run)
+pnpm benchmark --docs           # updates the results above (+larger run)
 pnpm benchmark latest --md      # the results block on stdout (also with --full)
 ```
 
@@ -60,3 +62,32 @@ The `benchmark` job in [ci.yml](../.github/workflows/ci.yml) runs
 `pnpm benchmark latest` on PRs that change the package and fails on exit code.
 
 > Runners are noisy, so rerun a failed job before looking for a regression.
+
+## Crowd
+
+Time per `CrowdSimulation.step()`. *Uniform*: agents spread over the map with random goals. *Jam*: all agents start
+packed around one goal, about 1.5 agents per cell. *+ congestion*: with `DensityCostModel`.
+
+<!-- benchmark-crowd:start -->
+Host: _Node v26 · AMD Ryzen 7 9800X3D 8-Core · x64_
+
+Median time per `step()` (60 ticks after 40 warm-up), 256×256 map, sector size 16
+
+| Agents | Uniform | Uniform + congestion | Jam | Jam + congestion |
+| ---: | ---: | ---: | ---: | ---: |
+| **100** | 0.12&#x2009;<small>ms</small> | 0.14&#x2009;<small>ms</small> | 0.19&#x2009;<small>ms</small> | 0.19&#x2009;<small>ms</small> |
+| **500** | 0.42&#x2009;<small>ms</small> | 0.55&#x2009;<small>ms</small> | 1.10&#x2009;<small>ms</small> | 1.09&#x2009;<small>ms</small> |
+| **1,000** | 0.82&#x2009;<small>ms</small> | 0.94&#x2009;<small>ms</small> | 2.30&#x2009;<small>ms</small> | 2.29&#x2009;<small>ms</small> |
+| **5,000** | 3.92&#x2009;<small>ms</small> | 4.17&#x2009;<small>ms</small> | 11.94&#x2009;<small>ms</small> | 13.03&#x2009;<small>ms</small> |
+| **10,000** | 9.78&#x2009;<small>ms</small> | 10.13&#x2009;<small>ms</small> | 23.98&#x2009;<small>ms</small> | 25.41&#x2009;<small>ms</small> |
+<!-- benchmark-crowd:end -->
+
+A jam costs about 2–3× a spread crowd: every agent has its full set of neighbors, and the overlap resolver works on
+every pair.
+
+### Usage
+
+```bash
+pnpm benchmark:crowd            # Markdown table
+pnpm benchmark:crowd --docs     # also updates the results above
+```
