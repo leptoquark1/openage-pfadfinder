@@ -1,6 +1,13 @@
 import { COST_MIN } from '@leptoquark1/openage-pfadfinder';
 import { describe, expect, it } from 'vitest';
-import { CROWD_SETTING_RANGES, DEFAULT_CROWD_SETTINGS, ObstacleRepulsion } from '../src/world/crowd.js';
+import {
+  CROWD_PRESETS,
+  CROWD_SETTING_RANGES,
+  type CrowdSettings,
+  DEFAULT_CROWD_SETTINGS,
+  matchingCrowdPreset,
+  ObstacleRepulsion,
+} from '../src/world/crowd.js';
 import { CELL_SIZE, MOB_RADIUS, World } from '../src/world/world.js';
 
 const px = (cell: number) => cell * CELL_SIZE + CELL_SIZE / 2;
@@ -96,6 +103,51 @@ describe('mobs as a crowd', () => {
       personalSpace: CROWD_SETTING_RANGES.personalSpace.min,
       replanInterval: CROWD_SETTING_RANGES.replanInterval.min,
     });
+  });
+
+  it('applies presets unclamped, keeps the switches and recognizes them', () => {
+    const world = new World();
+    world.resize(16, 16);
+    expect(matchingCrowdPreset(world.getCrowdSettings())).toBe('standard');
+    world.setCrowdSettings({ side: 'left', replanInterval: 500 });
+    world.setCrowdSettings(CROWD_PRESETS.calibrated);
+    expect(world.getCrowdSettings()).toMatchObject({ ...CROWD_PRESETS.calibrated, side: 'left', replanInterval: 500 });
+    expect(matchingCrowdPreset(world.getCrowdSettings())).toBe('calibrated');
+    world.setCrowdSettings({ slowRadius: 1 });
+    expect(matchingCrowdPreset(world.getCrowdSettings())).toBeNull();
+  });
+
+  it.each([
+    'avoidanceTau0',
+    'avoidanceMaxForce',
+    'separationStrength',
+    'sideStrength',
+    'sideHorizon',
+    'sideInflate',
+    'slowRadius',
+    'neighborRadius',
+    'maxNeighbors',
+    'relaxationTime',
+    'arrivalRadius',
+    'arrivalChainGap',
+  ] as const)('accepts both ends of the %s slider while the mobs walk', key => {
+    for (const guidance of ['flow', 'path'] as const) {
+      for (const end of ['min', 'max'] as const) {
+        const world = new World();
+        world.resize(16, 16);
+        world.setCrowdSettings({ guidance });
+        world.addMob(px(2), px(2));
+        world.setTargetAt(px(12), px(12));
+        world.step(0, 100);
+        const value = CROWD_SETTING_RANGES[key][end];
+        const patch: Partial<CrowdSettings> = { [key]: value };
+        world.setCrowdSettings(patch);
+        expect(world.getCrowdSettings()[key]).toBe(value);
+        run(world, 60, 200);
+        const mob = world.getMobs()[0]!;
+        expect(Math.hypot(mob.x - px(2), mob.y - px(2))).toBeGreaterThan(CELL_SIZE / 2);
+      }
+    }
   });
 
   it('changes the route look-ahead live, as whole cells within its range', () => {

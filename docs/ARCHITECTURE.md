@@ -871,7 +871,8 @@ respawn of arrived mobs and the terrain slowdown (`setMaxSpeed()` by the cost of
 shown in the crowd scene, draggable like the simulation panel) sets the side rule (left, right, off), the steering (`FlowRouteGuidance` or `PathGuidance`), the route
 look-ahead of the flow fields (cells followed ahead to cut across the staircase the transit-sector fields lead along the
 sector borders), avoidance strength and look-ahead, personal space, the replan interval (the planning tick, and the path replan interval) and congestion costs;
-numbers change the running strategies through `configure()`, the switches build a new crowd that keeps positions and
+a preset switch (standard, calibrated) and, behind its Advanced button, sliders for the other tuning values complete it;
+strategy numbers change the running strategies through `configure()`, the switches and the simulation's own numbers build a new crowd that keeps positions and
 velocities. A mob counts as
 blocked when the library has no route for it. The traces and the flow overlay show the routes the agents follow
 (`FlowRouteGuidance.getRoute()`), so sectors no mob's route passes through show no arrows; the view panel top right

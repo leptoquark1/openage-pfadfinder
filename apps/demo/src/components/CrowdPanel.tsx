@@ -1,10 +1,13 @@
 import { GripHorizontal } from 'lucide-react';
 import { useCallback, useId, useState } from 'react';
 import {
+  CROWD_PRESETS,
   CROWD_SETTING_RANGES,
+  type CrowdPreset,
   type CrowdSettings,
   DEFAULT_CROWD_SETTINGS,
   type GuidanceMode,
+  matchingCrowdPreset,
   type SideSetting,
 } from '../world/crowd.js';
 import type { World } from '../world/world.js';
@@ -14,14 +17,34 @@ interface CrowdPanelProps {
   world: World;
 }
 
+const ADVANCED_SLIDERS = [
+  { key: 'avoidanceTau0', label: 'Avoidance decay', unit: 's' },
+  { key: 'avoidanceMaxForce', label: 'Avoidance max force', unit: '' },
+  { key: 'separationStrength', label: 'Separation strength', unit: '' },
+  { key: 'sideStrength', label: 'Side strength', unit: '' },
+  { key: 'sideHorizon', label: 'Side look-ahead', unit: 's' },
+  { key: 'sideInflate', label: 'Side body scale', unit: '×' },
+  { key: 'slowRadius', label: 'Braking radius', unit: 'cells' },
+  { key: 'neighborRadius', label: 'Neighbor radius', unit: 'cells' },
+  { key: 'maxNeighbors', label: 'Max neighbors', unit: '' },
+  { key: 'relaxationTime', label: 'Relaxation time', unit: 's' },
+  { key: 'arrivalRadius', label: 'Arrival radius', unit: 'cells' },
+  { key: 'arrivalChainGap', label: 'Arrival chain gap', unit: 'cells' },
+] as const;
+
+const formatValue = (value: number, unit: string) => `${Number(value.toFixed(4))} ${unit}`.trim();
+
 /**
  * HUD for the crowd parameters: side rule, guidance, avoidance, personal
- * space, replan interval and congestion. Changes go straight to the world,
+ * space, replan interval and congestion, plus presets and, behind the
+ * Advanced button, the remaining tuning values. Changes go straight to the world,
  * which applies them to the running simulation. Always shown in the crowd
  * scene; dragged by its title.
  */
 export function CrowdPanel({ world }: CrowdPanelProps) {
   const [settings, setSettings] = useState<CrowdSettings>(() => world.getCrowdSettings());
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advancedId = useId();
   const { panelRef, position, onDragStart } = useDraggable();
 
   const update = useCallback(
@@ -60,6 +83,15 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
         </button>
       </div>
 
+      <Segmented<CrowdPreset>
+        label="Preset"
+        value={matchingCrowdPreset(settings)}
+        options={[
+          { value: 'standard', label: 'Standard' },
+          { value: 'calibrated', label: 'Calibrated' },
+        ]}
+        onChange={preset => update(CROWD_PRESETS[preset])}
+      />
       <Segmented<SideSetting>
         label="Side rule"
         value={settings.side}
@@ -92,21 +124,21 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
         label="Avoidance"
         value={settings.avoidance}
         range={CROWD_SETTING_RANGES.avoidance}
-        format={v => v.toFixed(1)}
+        format={v => formatValue(v, '')}
         onChange={avoidance => update({ avoidance })}
       />
       <Slider
         label="Look-ahead"
         value={settings.lookahead}
         range={CROWD_SETTING_RANGES.lookahead}
-        format={v => `${v.toFixed(1)} s`}
+        format={v => formatValue(v, 's')}
         onChange={lookahead => update({ lookahead })}
       />
       <Slider
         label="Personal space"
         value={settings.personalSpace}
         range={CROWD_SETTING_RANGES.personalSpace}
-        format={v => `${v.toFixed(2)} cells`}
+        format={v => formatValue(v, 'cells')}
         onChange={personalSpace => update({ personalSpace })}
       />
       <Slider
@@ -136,13 +168,38 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
           onChange={congestionCost => update({ congestionCost })}
         />
       </div>
+
+      <button
+        type="button"
+        aria-expanded={advancedOpen}
+        aria-controls={advancedId}
+        className="rounded-md border border-border px-1 py-1 text-[11px] text-muted hover:text-fg"
+        onClick={() => setAdvancedOpen(open => !open)}
+      >
+        Advanced
+      </button>
+      {advancedOpen && (
+        <div id={advancedId} className="flex flex-col gap-2.5">
+          {ADVANCED_SLIDERS.map(({ key, label, unit }) => (
+            <Slider
+              key={key}
+              label={label}
+              value={settings[key]}
+              range={CROWD_SETTING_RANGES[key]}
+              format={v => formatValue(v, unit)}
+              disabled={key.startsWith('side') && settings.side === 'off'}
+              onChange={value => update({ [key]: value })}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
 
 interface SegmentedProps<T extends string> {
   label: string;
-  value: T;
+  value: T | null;
   options: readonly { value: T; label: string }[];
   onChange: (value: T) => void;
 }

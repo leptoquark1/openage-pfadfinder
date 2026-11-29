@@ -10,6 +10,7 @@ import {
   type PreferredVelocityModifier,
   Separation,
   SideRule,
+  type SideRuleOptions,
   type SteeringForce,
   type Vec2,
 } from '@leptoquark1/openage-pfadfinder-crowd';
@@ -48,15 +49,77 @@ export interface CrowdSettings {
   readonly congestion: boolean;
   /** Surcharge per agent per cell above the free density. */
   readonly congestionCost: number;
+  readonly avoidanceTau0: number;
+  readonly avoidanceMaxForce: number;
+  readonly separationStrength: number;
+  readonly sideStrength: number;
+  readonly sideHorizon: number;
+  readonly sideInflate: number;
+  readonly slowRadius: number;
+  readonly neighborRadius: number;
+  readonly maxNeighbors: number;
+  readonly relaxationTime: number;
+  readonly arrivalRadius: number;
+  readonly arrivalChainGap: number;
 }
 
-export const DEFAULT_CROWD_SETTINGS: CrowdSettings = {
-  side: 'right',
-  guidance: 'flow',
+export type CrowdTuning = Omit<CrowdSettings, 'side' | 'guidance' | 'replanInterval' | 'congestion' | 'congestionCost'>;
+
+const STANDARD_TUNING: CrowdTuning = {
   routeLookahead: 24,
   avoidance: 1.5,
   lookahead: 3,
   personalSpace: 0.2,
+  avoidanceTau0: 3,
+  avoidanceMaxForce: 20,
+  separationStrength: 8,
+  sideStrength: 1,
+  sideHorizon: 2,
+  sideInflate: 1.5,
+  slowRadius: 1.5,
+  neighborRadius: 4,
+  maxNeighbors: 10,
+  relaxationTime: 0.5,
+  arrivalRadius: 0.3125,
+  arrivalChainGap: 0.2,
+};
+
+const CALIBRATED_TUNING: CrowdTuning = {
+  routeLookahead: 24,
+  avoidance: 1.025,
+  lookahead: 3.081,
+  personalSpace: 0.1,
+  avoidanceTau0: 1.9,
+  avoidanceMaxForce: 4.768,
+  separationStrength: 3.024,
+  sideStrength: 0.91,
+  sideHorizon: 2.255,
+  sideInflate: 1.353,
+  slowRadius: 0,
+  neighborRadius: 2.224,
+  maxNeighbors: 13,
+  relaxationTime: 0.1905,
+  arrivalRadius: 0.4382,
+  arrivalChainGap: 0.1263,
+};
+
+export const CROWD_PRESETS = { standard: STANDARD_TUNING, calibrated: CALIBRATED_TUNING } as const;
+export type CrowdPreset = keyof typeof CROWD_PRESETS;
+
+export function matchingCrowdPreset(settings: CrowdSettings): CrowdPreset | null {
+  const presets = Object.keys(CROWD_PRESETS) as CrowdPreset[];
+  return (
+    presets.find(preset => {
+      const tuning = CROWD_PRESETS[preset];
+      return (Object.keys(tuning) as (keyof CrowdTuning)[]).every(key => tuning[key] === settings[key]);
+    }) ?? null
+  );
+}
+
+export const DEFAULT_CROWD_SETTINGS: CrowdSettings = {
+  ...STANDARD_TUNING,
+  side: 'right',
+  guidance: 'flow',
   replanInterval: 100,
   congestion: false,
   congestionCost: 40,
@@ -70,6 +133,18 @@ export const CROWD_SETTING_RANGES = {
   personalSpace: { min: 0.05, max: 1, step: 0.05 },
   replanInterval: { min: 50, max: 2000, step: 50 },
   congestionCost: { min: 5, max: 120, step: 5 },
+  avoidanceTau0: { min: 0.1, max: 6, step: 0.1 },
+  avoidanceMaxForce: { min: 0, max: 40, step: 0.1 },
+  separationStrength: { min: 0, max: 20, step: 0.1 },
+  sideStrength: { min: 0, max: 2, step: 0.01 },
+  sideHorizon: { min: 0.1, max: 6, step: 0.05 },
+  sideInflate: { min: 1, max: 3, step: 0.05 },
+  slowRadius: { min: 0, max: 4, step: 0.1 },
+  neighborRadius: { min: 1, max: 8, step: 0.1 },
+  maxNeighbors: { min: 1, max: 32, step: 1 },
+  relaxationTime: { min: 0.05, max: 1.5, step: 0.01 },
+  arrivalRadius: { min: 0.1, max: 1, step: 0.01 },
+  arrivalChainGap: { min: 0, max: 1, step: 0.01 },
 } as const satisfies Partial<Record<keyof CrowdSettings, { min: number; max: number; step: number }>>;
 
 /** A moving obstacle as the crowd sees it: center and half its box, in cells. */
@@ -158,21 +233,60 @@ export interface Crowd {
   readonly congestion: DensityCostModel | null;
 }
 
+function flowOptions(settings: CrowdSettings) {
+  return { lookahead: settings.routeLookahead, slowRadius: settings.slowRadius };
+}
+
+function pathOptions(settings: CrowdSettings) {
+  return { replanInterval: settings.replanInterval / 1000, slowRadius: settings.slowRadius };
+}
+
+function sideOptions(settings: CrowdSettings): SideRuleOptions {
+  return {
+    side: settings.side === 'left' ? 'left' : 'right',
+    strength: settings.sideStrength,
+    horizon: settings.sideHorizon,
+    inflate: settings.sideInflate,
+  };
+}
+
+function avoidanceOptions(settings: CrowdSettings) {
+  return {
+    strength: settings.avoidance,
+    horizon: settings.lookahead,
+    tau0: settings.avoidanceTau0,
+    maxForce: settings.avoidanceMaxForce,
+  };
+}
+
+function separationOptions(settings: CrowdSettings) {
+  return { range: settings.personalSpace, strength: settings.separationStrength };
+}
+
+const REBUILD_SETTINGS = [
+  'guidance',
+  'congestion',
+  'neighborRadius',
+  'maxNeighbors',
+  'relaxationTime',
+  'arrivalRadius',
+  'arrivalChainGap',
+] as const satisfies readonly (keyof CrowdSettings)[];
+
 /** A crowd simulation on the world's grid with the given settings. */
 export function createCrowd(
   pathfinder: Pathfinder,
   gridId: number,
   settings: CrowdSettings,
   obstacles: () => readonly ObstacleView[],
-  arrivalRadius: number,
 ): Crowd {
   const guidance =
     settings.guidance === 'path'
-      ? new PathGuidance(pathfinder, gridId, { replanInterval: settings.replanInterval / 1000 })
-      : new FlowRouteGuidance(pathfinder, gridId, { lookahead: settings.routeLookahead });
-  const sideRule = new SideRule({ side: settings.side === 'left' ? 'left' : 'right' });
-  const avoidance = new PowerLawAvoidance({ strength: settings.avoidance, horizon: settings.lookahead });
-  const separation = new Separation({ range: settings.personalSpace });
+      ? new PathGuidance(pathfinder, gridId, pathOptions(settings))
+      : new FlowRouteGuidance(pathfinder, gridId, flowOptions(settings));
+  const sideRule = new SideRule(sideOptions(settings));
+  const avoidance = new PowerLawAvoidance(avoidanceOptions(settings));
+  const separation = new Separation(separationOptions(settings));
   const congestion = settings.congestion ? new DensityCostModel({ costPerDensity: settings.congestionCost }) : null;
   const modifiers: PreferredVelocityModifier[] = settings.side === 'off' ? [] : [sideRule];
   const simulation = new CrowdSimulation(pathfinder, gridId, {
@@ -181,34 +295,36 @@ export function createCrowd(
     preferredModifiers: modifiers,
     forces: [avoidance, separation, new ObstacleRepulsion(obstacles)],
     congestion,
-    arrivalRadius,
+    neighborRadius: settings.neighborRadius,
+    maxNeighbors: settings.maxNeighbors,
+    relaxationTime: settings.relaxationTime,
+    arrivalRadius: settings.arrivalRadius,
+    arrivalChainGap: settings.arrivalChainGap,
   });
   return { simulation, guidance, sideRule, avoidance, separation, congestion };
 }
 
 /**
  * True when going from one setting to the other needs a new crowd: the side
- * rule turned on or off, another guidance, congestion on or off. Everything
- * else is changed live by `applyCrowdSettings`.
+ * rule turned on or off, another guidance, congestion on or off, or another
+ * value the simulation only takes at construction. Everything else is changed live by `applyCrowdSettings`.
  */
 export function needsNewCrowd(from: CrowdSettings, to: CrowdSettings): boolean {
-  return (
-    (from.side === 'off') !== (to.side === 'off') || from.guidance !== to.guidance || from.congestion !== to.congestion
-  );
+  return (from.side === 'off') !== (to.side === 'off') || REBUILD_SETTINGS.some(key => from[key] !== to[key]);
 }
 
 /** Change the running strategies to the settings (those `needsNewCrowd` does not cover). */
 export function applyCrowdSettings(crowd: Crowd, settings: CrowdSettings): void {
   if (settings.side !== 'off') {
-    crowd.sideRule.configure({ side: settings.side });
+    crowd.sideRule.configure(sideOptions(settings));
   }
-  crowd.avoidance.configure({ strength: settings.avoidance, horizon: settings.lookahead });
-  crowd.separation.configure({ range: settings.personalSpace });
+  crowd.avoidance.configure(avoidanceOptions(settings));
+  crowd.separation.configure(separationOptions(settings));
   crowd.congestion?.configure({ costPerDensity: settings.congestionCost });
   if (crowd.guidance instanceof PathGuidance) {
-    crowd.guidance.configure({ replanInterval: settings.replanInterval / 1000 });
+    crowd.guidance.configure(pathOptions(settings));
   } else {
-    crowd.guidance.configure({ lookahead: settings.routeLookahead });
+    crowd.guidance.configure(flowOptions(settings));
   }
 }
 
@@ -226,5 +342,17 @@ export function clampCrowdSettings(settings: CrowdSettings): CrowdSettings {
     personalSpace: clamp('personalSpace', settings.personalSpace),
     replanInterval: clamp('replanInterval', settings.replanInterval),
     congestionCost: clamp('congestionCost', settings.congestionCost),
+    avoidanceTau0: clamp('avoidanceTau0', settings.avoidanceTau0),
+    avoidanceMaxForce: clamp('avoidanceMaxForce', settings.avoidanceMaxForce),
+    separationStrength: clamp('separationStrength', settings.separationStrength),
+    sideStrength: clamp('sideStrength', settings.sideStrength),
+    sideHorizon: clamp('sideHorizon', settings.sideHorizon),
+    sideInflate: clamp('sideInflate', settings.sideInflate),
+    slowRadius: clamp('slowRadius', settings.slowRadius),
+    neighborRadius: clamp('neighborRadius', settings.neighborRadius),
+    maxNeighbors: Math.round(clamp('maxNeighbors', settings.maxNeighbors)),
+    relaxationTime: clamp('relaxationTime', settings.relaxationTime),
+    arrivalRadius: clamp('arrivalRadius', settings.arrivalRadius),
+    arrivalChainGap: clamp('arrivalChainGap', settings.arrivalChainGap),
   };
 }
