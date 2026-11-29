@@ -98,8 +98,6 @@ const MOB_SPEED_MAX = 160; // px/s
 export const MOB_RADIUS = 6;
 const OBSTACLE_SPEED = 42; // px/s
 export const OBSTACLE_SIZE = 26;
-/** A mob counts as arrived this close to the target cell's center (px). */
-const ARRIVAL_RADIUS = MOB_RADIUS + 4;
 
 /** Radius in cells around the target that `scatterWallsAroundTarget` rewrites. */
 export const SCATTER_RADIUS = 12;
@@ -307,8 +305,8 @@ export class World {
   /**
    * Change crowd settings; numbers are clamped into their slider ranges.
    * Strengths, distances and intervals change the running strategies live.
-   * Turning the side rule on or off, another guidance or congestion on or
-   * off builds a new crowd; the mobs keep their positions and velocities.
+   * Turning the side rule on or off, another guidance, congestion on or off
+   * or changed simulation values build a new crowd; the mobs keep their positions and velocities.
    * Turning congestion off restores the costs.
    */
   setCrowdSettings(settings: Partial<CrowdSettings>): void {
@@ -1899,13 +1897,7 @@ export class World {
       }
     }
     this.disposeCrowd();
-    const parts = createCrowd(
-      this.pathfinder,
-      this.grid!.getId(),
-      this.crowdSettings,
-      () => this.obstacleViews,
-      ARRIVAL_RADIUS / CELL_SIZE,
-    );
+    const parts = createCrowd(this.pathfinder, this.grid!.getId(), this.crowdSettings, () => this.obstacleViews);
     this.crowdParts = parts;
     this.crowd = parts.simulation;
     this.guidance = parts.guidance;
