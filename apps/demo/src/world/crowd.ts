@@ -225,9 +225,9 @@ function separationOptions(settings: CrowdSettings) {
   return { range: settings.personalSpace, strength: settings.separationStrength };
 }
 
-const REBUILD_SETTINGS = [
-  'guidance',
-  'congestion',
+const REBUILD_SWITCHES = ['guidance', 'congestion'] as const satisfies readonly (keyof CrowdSettings)[];
+
+const REBUILD_SLIDERS = [
   'neighborRadius',
   'maxNeighbors',
   'relaxationTime',
@@ -266,7 +266,11 @@ export function createCrowd(
 }
 
 export function needsNewCrowd(from: CrowdSettings, to: CrowdSettings): boolean {
-  return (from.side === 'off') !== (to.side === 'off') || REBUILD_SETTINGS.some(key => from[key] !== to[key]);
+  return switchNeedsNewCrowd(from, to) || REBUILD_SLIDERS.some(key => from[key] !== to[key]);
+}
+
+export function switchNeedsNewCrowd(from: CrowdSettings, to: CrowdSettings): boolean {
+  return (from.side === 'off') !== (to.side === 'off') || REBUILD_SWITCHES.some(key => from[key] !== to[key]);
 }
 
 export function applyCrowdSettings(crowd: Crowd, settings: CrowdSettings): void {

@@ -114,6 +114,19 @@ describe('CrowdSimulation', () => {
     expect(Math.hypot(sim.getVelocity(id).x, sim.getVelocity(id).y)).toBeLessThan(0.05);
   });
 
+  it('adds an agent as arrived at its goal and keeps it there', () => {
+    const sim = simulation(openWorld(16, 16));
+    const body = { radius: 0.4, maxSpeed: 1, arrived: true };
+    const arrived = sim.addAgent({ ...body, position: { x: 4.5, y: 4.5 }, goal: { ne: 12, se: 12 } });
+    expect(sim.getState(arrived)).toBe('ARRIVED');
+    expect(sim.getState(sim.addAgent({ ...body, position: { x: 2.5, y: 2.5 } }))).toBe('IDLE');
+    for (let t = 0; t < 20; t++) {
+      sim.step();
+    }
+    expect(sim.getState(arrived)).toBe('ARRIVED');
+    expect(sim.getPosition(arrived)).toEqual({ x: 4.5, y: 4.5 });
+  });
+
   it('reports a goal behind a closed wall as unreachable, and a reachable one again after it opens', () => {
     const rows = Array.from({ length: 16 }, () => '.......#........');
     const world = worldFromRows(rows, 8);
