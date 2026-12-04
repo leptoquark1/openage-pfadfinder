@@ -1,4 +1,4 @@
-import type { Grid, GridId, Pathfinder, Sector, SectorId, TileDelta } from '@leptoquark1/openage-pfadfinder';
+import type { CostField, Grid, GridId, Pathfinder, Sector, SectorId, TileDelta } from '@leptoquark1/openage-pfadfinder';
 import { AgentStore, stateCode } from './agents.js';
 import { OverlapResolver } from './collision/overlap.js';
 import { moveWithWalls, resolveWalls } from './collision/walls.js';
@@ -13,7 +13,7 @@ import { Separation } from './steering/separation.js';
 import { SideRule } from './steering/side-rule.js';
 import type { PreferredVelocityModifier, SteeringForce } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
-import { positive } from './options.js';
+import { integer, nonNegative, positive } from './options.js';
 import { optionsFingerprint, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
 import { nativeMath, strictMath } from './strict-math.js';
 import type { Vec2 } from './vec2.js';
@@ -127,6 +127,14 @@ export class CrowdSimulation {
     if (options.math !== undefined && options.math !== 'native' && options.math !== 'strict') {
       throw new RangeError(`math must be 'native' or 'strict', got ${options.math}`);
     }
+    const neighborRadius = positive('neighborRadius', options.neighborRadius ?? 4);
+    const maxNeighbors = integer('maxNeighbors', positive('maxNeighbors', options.maxNeighbors ?? 10));
+    const relaxationTime = positive('relaxationTime', options.relaxationTime ?? 0.5);
+    const arrivalRadius = nonNegative('arrivalRadius', options.arrivalRadius ?? 0.5);
+    const arrivalChainGap = nonNegative('arrivalChainGap', options.arrivalChainGap ?? 0.2);
+    const stuckDistance = nonNegative('stuckDistance', options.stuckDistance ?? 0.5);
+    const stuckTime = positive('stuckTime', options.stuckTime ?? 2);
+    const hashCellSize = positive('hashCellSize', options.hashCellSize ?? 2);
     this.timestep = options.timestep;
     this.grid = grid;
     this.nav = new GridNavigation(grid);
@@ -135,15 +143,15 @@ export class CrowdSimulation {
     this.forces = options.forces ?? [new PowerLawAvoidance(), new Separation()];
     this.overlap = options.overlap === undefined ? new OverlapResolver() : options.overlap;
     this.congestion = options.congestion ?? null;
-    this.neighborRadius = options.neighborRadius ?? 4;
-    this.maxNeighbors = options.maxNeighbors ?? 10;
-    this.relaxation = options.relaxationTime ?? 0.5;
-    this.arrivalRadius = options.arrivalRadius ?? 0.5;
-    this.chainGap = options.arrivalChainGap ?? 0.2;
-    this.stuckDistance = options.stuckDistance ?? 0.5;
-    this.stuckTime = options.stuckTime ?? 2;
+    this.neighborRadius = neighborRadius;
+    this.maxNeighbors = maxNeighbors;
+    this.relaxation = relaxationTime;
+    this.arrivalRadius = arrivalRadius;
+    this.chainGap = arrivalChainGap;
+    this.stuckDistance = stuckDistance;
+    this.stuckTime = stuckTime;
 
-    this.hashCellSize = positive('hashCellSize', options.hashCellSize ?? 2);
+    this.hashCellSize = hashCellSize;
     this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
     this.congestion?.attach(grid, this.nav, this.timestep);
     this.ctx = {
@@ -277,10 +285,14 @@ export class CrowdSimulation {
     this.store.speed[this.indexOf(id)] = maxSpeed;
   }
 
-  /** Move an agent instantly; like `addAgent`, out of walls. Keeps its velocity. */
+  /**
+   * Move an agent instantly; like `addAgent`, out of walls. Keeps its
+   * velocity and goal; the guidance plans again from the new position.
+   */
   teleport(id: AgentId, position: Readonly<Vec2>): void {
     const i = this.indexOf(id);
     assertFinite(position);
+    this.guidance.release(id);
     this.pos.x = position.x;
     this.pos.y = position.y;
     resolveWalls(this.nav, this.pos, null, this.store.rad[i]!);
@@ -505,8 +517,22 @@ export class CrowdSimulation {
 
   static restore(pathfinder: Pathfinder, gridId: GridId, options: CrowdOptions, snapshot: Uint8Array): CrowdSimulation {
     const simulation = new CrowdSimulation(pathfinder, gridId, options);
-    simulation.loadSnapshot(snapshot);
+    const sectorCostsBeforeRestore = simulation.captureSectorCosts();
+    try {
+      simulation.loadSnapshot(snapshot);
+    } catch (error) {
+      simulation.dispose();
+      restoreSectorCosts(sectorCostsBeforeRestore);
+      throw error;
+    }
     return simulation;
+  }
+
+  private captureSectorCosts(): SectorCosts[] {
+    return this.grid.getSectors().map(sector => {
+      const costField = sector.getCostField();
+      return { costField, version: costField.getVersion(), costs: costField.getCosts().slice() };
+    });
   }
 
   private loadSnapshot(snapshot: Uint8Array): void {
@@ -726,6 +752,20 @@ const STATUS_UNREACHABLE = 2;
 
 const F64 = new Float64Array(1);
 const U32 = new Uint32Array(F64.buffer);
+
+interface SectorCosts {
+  readonly costField: CostField;
+  readonly version: number;
+  readonly costs: Uint8Array;
+}
+
+function restoreSectorCosts(sectorCosts: readonly SectorCosts[]): void {
+  for (const { costField, version, costs } of sectorCosts) {
+    if (costField.getVersion() !== version) {
+      costField.setCosts(costs);
+    }
+  }
+}
 
 function clamp(v: Vec2, max: number): void {
   if (max === Infinity) {
