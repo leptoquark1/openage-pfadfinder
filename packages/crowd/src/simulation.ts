@@ -5,16 +5,21 @@ import { moveWithWalls, resolveWalls } from './collision/walls.js';
 import type { CongestionModel, CostChange } from './congestion/types.js';
 import type { AgentView, CrowdContext, DensityFieldView, NavigationView, NeighborQuery } from './context.js';
 import { FlowRouteGuidance } from './guidance/flow-route.js';
+import type { CrowdLifecycle } from './lifecycle.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './guidance/types.js';
 import { GridNavigation } from './navigation.js';
 import { NeighborBuffer, SpatialHash } from './spatial-hash.js';
-import { PowerLawAvoidance } from './steering/power-law.js';
-import { Separation } from './steering/separation.js';
 import { SideRule } from './steering/side-rule.js';
-import type { PreferredVelocityModifier, SteeringForce } from './steering/types.js';
+import { SocialForceSolver } from './solvers/social-force.js';
+import type { VelocitySolver } from './solvers/types.js';
+import { HoldPosition } from './arrival/hold-position.js';
+import type { ArrivalAction, ArrivalBehavior } from './arrival/types.js';
+import { CellCenterTargets } from './targets/cell-center.js';
+import type { TargetAssigner, TargetRequest } from './targets/types.js';
+import type { PreferredVelocityModifier } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
 import { integer, nonNegative, positive } from './options.js';
-import { optionsFingerprint, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
+import { componentFingerprint, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
 import { nativeMath, strictMath } from './strict-math.js';
 import type { Vec2 } from './vec2.js';
 
@@ -25,8 +30,12 @@ export interface CrowdOptions {
   readonly guidance?: GuidanceProvider;
   /** Applied to the preferred velocity, in order; default `[new SideRule()]`. */
   readonly preferredModifiers?: readonly PreferredVelocityModifier[];
-  /** Accelerations added to the goal force; default `[new PowerLawAvoidance(), new Separation()]`. */
-  readonly forces?: readonly SteeringForce[];
+  /** Chooses the velocity from the preferred one; default `new SocialForceSolver()`. */
+  readonly solver?: VelocitySolver;
+  /** Chooses the point within the goal each agent heads for; default `new CellCenterTargets()`. */
+  readonly targets?: TargetAssigner;
+  /** Preferred velocity of agents at rest (`ARRIVED`, `IDLE`, `YIELDING`); default `new HoldPosition()`. */
+  readonly arrival?: ArrivalBehavior;
   /** Positional overlap resolution; default `new OverlapResolver()`, `null` to turn it off. */
   readonly overlap?: OverlapResolver | null;
   /** Congestion feedback into the costs; off by default, e.g. `new DensityCostModel()`. */
@@ -40,9 +49,7 @@ export interface CrowdOptions {
    * diameter. Small buckets keep dense crowds cheap. Default 2.
    */
   readonly hashCellSize?: number;
-  /** ξ: the goal force `(v_pref − v)/ξ` closes the gap to the preferred velocity in about this time (seconds). Default 0.5. */
-  readonly relaxationTime?: number;
-  /** An agent arrives when its center is this close to the goal cell's center (cells). Default 0.5. */
+  /** An agent arrives when its center is this close to its target (cells). Default 0.5. */
   readonly arrivalRadius?: number;
   /**
    * An agent also arrives when its body is within this gap of an arrived
@@ -63,15 +70,21 @@ export interface CrowdOptions {
   readonly math?: 'native' | 'strict';
 }
 
+/** The options of `CrowdSimulation` that `configure()` changes while it runs. */
+export type CrowdTuning = Pick<
+  CrowdOptions,
+  'neighborRadius' | 'maxNeighbors' | 'arrivalRadius' | 'arrivalChainGap' | 'stuckDistance' | 'stuckTime'
+>;
+
 /**
  * A crowd on one grid of a pathfinder, advanced in fixed timesteps.
  *
- * Per tick: congestion observes and commits, the guidance prepares its
- * routes, then for every agent (ascending id, all from the state at the
- * start of the tick): preferred velocity → modifiers (side rule) → goal
- * force `(v_pref − v)/ξ` plus steering forces (avoidance, separation) →
- * acceleration clamp → velocity and speed clamp. Then all agents move
- * against the walls, overlaps are resolved and states updated.
+ * Per tick: pending targets are assigned, congestion observes and commits, the guidance prepares its
+ * routes, the modifiers and the solver prepare, then for every agent
+ * (ascending id, all from the state at the start of the tick): preferred
+ * velocity → modifiers (side rule) → velocity solver (by default the goal
+ * force plus steering forces) → speed clamp. Then all agents move against
+ * the walls, overlaps are resolved and states updated.
  *
  * Deterministic for identical inputs, timestep and call order. With
  * `math: 'strict'` also bit-identical across JavaScript engines; with
@@ -87,16 +100,17 @@ export class CrowdSimulation {
   private readonly store = new AgentStore();
   private readonly guidance: GuidanceProvider;
   private readonly modifiers: readonly PreferredVelocityModifier[];
-  private readonly forces: readonly SteeringForce[];
+  private readonly solver: VelocitySolver;
+  private readonly targets: TargetAssigner;
+  private readonly arrival: ArrivalBehavior;
   private readonly overlap: OverlapResolver | null;
   private readonly congestion: CongestionModel | null;
-  private readonly neighborRadius: number;
-  private readonly maxNeighbors: number;
-  private readonly relaxation: number;
-  private readonly arrivalRadius: number;
-  private readonly chainGap: number;
-  private readonly stuckDistance: number;
-  private readonly stuckTime: number;
+  private neighborRadius = 4;
+  private maxNeighbors = 10;
+  private arrivalRadius = 0.5;
+  private chainGap = 0.2;
+  private stuckDistance = 0.5;
+  private stuckTime = 2;
 
   private hash: SpatialHash;
   private hashCellSize: number;
@@ -110,7 +124,6 @@ export class CrowdSimulation {
   private nvy = new Float64Array(16);
   private status = new Uint8Array(16);
   private readonly pref: Vec2 = { x: 0, y: 0 };
-  private readonly acc: Vec2 = { x: 0, y: 0 };
   private readonly pos: Vec2 = { x: 0, y: 0 };
   private readonly vel: Vec2 = { x: 0, y: 0 };
   private readonly found: number[] = [];
@@ -126,29 +139,18 @@ export class CrowdSimulation {
     if (options.math !== undefined && options.math !== 'native' && options.math !== 'strict') {
       throw new RangeError(`math must be 'native' or 'strict', got ${options.math}`);
     }
-    const neighborRadius = positive('neighborRadius', options.neighborRadius ?? 4);
-    const maxNeighbors = integer('maxNeighbors', positive('maxNeighbors', options.maxNeighbors ?? 10));
-    const relaxationTime = positive('relaxationTime', options.relaxationTime ?? 0.5);
-    const arrivalRadius = nonNegative('arrivalRadius', options.arrivalRadius ?? 0.5);
-    const arrivalChainGap = nonNegative('arrivalChainGap', options.arrivalChainGap ?? 0.2);
-    const stuckDistance = nonNegative('stuckDistance', options.stuckDistance ?? 0.5);
-    const stuckTime = positive('stuckTime', options.stuckTime ?? 2);
+    this.configure(options);
     const hashCellSize = positive('hashCellSize', options.hashCellSize ?? 2);
     this.timestep = options.timestep;
     this.grid = grid;
     this.nav = new GridNavigation(grid);
     this.guidance = options.guidance ?? new FlowRouteGuidance(pathfinder, gridId);
     this.modifiers = options.preferredModifiers ?? [new SideRule()];
-    this.forces = options.forces ?? [new PowerLawAvoidance(), new Separation()];
+    this.solver = options.solver ?? new SocialForceSolver();
+    this.targets = options.targets ?? new CellCenterTargets();
+    this.arrival = options.arrival ?? new HoldPosition();
     this.overlap = options.overlap === undefined ? new OverlapResolver() : options.overlap;
     this.congestion = options.congestion ?? null;
-    this.neighborRadius = neighborRadius;
-    this.maxNeighbors = maxNeighbors;
-    this.relaxation = relaxationTime;
-    this.arrivalRadius = arrivalRadius;
-    this.chainGap = arrivalChainGap;
-    this.stuckDistance = stuckDistance;
-    this.stuckTime = stuckTime;
 
     this.hashCellSize = hashCellSize;
     this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
@@ -161,6 +163,38 @@ export class CrowdSimulation {
       navigation: this.nav,
       density: this.congestion?.field,
       math: options.math === 'strict' ? strictMath : nativeMath,
+    };
+  }
+
+  /**
+   * Change the simulation's own options while it runs; omitted ones keep
+   * their value, an invalid one throws and changes nothing. `timestep`,
+   * `math`, `hashCellSize` and the components need a new simulation.
+   */
+  configure(options: CrowdTuning): void {
+    const neighborRadius = positive('neighborRadius', options.neighborRadius ?? this.neighborRadius);
+    const maxNeighbors = integer('maxNeighbors', positive('maxNeighbors', options.maxNeighbors ?? this.maxNeighbors));
+    const arrivalRadius = nonNegative('arrivalRadius', options.arrivalRadius ?? this.arrivalRadius);
+    const arrivalChainGap = nonNegative('arrivalChainGap', options.arrivalChainGap ?? this.chainGap);
+    const stuckDistance = nonNegative('stuckDistance', options.stuckDistance ?? this.stuckDistance);
+    const stuckTime = positive('stuckTime', options.stuckTime ?? this.stuckTime);
+    this.neighborRadius = neighborRadius;
+    this.maxNeighbors = maxNeighbors;
+    this.arrivalRadius = arrivalRadius;
+    this.chainGap = arrivalChainGap;
+    this.stuckDistance = stuckDistance;
+    this.stuckTime = stuckTime;
+  }
+
+  /** Current options of `configure()`. */
+  get options(): Required<CrowdTuning> {
+    return {
+      neighborRadius: this.neighborRadius,
+      maxNeighbors: this.maxNeighbors,
+      arrivalRadius: this.arrivalRadius,
+      arrivalChainGap: this.chainGap,
+      stuckDistance: this.stuckDistance,
+      stuckTime: this.stuckTime,
     };
   }
 
@@ -218,6 +252,9 @@ export class CrowdSimulation {
     }
     if (params.goal) {
       assertGoal(params.goal);
+      if (params.target) {
+        this.assertTarget(params.target);
+      }
     }
     this.pos.x = params.position.x;
     this.pos.y = params.position.y;
@@ -235,7 +272,7 @@ export class CrowdSimulation {
     }
     this.hashDirty = true;
     if (params.goal) {
-      this.setGoal(id, params.goal);
+      this.setGoal(id, params.goal, params.target);
       if (params.arrived) {
         this.store.stateCode[this.store.indexOf(id)] = stateCode(AgentState.ARRIVED);
       }
@@ -249,31 +286,52 @@ export class CrowdSimulation {
     if (!this.store.remove(id)) {
       return false;
     }
-    this.guidance.release(id);
+    this.releaseComponents(id);
     this.hashDirty = true;
     return true;
   }
 
-  /** Give an agent a goal cell, or none (`null` → `IDLE`). */
-  setGoal(id: AgentId, goal: TileDelta | null): void {
+  /**
+   * Give an agent a goal cell, or none (`null` → `IDLE`). The agent heads
+   * for `target`, a point on a passable cell, when given; otherwise the
+   * target assigner chooses one at the start of the next `step()` or
+   * `plan()`, together with every other agent that got the same goal.
+   */
+  setGoal(id: AgentId, goal: TileDelta | null, target?: Readonly<Vec2>): void {
     const i = this.indexOf(id);
     if (goal) {
       assertGoal(goal);
+      if (target) {
+        this.assertTarget(target);
+      }
     }
     const store = this.store;
-    this.guidance.release(id);
+    this.releaseComponents(id);
     store.refX[i] = store.px[i]!;
     store.refY[i] = store.py[i]!;
     store.stall[i] = 0;
+    store.tgtPending[i] = 0;
     if (!goal) {
       store.goalSet[i] = 0;
       store.stateCode[i] = stateCode(AgentState.IDLE);
+      store.settle(i);
       return;
     }
     store.goalSet[i] = 1;
     store.goalX[i] = goal.ne;
     store.goalY[i] = goal.se;
+    store.tgtX[i] = target ? target.x : goal.ne + 0.5;
+    store.tgtY[i] = target ? target.y : goal.se + 0.5;
+    store.tgtPending[i] = target ? 0 : 1;
     store.stateCode[i] = stateCode(AgentState.MOVING);
+  }
+
+  /** The point an agent heads for within its goal: a copy, into `out` when given. */
+  getTarget(id: AgentId, out: Vec2 = { x: 0, y: 0 }): Vec2 {
+    const i = this.indexOf(id);
+    out.x = this.store.tgtX[i]!;
+    out.y = this.store.tgtY[i]!;
+    return out;
   }
 
   /**
@@ -303,6 +361,7 @@ export class CrowdSimulation {
     this.store.refX[i] = this.pos.x;
     this.store.refY[i] = this.pos.y;
     this.store.stall[i] = 0;
+    this.store.settle(i);
     this.hashDirty = true;
   }
 
@@ -324,6 +383,21 @@ export class CrowdSimulation {
 
   getState(id: AgentId): AgentState {
     return this.store.state(this.indexOf(id));
+  }
+
+  /** True when the agent reached its goal: `ARRIVED`, or `YIELDING` with a goal. */
+  hasArrived(id: AgentId): boolean {
+    const i = this.indexOf(id);
+    const state = this.store.state(i);
+    return state === AgentState.ARRIVED || (state === AgentState.YIELDING && this.store.goalSet[i] === 1);
+  }
+
+  /** Where an agent returns to after stepping aside: a copy, into `out` when given. */
+  getHome(id: AgentId, out: Vec2 = { x: 0, y: 0 }): Vec2 {
+    const i = this.indexOf(id);
+    out.x = this.store.homeXs[i]!;
+    out.y = this.store.homeYs[i]!;
+    return out;
   }
 
   hasAgent(id: AgentId): boolean {
@@ -382,6 +456,68 @@ export class CrowdSimulation {
       touched = ids;
     }
     this.guidance.invalidate(touched, Invalidation.UNSAFE);
+    this.reassignTargetsNear(changes);
+  }
+
+  private reassignTargetsNear(changes: readonly CostChange[]): void {
+    const store = this.store;
+    store.compact();
+    const changed = new Set<number>();
+    for (const { ne, se } of changes) {
+      changed.add(ne + se * this.nav.width);
+    }
+    for (let i = 0; i < store.count; i++) {
+      if (!store.goalSet[i]) {
+        continue;
+      }
+      const ne = Math.floor(store.tgtX[i]!);
+      const se = Math.floor(store.tgtY[i]!);
+      for (let dSe = -1; dSe <= 1 && !store.tgtPending[i]; dSe++) {
+        for (let dNe = -1; dNe <= 1; dNe++) {
+          if (changed.has(ne + dNe + (se + dSe) * this.nav.width)) {
+            store.tgtPending[i] = 1;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  private assignPendingTargets(): void {
+    const store = this.store;
+    this.targets.prepare?.(this.ctx);
+    const batches: number[][] = [];
+    const batchByKey = new Map<string, number[]>();
+    for (let i = 0; i < store.count; i++) {
+      if (!store.tgtPending[i]) {
+        continue;
+      }
+      const key = `${store.grp[i]},${store.goalX[i]},${store.goalY[i]}`;
+      let batch = batchByKey.get(key);
+      if (!batch) {
+        batch = [];
+        batchByKey.set(key, batch);
+        batches.push(batch);
+      }
+      batch.push(i);
+    }
+    for (const agents of batches) {
+      const first = agents[0]!;
+      const request: TargetRequest = {
+        group: store.grp[first]!,
+        goalNe: store.goalX[first]!,
+        goalSe: store.goalY[first]!,
+        agents,
+        targetX: new Float64Array(agents.length),
+        targetY: new Float64Array(agents.length),
+      };
+      this.targets.assign(this.ctx, request);
+      agents.forEach((i, k) => {
+        store.tgtX[i] = request.targetX[k]!;
+        store.tgtY[i] = request.targetY[k]!;
+        store.tgtPending[i] = 0;
+      });
+    }
   }
 
   /**
@@ -396,11 +532,11 @@ export class CrowdSimulation {
     const store = this.store;
     store.compact();
     this.ensureHash();
+    this.assignPendingTargets();
     this.guidance.prepare(this.ctx);
-    const arrived = stateCode(AgentState.ARRIVED);
     const unreachable = stateCode(AgentState.UNREACHABLE);
     for (let i = 0; i < store.count; i++) {
-      if (!store.goalSet[i] || store.stateCode[i] === arrived) {
+      if (!this.isGuided(i)) {
         continue;
       }
       const status = this.guidance.preferredVelocity(this.ctx, i, this.pref);
@@ -423,6 +559,7 @@ export class CrowdSimulation {
     const n = store.count;
     this.ensureScratch(n);
     this.ensureHash();
+    this.assignPendingTargets();
 
     if (this.congestion) {
       this.congestion.observe(this.ctx);
@@ -431,32 +568,30 @@ export class CrowdSimulation {
       this.guidance.invalidate(unsafe, Invalidation.UNSAFE);
     }
     this.guidance.prepare(this.ctx);
+    for (const component of [...this.modifiers, this.solver, this.arrival]) {
+      component.prepare?.(this.ctx);
+    }
 
-    const arrivedCode = stateCode(AgentState.ARRIVED);
     for (let i = 0; i < n; i++) {
       const neighbors = this.hash.nearest(i, this.neighborRadius, this.maxNeighbors, this.neighbors);
       const pref = this.pref;
       pref.x = 0;
       pref.y = 0;
-      let status: number = STATUS_NONE;
-      if (store.goalSet[i] && store.stateCode[i] !== arrivedCode) {
+      let status: number;
+      if (this.isGuided(i)) {
         status =
           this.guidance.preferredVelocity(this.ctx, i, pref) === GuidanceStatus.UNREACHABLE
             ? STATUS_UNREACHABLE
             : STATUS_OK;
+      } else {
+        status = ARRIVAL_STATUS[this.arrival.preferredVelocity(this.ctx, i, neighbors, pref)];
       }
       for (const modifier of this.modifiers) {
         modifier.apply(this.ctx, i, neighbors, pref);
       }
-      const acc = this.acc;
-      acc.x = (pref.x - store.pvx[i]!) / this.relaxation;
-      acc.y = (pref.y - store.pvy[i]!) / this.relaxation;
-      for (const force of this.forces) {
-        force.accumulate(this.ctx, i, neighbors, acc);
-      }
-      clamp(acc, store.accel[i]!);
-      let vx = store.pvx[i]! + acc.x * dt;
-      let vy = store.pvy[i]! + acc.y * dt;
+      this.solver.solve(this.ctx, i, neighbors, pref, this.vel);
+      let vx = this.vel.x;
+      let vy = this.vel.y;
       const speed = Math.sqrt(vx * vx + vy * vy);
       const max = store.speed[i]!;
       if (speed > max) {
@@ -505,7 +640,7 @@ export class CrowdSimulation {
     congestion?.saveState?.(writer);
     writer.number(this.gridCostHash());
     guidance.saveState(writer);
-    for (const component of [...this.modifiers, ...this.forces]) {
+    for (const component of this.components()) {
       component.saveState?.(writer);
     }
     return writer.finish();
@@ -555,7 +690,7 @@ export class CrowdSimulation {
     congestion?.loadState?.(reader);
     reader.expect('terrain', this.gridCostHash(), reader.number());
     guidance.loadState(reader);
-    for (const component of [...this.modifiers, ...this.forces]) {
+    for (const component of this.components()) {
       component.loadState?.(reader);
     }
     reader.assertEnd();
@@ -568,16 +703,17 @@ export class CrowdSimulation {
       math: this.ctx.math === strictMath ? 'strict' : 'native',
       neighborRadius: this.neighborRadius,
       maxNeighbors: this.maxNeighbors,
-      relaxationTime: this.relaxation,
       arrivalRadius: this.arrivalRadius,
       arrivalChainGap: this.chainGap,
       stuckDistance: this.stuckDistance,
       stuckTime: this.stuckTime,
-      guidance: optionsFingerprint(this.guidance),
-      preferredModifiers: this.modifiers.map(optionsFingerprint),
-      forces: this.forces.map(optionsFingerprint),
-      overlap: this.overlap && optionsFingerprint(this.overlap),
-      congestion: this.congestion && optionsFingerprint(this.congestion),
+      guidance: componentFingerprint(this.guidance),
+      preferredModifiers: this.modifiers.map(componentFingerprint),
+      solver: componentFingerprint(this.solver),
+      targets: componentFingerprint(this.targets),
+      arrival: componentFingerprint(this.arrival),
+      overlap: componentFingerprint(this.overlap),
+      congestion: componentFingerprint(this.congestion),
     });
   }
 
@@ -628,27 +764,32 @@ export class CrowdSimulation {
     this.disposed = true;
     this.congestion?.dispose();
     this.guidance.dispose();
+    for (const component of this.components()) {
+      component.dispose?.();
+    }
     this.store.clear();
     this.hash.build(this.store);
   }
 
+  private isGuided(i: number): boolean {
+    const state = this.store.stateCode[i];
+    return this.store.goalSet[i] === 1 && state !== ARRIVED_CODE && state !== YIELDING_CODE;
+  }
+
   private updateStates(dt: number): void {
     const store = this.store;
-    const arrived = stateCode(AgentState.ARRIVED);
     for (let i = 0; i < store.count; i++) {
-      if (!store.goalSet[i]) {
-        store.stateCode[i] = stateCode(AgentState.IDLE);
-        continue;
-      }
-      if (store.stateCode[i] === arrived) {
+      if (!this.isGuided(i)) {
+        this.updateRestingState(i, store.goalSet[i] ? ARRIVED_CODE : IDLE_CODE);
         continue;
       }
       const x = store.px[i]!;
       const y = store.py[i]!;
-      const gx = store.goalX[i]! + 0.5 - x;
-      const gy = store.goalY[i]! + 0.5 - y;
+      const gx = store.tgtX[i]! - x;
+      const gy = store.tgtY[i]! - y;
       if (gx * gx + gy * gy <= this.arrivalRadius * this.arrivalRadius || this.touchesArrived(i)) {
-        store.stateCode[i] = arrived;
+        store.stateCode[i] = ARRIVED_CODE;
+        store.settle(i);
         continue;
       }
       if (this.status[i] === STATUS_UNREACHABLE) {
@@ -672,12 +813,24 @@ export class CrowdSimulation {
     }
   }
 
+  private updateRestingState(i: number, rest: number): void {
+    const store = this.store;
+    const action = this.status[i];
+    if (action === STATUS_YIELD) {
+      store.stateCode[i] = YIELDING_CODE;
+      return;
+    }
+    if (action === STATUS_SETTLE) {
+      store.settle(i);
+    }
+    store.stateCode[i] = rest;
+  }
+
   private touchesArrived(i: number): boolean {
     if (this.chainGap <= 0) {
       return false;
     }
     const store = this.store;
-    const arrived = stateCode(AgentState.ARRIVED);
     const ri = store.rad[i]!;
     const reach = ri + store.maxRadius + this.chainGap;
     const n = this.hash.gather(store.px[i]!, store.py[i]!, reach);
@@ -686,7 +839,7 @@ export class CrowdSimulation {
       const j = cand[c]!;
       if (
         j === i ||
-        store.stateCode[j] !== arrived ||
+        (store.stateCode[j] !== ARRIVED_CODE && store.stateCode[j] !== YIELDING_CODE) ||
         store.grp[j] !== store.grp[i] ||
         store.goalX[j] !== store.goalX[i] ||
         store.goalY[j] !== store.goalY[i]
@@ -703,6 +856,17 @@ export class CrowdSimulation {
     return false;
   }
 
+  private components(): readonly CrowdLifecycle[] {
+    return [this.targets, ...this.modifiers, this.solver, this.arrival];
+  }
+
+  private releaseComponents(agent: AgentId): void {
+    this.guidance.release(agent);
+    for (const component of this.components()) {
+      component.release?.(agent);
+    }
+  }
+
   private ensureHash(): void {
     this.store.compact();
     if (this.hashDirty) {
@@ -716,6 +880,15 @@ export class CrowdSimulation {
       this.nvx = new Float64Array(n * 2);
       this.nvy = new Float64Array(n * 2);
       this.status = new Uint8Array(n * 2);
+    }
+  }
+
+  private assertTarget(target: Readonly<Vec2>): void {
+    if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) {
+      throw new RangeError(`target must be finite, got (${target.x}, ${target.y})`);
+    }
+    if (this.nav.isBlocked(Math.floor(target.x), Math.floor(target.y))) {
+      throw new RangeError(`target (${target.x}, ${target.y}) must lie on a passable cell of the map`);
     }
   }
 
@@ -741,9 +914,19 @@ interface MutableContext extends CrowdContext {
   neighbors: NeighborQuery;
 }
 
-const STATUS_NONE = 0;
 const STATUS_OK = 1;
 const STATUS_UNREACHABLE = 2;
+const STATUS_HOLD = 3;
+const STATUS_YIELD = 4;
+const STATUS_SETTLE = 5;
+const ARRIVAL_STATUS: Readonly<Record<ArrivalAction, number>> = {
+  hold: STATUS_HOLD,
+  yield: STATUS_YIELD,
+  settle: STATUS_SETTLE,
+};
+const IDLE_CODE = stateCode(AgentState.IDLE);
+const ARRIVED_CODE = stateCode(AgentState.ARRIVED);
+const YIELDING_CODE = stateCode(AgentState.YIELDING);
 
 const FLOAT64_BITS = new DataView(new ArrayBuffer(8));
 
@@ -758,17 +941,6 @@ function restoreSectorCosts(sectorCosts: readonly SectorCosts[]): void {
     if (costField.getVersion() !== version) {
       costField.setCosts(costs);
     }
-  }
-}
-
-function clamp(v: Vec2, max: number): void {
-  if (max === Infinity) {
-    return;
-  }
-  const len = Math.sqrt(v.x * v.x + v.y * v.y);
-  if (len > max) {
-    v.x *= max / len;
-    v.y *= max / len;
   }
 }
 

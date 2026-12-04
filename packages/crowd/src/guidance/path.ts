@@ -12,6 +12,7 @@ import { integer, nonNegative, positive } from '../options.js';
 import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
+import { aimAt, isOwnTarget } from './aim.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './types.js';
 
 export interface PathGuidanceOptions {
@@ -21,15 +22,15 @@ export interface PathGuidanceOptions {
   readonly replanInterval?: number;
   /** A waypoint counts as reached within this distance of its cell center (cells). Default 0.35. */
   readonly waypointRadius?: number;
-  /** Agents slow down linearly within this distance of their goal (cells). Default 1.5. */
+  /** Agents slow down linearly within this distance of their target (cells). Default 1.5. */
   readonly slowRadius?: number;
   /** Ticks before an unreachable goal is tried again (any cost change retries at once). Default 20. */
   readonly retryInterval?: number;
 }
 
 interface AgentPath {
-  goalNe: number;
-  goalSe: number;
+  destNe: number;
+  destSe: number;
   waypoints: Waypoint[];
   index: number;
   sectors: Set<SectorId>;
@@ -52,6 +53,10 @@ interface AgentPath {
  * invalidation came in, or every `replanInterval` (both within the budget).
  * UNSAFE invalidations need no extra handling: a path that became blocked is
  * noticed by the line check before the agent walks into it.
+ *
+ * The path leads to the cell of the agent's target. An agent whose target
+ * differs from the goal cell center heads straight for it once the line to
+ * its cell is walkable.
  */
 export class PathGuidance implements GuidanceProvider {
   private readonly pathfinder: Pathfinder;
@@ -145,12 +150,16 @@ export class PathGuidance implements GuidanceProvider {
     const nav = ctx.navigation;
     const goalNe = agents.goalNe(i);
     const goalSe = agents.goalSe(i);
+    const targetX = agents.targetX(i);
+    const targetY = agents.targetY(i);
+    const destNe = Math.floor(targetX);
+    const destSe = Math.floor(targetY);
     const id = agents.id(i);
     let path = this.paths.get(id);
-    if (!path || path.goalNe !== goalNe || path.goalSe !== goalSe) {
+    if (!path || path.destNe !== destNe || path.destSe !== destSe) {
       path = {
-        goalNe,
-        goalSe,
+        destNe,
+        destSe,
         waypoints: [],
         index: 0,
         sectors: new Set(),
@@ -171,8 +180,12 @@ export class PathGuidance implements GuidanceProvider {
     if (goalNe < 0 || goalSe < 0 || goalNe >= nav.width || goalSe >= nav.height || nav.isBlocked(goalNe, goalSe)) {
       return GuidanceStatus.UNREACHABLE;
     }
-    if (ne === goalNe && se === goalSe) {
-      this.aim(x, y, goalNe, goalSe, goalNe, goalSe, maxSpeed, out);
+    if (isOwnTarget(targetX, targetY, goalNe, goalSe) && isLineWalkable(this.grid, ne, se, destNe, destSe)) {
+      aimAt(x, y, targetX, targetY, targetX, targetY, maxSpeed, this.slowRadius, out);
+      return GuidanceStatus.OK;
+    }
+    if (ne === destNe && se === destSe) {
+      aimAt(x, y, destNe + 0.5, destSe + 0.5, targetX, targetY, maxSpeed, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
     if (nav.isBlocked(ne, se)) {
@@ -223,7 +236,7 @@ export class PathGuidance implements GuidanceProvider {
       path.index++;
       wp = wps[path.index]!;
     }
-    this.aim(x, y, wp.ne, wp.se, goalNe, goalSe, maxSpeed, out);
+    aimAt(x, y, wp.ne + 0.5, wp.se + 0.5, targetX, targetY, maxSpeed, this.slowRadius, out);
     return GuidanceStatus.OK;
   }
 
@@ -264,8 +277,8 @@ export class PathGuidance implements GuidanceProvider {
     for (const [agent, path] of this.paths) {
       writer.numbers([
         agent,
-        path.goalNe,
-        path.goalSe,
+        path.destNe,
+        path.destSe,
         path.index,
         path.plannedTick,
         path.stale ? 1 : 0,
@@ -289,15 +302,15 @@ export class PathGuidance implements GuidanceProvider {
     this.cursor = cursor!;
     this.lastServed = lastServed!;
     for (let n = reader.number(); n > 0; n--) {
-      const [agent, goalNe, goalSe, index, plannedTick, stale, unreachableTick, unreachableEpoch] = reader.numbers();
+      const [agent, destNe, destSe, index, plannedTick, stale, unreachableTick, unreachableEpoch] = reader.numbers();
       const flatWaypoints = reader.numbers();
       const waypoints: Waypoint[] = [];
       for (let k = 0; k < flatWaypoints.length; k += 2) {
         waypoints.push({ ne: flatWaypoints[k]!, se: flatWaypoints[k + 1]! });
       }
       this.paths.set(agent!, {
-        goalNe: goalNe!,
-        goalSe: goalSe!,
+        destNe: destNe!,
+        destSe: destSe!,
         waypoints,
         index: index!,
         sectors: new Set(reader.numbers()),
@@ -314,7 +327,7 @@ export class PathGuidance implements GuidanceProvider {
     const result = this.pathfinder.getPath({
       gridId: this.gridId,
       start: { ne, se },
-      target: { ne: path.goalNe, se: path.goalSe },
+      target: { ne: path.destNe, se: path.destSe },
     });
     path.plannedTick = this.tick;
     path.stale = false;
@@ -354,30 +367,6 @@ export class PathGuidance implements GuidanceProvider {
 
   private lineClear(ne: number, se: number, to: Waypoint): boolean {
     return isLineWalkable(this.grid, ne, se, to.ne, to.se);
-  }
-
-  private aim(
-    x: number,
-    y: number,
-    aimNe: number,
-    aimSe: number,
-    goalNe: number,
-    goalSe: number,
-    maxSpeed: number,
-    out: Vec2,
-  ): void {
-    const dx = aimNe + 0.5 - x;
-    const dy = aimSe + 0.5 - y;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len < 1e-9) {
-      return;
-    }
-    const gx = goalNe + 0.5 - x;
-    const gy = goalSe + 0.5 - y;
-    const toGoal = Math.sqrt(gx * gx + gy * gy);
-    const speed = this.slowRadius > 0 ? maxSpeed * Math.min(1, toGoal / this.slowRadius) : maxSpeed;
-    out.x = (dx / len) * speed;
-    out.y = (dy / len) * speed;
   }
 }
 

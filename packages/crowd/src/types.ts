@@ -13,6 +13,9 @@ export type AgentId = number;
  * - `UNREACHABLE`: the guidance has no route to the goal.
  * - `STUCK`: has a route, but made too little progress over the last window
  *   (held back by other agents or walls); it keeps trying.
+ * - `YIELDING`: arrived or idle, but stepping aside for another agent or
+ *   returning to its home position (see `ArrivalBehavior`). Use
+ *   `CrowdSimulation.hasArrived()` to ask whether an agent reached its goal.
  */
 export const AgentState = {
   IDLE: 'IDLE',
@@ -20,6 +23,7 @@ export const AgentState = {
   ARRIVED: 'ARRIVED',
   UNREACHABLE: 'UNREACHABLE',
   STUCK: 'STUCK',
+  YIELDING: 'YIELDING',
 } as const;
 export type AgentState = (typeof AgentState)[keyof typeof AgentState];
 
@@ -39,6 +43,8 @@ export interface AgentParams {
   readonly velocity?: Readonly<Vec2>;
   /** Target cell; the agent starts `IDLE` without one. */
   readonly goal?: TileDelta;
+  /** The point within the goal to head for, as in `setGoal()`; the target assigner chooses one when omitted. */
+  readonly target?: Readonly<Vec2>;
   /**
    * Start `ARRIVED` at `goal` instead of `MOVING`, e.g. to carry an arrived
    * agent over into a new simulation. Ignored without a goal.

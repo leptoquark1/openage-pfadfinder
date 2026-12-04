@@ -1,4 +1,4 @@
-export const SNAPSHOT_FORMAT_VERSION = 1;
+export const SNAPSHOT_FORMAT_VERSION = 4;
 const SNAPSHOT_MAGIC = 0x43525744;
 
 export class SnapshotWriter {
@@ -152,7 +152,14 @@ export class SnapshotError extends Error {
   override readonly name = 'SnapshotError';
 }
 
-export function optionsFingerprint(component: unknown): string {
-  const options = (component as { readonly options?: unknown } | null)?.options;
-  return options === undefined ? '' : JSON.stringify(options);
+export function componentFingerprint(component: object | null | undefined): unknown {
+  if (!component) {
+    return null;
+  }
+  const { options, forces } = component as { readonly options?: unknown; readonly forces?: unknown };
+  return {
+    kind: component.constructor.name,
+    options: options ?? null,
+    ...(Array.isArray(forces) && { forces: forces.map(componentFingerprint) }),
+  };
 }

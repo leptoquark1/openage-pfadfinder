@@ -1760,7 +1760,7 @@ export class World {
       }
       crowd.step();
       for (const mob of this.mobs) {
-        if (crowd.getState(mob.agent) === 'ARRIVED') {
+        if (crowd.hasArrived(mob.agent)) {
           this.onArrived(mob);
         }
       }
@@ -1792,6 +1792,10 @@ export class World {
 
   protected goalsChanged(): void {
     this.markDirty();
+  }
+
+  protected hasArrived(mob: Mob): boolean {
+    return this.crowd !== null && mob.agent >= 0 && this.crowd.hasArrived(mob.agent);
   }
 
   protected agentState(mob: Mob): string | null {
@@ -1839,7 +1843,7 @@ export class World {
     for (const mob of this.mobs) {
       if (this.crowd && mob.agent >= 0) {
         velocities.set(mob, this.crowd.getVelocity(mob.agent));
-        if (this.crowd.getState(mob.agent) === 'ARRIVED') {
+        if (this.crowd.hasArrived(mob.agent)) {
           arrivedMobs.add(mob);
         }
       }

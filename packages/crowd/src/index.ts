@@ -1,4 +1,5 @@
-export type { CrowdOptions } from './simulation.js';
+export { crowdPresets } from './presets.js';
+export type { CrowdOptions, CrowdTuning } from './simulation.js';
 export { CrowdSimulation } from './simulation.js';
 export type { AgentId, AgentParams } from './types.js';
 export { AgentState } from './types.js';
@@ -14,6 +15,10 @@ export type {
 } from './context.js';
 export type { GuidanceProvider } from './guidance/types.js';
 export { GuidanceStatus, Invalidation } from './guidance/types.js';
+export type { CrowdLifecycle } from './lifecycle.js';
+export type { VelocitySolver } from './solvers/types.js';
+export type { TargetAssigner, TargetRequest } from './targets/types.js';
+export type { ArrivalAction, ArrivalBehavior } from './arrival/types.js';
 export type { PreferredVelocityModifier, SteeringForce } from './steering/types.js';
 export type { CongestionCommit, CongestionModel, CostChange } from './congestion/types.js';
 
@@ -21,6 +26,16 @@ export type { FlowRouteGuidanceOptions } from './guidance/flow-route.js';
 export { FlowRouteGuidance } from './guidance/flow-route.js';
 export type { PathGuidanceOptions } from './guidance/path.js';
 export { PathGuidance } from './guidance/path.js';
+export type { SocialForceSolverOptions, SocialForceSolverParts } from './solvers/social-force.js';
+export { SocialForceSolver } from './solvers/social-force.js';
+export type { OrcaSolverOptions } from './solvers/orca.js';
+export { OrcaSolver } from './solvers/orca.js';
+export { HoldPosition } from './arrival/hold-position.js';
+export type { StepAsideReturnHomeOptions } from './arrival/step-aside.js';
+export { StepAsideReturnHome } from './arrival/step-aside.js';
+export { CellCenterTargets } from './targets/cell-center.js';
+export type { SlotTargetsOptions } from './targets/slots.js';
+export { SlotTargets } from './targets/slots.js';
 export type { PowerLawOptions } from './steering/power-law.js';
 export { PowerLawAvoidance } from './steering/power-law.js';
 export type { SeparationOptions } from './steering/separation.js';

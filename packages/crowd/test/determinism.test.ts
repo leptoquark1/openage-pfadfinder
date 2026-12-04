@@ -2,48 +2,24 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
+import { crowdPresets } from '../src/presets.ts';
 import type { CrowdOptions } from '../src/simulation.ts';
 import { nativeMath } from '../src/strict-math.ts';
-import { simulation, worldFromRows } from './helpers.ts';
+import { runCorridorScenario } from './helpers.ts';
 
-function run(ticks: number, math: CrowdOptions['math'] = 'native'): number {
-  const rows = ['################################'];
-  for (let y = 0; y < 14; y++) {
-    rows.push(y === 6 ? '#...............#..............#' : '#..............................#');
-  }
-  rows.push('################################');
-  const sim = simulation(worldFromRows(rows, 8), { congestion: new DensityCostModel(), math });
-  let seed = 99;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 2 ** 32;
-  };
-  const ids: number[] = [];
-  for (let k = 0; k < 40; k++) {
-    const east = k % 2 === 0;
-    ids.push(
-      sim.addAgent({
-        position: { x: east ? 2 + rnd() * 6 : 24 + rnd() * 6, y: 2 + rnd() * 12 },
-        radius: 0.35,
-        maxSpeed: 1 + rnd(),
-        group: east ? 0 : 1,
-        goal: { ne: east ? 29 : 2, se: 1 + Math.floor(rnd() * 13) },
-      }),
-    );
-  }
-  for (let t = 0; t < ticks; t++) {
-    sim.step();
-    for (const id of ids) {
-      if (sim.getState(id) === 'ARRIVED') {
-        const p = sim.getPosition(id);
-        sim.setGoal(id, { ne: p.x < 16 ? 29 : 2, se: Math.floor(p.y) });
-      }
-    }
-    if (t === Math.floor(ticks / 2)) {
-      sim.applyTerrain([{ ne: 16, se: 10, cost: 255 }]);
-    }
-  }
-  return sim.stateHash();
+type Strategy = () => Partial<CrowdOptions>;
+
+const STRATEGIES: Record<string, Strategy> = {
+  'social force': crowdPresets.socialForce,
+  ORCA: crowdPresets.orca,
+};
+
+function run(
+  ticks: number,
+  math: CrowdOptions['math'] = 'native',
+  strategy: Strategy = STRATEGIES['social force']!,
+): number {
+  return runCorridorScenario(() => ({ ...strategy(), congestion: new DensityCostModel(), math }), ticks);
 }
 
 describe('determinism', () => {
@@ -73,11 +49,13 @@ describe('lockstep across engines', () => {
     vi.restoreAllMocks();
   });
 
-  it('does not depend on the engine math in strict mode', { timeout: 60_000 }, () => {
-    const exact = run(2000, 'strict');
-    perturbEngineMath();
-    expect(run(2000, 'strict')).toBe(exact);
-  });
+  for (const [name, strategy] of Object.entries(STRATEGIES)) {
+    it(`does not depend on the engine math in strict mode with ${name}`, { timeout: 60_000 }, () => {
+      const exact = run(2000, 'strict', strategy);
+      perturbEngineMath();
+      expect(run(2000, 'strict', strategy)).toBe(exact);
+    });
+  }
 
   it('depends on the engine math in native mode', { timeout: 60_000 }, () => {
     const exact = run(2000, 'native');
@@ -87,7 +65,9 @@ describe('lockstep across engines', () => {
 
   it('keeps engine dependent math out of the sources', () => {
     const sourceDirectory = join(import.meta.dirname, '../src');
-    const forbidden = new RegExp(`(?<![\\w$])Math\\.(${ENGINE_DEPENDENT_MATH.join('|')})\\b`);
+    const forbidden = new RegExp(
+      `(?<![\\w$])Math\\.(${ENGINE_DEPENDENT_MATH.join('|')})\\b|[\\w)\\]]\\s*\\*\\*\\s*[\\w(]`,
+    );
     const offenders = readdirSync(sourceDirectory, { recursive: true, encoding: 'utf8' })
       .filter(file => file.endsWith('.ts') && !file.endsWith('strict-math.ts'))
       .filter(file => forbidden.test(readFileSync(join(sourceDirectory, file), 'utf8')));

@@ -78,7 +78,7 @@ export class CrowdScene extends World {
         }
         total++;
         const state = this.agentState(mob);
-        if (state === 'ARRIVED') {
+        if (this.hasArrived(mob)) {
           arrived++;
         } else if (state === 'STUCK' || state === 'UNREACHABLE') {
           stuck++;
@@ -451,7 +451,7 @@ export class CrowdScene extends World {
         }
         total++;
         const state = this.agentState(mob);
-        if (state === 'ARRIVED') {
+        if (this.hasArrived(mob)) {
           arrived++;
         } else {
           open++;
