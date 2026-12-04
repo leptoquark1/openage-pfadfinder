@@ -1,6 +1,6 @@
 {
   "name": "@leptoquark1/openage-pfadfinder-crowd",
-  "version": "0.0.0-alpha4",
+  "version": "0.0.0",
   "description": "Crowd simulation for openage-pfadfinder: steering, avoidance, lane formation and congestion costs",
   "keywords": [
     "crowd-simulation",
