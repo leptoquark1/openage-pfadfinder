@@ -611,9 +611,9 @@ export class CrowdSimulation {
     };
     for (let i = 0; i < store.count; i++) {
       for (const v of [store.ids[i]!, store.px[i]!, store.py[i]!, store.pvx[i]!, store.pvy[i]!]) {
-        F64[0] = v;
-        mix(U32[0]!);
-        mix(U32[1]!);
+        FLOAT64_BITS.setFloat64(0, v, true);
+        mix(FLOAT64_BITS.getUint32(0, true));
+        mix(FLOAT64_BITS.getUint32(4, true));
       }
       mix(store.stateCode[i]!);
     }
@@ -750,8 +750,7 @@ const STATUS_NONE = 0;
 const STATUS_OK = 1;
 const STATUS_UNREACHABLE = 2;
 
-const F64 = new Float64Array(1);
-const U32 = new Uint32Array(F64.buffer);
+const FLOAT64_BITS = new DataView(new ArrayBuffer(8));
 
 interface SectorCosts {
   readonly costField: CostField;
