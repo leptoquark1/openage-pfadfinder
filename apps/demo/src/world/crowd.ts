@@ -263,9 +263,9 @@ function separationOptions(settings: CrowdSettings) {
   return { range: settings.personalSpace, strength: settings.separationStrength };
 }
 
-const REBUILD_SETTINGS = [
-  'guidance',
-  'congestion',
+const REBUILD_SWITCHES = ['guidance', 'congestion'] as const satisfies readonly (keyof CrowdSettings)[];
+
+const REBUILD_SLIDERS = [
   'neighborRadius',
   'maxNeighbors',
   'relaxationTime',
@@ -310,7 +310,12 @@ export function createCrowd(
  * value the simulation only takes at construction. Everything else is changed live by `applyCrowdSettings`.
  */
 export function needsNewCrowd(from: CrowdSettings, to: CrowdSettings): boolean {
-  return (from.side === 'off') !== (to.side === 'off') || REBUILD_SETTINGS.some(key => from[key] !== to[key]);
+  return switchNeedsNewCrowd(from, to) || REBUILD_SLIDERS.some(key => from[key] !== to[key]);
+}
+
+/** True when a switch, not a slider, needs a new crowd: the side rule on or off, the guidance or congestion. */
+export function switchNeedsNewCrowd(from: CrowdSettings, to: CrowdSettings): boolean {
+  return (from.side === 'off') !== (to.side === 'off') || REBUILD_SWITCHES.some(key => from[key] !== to[key]);
 }
 
 /** Change the running strategies to the settings (those `needsNewCrowd` does not cover). */
