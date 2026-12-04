@@ -1,5 +1,6 @@
 import type { SectorId } from '@leptoquark1/openage-pfadfinder';
 import type { CrowdContext } from '../context.js';
+import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
 
@@ -44,4 +45,6 @@ export interface GuidanceProvider {
   /** The agent was removed or got a new goal: drop what is kept for it. */
   release(agent: AgentId): void;
   dispose(): void;
+  saveState?(writer: SnapshotWriter): void;
+  loadState?(reader: SnapshotReader): void;
 }

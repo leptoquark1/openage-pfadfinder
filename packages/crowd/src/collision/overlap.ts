@@ -35,6 +35,10 @@ export class OverlapResolver {
     this.stiffness = options.stiffness ?? 1;
   }
 
+  get options(): Required<OverlapResolverOptions> {
+    return { iterations: this.iterations, stiffness: this.stiffness };
+  }
+
   /** Run the passes; `hash` is rebuilt as needed. Returns the overlap left (sum of depths). */
   resolve(store: AgentStore, hash: SpatialHash, nav: NavigationView): number {
     let left = 0;

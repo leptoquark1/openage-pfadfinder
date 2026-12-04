@@ -9,6 +9,7 @@ import {
 } from '@leptoquark1/openage-pfadfinder';
 import type { CrowdContext } from '../context.js';
 import { nonNegative, positive } from '../options.js';
+import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './types.js';
@@ -257,6 +258,66 @@ export class PathGuidance implements GuidanceProvider {
 
   dispose(): void {
     this.paths.clear();
+  }
+
+  saveState(writer: SnapshotWriter): void {
+    writer.numbers([
+      this.epoch,
+      this.budget,
+      this.urgentBudget,
+      this.tick,
+      this.dt,
+      this.plans,
+      this.cursor,
+      this.lastServed,
+    ]);
+    writer.number(this.paths.size);
+    for (const [agent, path] of this.paths) {
+      writer.numbers([
+        agent,
+        path.goalNe,
+        path.goalSe,
+        path.index,
+        path.plannedTick,
+        path.stale ? 1 : 0,
+        path.unreachableTick,
+        path.unreachableEpoch,
+      ]);
+      writer.numbers(path.waypoints.flatMap(waypoint => [waypoint.ne, waypoint.se]));
+      writer.numbers([...path.sectors]);
+    }
+  }
+
+  loadState(reader: SnapshotReader): void {
+    this.paths.clear();
+    const [epoch, budget, urgentBudget, tick, dt, plans, cursor, lastServed] = reader.numbers();
+    this.epoch = epoch!;
+    this.budget = budget!;
+    this.urgentBudget = urgentBudget!;
+    this.tick = tick!;
+    this.dt = dt!;
+    this.plans = plans!;
+    this.cursor = cursor!;
+    this.lastServed = lastServed!;
+    for (let n = reader.number(); n > 0; n--) {
+      const [agent, goalNe, goalSe, index, plannedTick, stale, unreachableTick, unreachableEpoch] = reader.numbers();
+      const flatWaypoints = reader.numbers();
+      const waypoints: Waypoint[] = [];
+      for (let k = 0; k < flatWaypoints.length; k += 2) {
+        waypoints.push({ ne: flatWaypoints[k]!, se: flatWaypoints[k + 1]! });
+      }
+      this.paths.set(agent!, {
+        goalNe: goalNe!,
+        goalSe: goalSe!,
+        waypoints,
+        index: index!,
+        sectors: new Set(reader.numbers()),
+        plannedTick: plannedTick!,
+        stale: stale === 1,
+        unreachableTick: unreachableTick!,
+        unreachableEpoch: unreachableEpoch!,
+      });
+    }
   }
 
   /** Plan a fresh path from (ne, se); false when there is none. */

@@ -1,4 +1,5 @@
 import type { DensityFieldView } from '../context.js';
+import { SnapshotError, type SnapshotReader, type SnapshotWriter } from '../snapshot.js';
 import { strictExp } from '../strict-math.js';
 
 /** Densities below this count as zero and leave the active set. */
@@ -103,6 +104,34 @@ export class DensityField implements DensityFieldView {
       this.inList[c] = 0;
     }
     this.activeCount = 0;
+  }
+
+  saveState(writer: SnapshotWriter): void {
+    const cells = this.active.subarray(0, this.activeCount);
+    writer.numbers(cells);
+    writer.numbers(Array.from(cells, c => this.rho[c]!));
+  }
+
+  loadState(reader: SnapshotReader): void {
+    this.clear();
+    const cells = reader.numbers();
+    const densities = reader.numbers();
+    if (densities.length !== cells.length) {
+      throw new SnapshotError('density cells and values differ in length');
+    }
+    if (this.active.length < cells.length) {
+      this.active = new Int32Array(cells.length);
+    }
+    for (let k = 0; k < cells.length; k++) {
+      const c = cells[k]!;
+      if (!(c >= 0 && c < this.rho.length)) {
+        throw new SnapshotError(`density cell ${c} lies outside the map`);
+      }
+      this.active[k] = c;
+      this.rho[c] = densities[k]!;
+      this.inList[c] = 1;
+    }
+    this.activeCount = cells.length;
   }
 
   private deposit(ne: number, se: number, w: number): void {
