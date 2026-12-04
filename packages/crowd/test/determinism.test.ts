@@ -1,25 +1,17 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { StepAsideReturnHome } from '../src/arrival/step-aside.ts';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
+import { crowdPresets } from '../src/presets.ts';
 import type { CrowdOptions } from '../src/simulation.ts';
-import { OrcaSolver } from '../src/solvers/orca.ts';
 import { nativeMath } from '../src/strict-math.ts';
-import { SlotTargets } from '../src/targets/slots.ts';
 import { runCorridorScenario } from './helpers.ts';
 
 type Strategy = () => Partial<CrowdOptions>;
 
 const STRATEGIES: Record<string, Strategy> = {
-  'social force': () => ({}),
-  ORCA: () => ({
-    solver: new OrcaSolver(),
-    targets: new SlotTargets(),
-    arrival: new StepAsideReturnHome(),
-    preferredModifiers: [],
-    arrivalChainGap: 0,
-  }),
+  'social force': crowdPresets.socialForce,
+  ORCA: crowdPresets.orca,
 };
 
 function run(

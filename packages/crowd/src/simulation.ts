@@ -70,6 +70,12 @@ export interface CrowdOptions {
   readonly math?: 'native' | 'strict';
 }
 
+/** The options of `CrowdSimulation` that `configure()` changes while it runs. */
+export type CrowdTuning = Pick<
+  CrowdOptions,
+  'neighborRadius' | 'maxNeighbors' | 'arrivalRadius' | 'arrivalChainGap' | 'stuckDistance' | 'stuckTime'
+>;
+
 /**
  * A crowd on one grid of a pathfinder, advanced in fixed timesteps.
  *
@@ -99,12 +105,12 @@ export class CrowdSimulation {
   private readonly arrival: ArrivalBehavior;
   private readonly overlap: OverlapResolver | null;
   private readonly congestion: CongestionModel | null;
-  private readonly neighborRadius: number;
-  private readonly maxNeighbors: number;
-  private readonly arrivalRadius: number;
-  private readonly chainGap: number;
-  private readonly stuckDistance: number;
-  private readonly stuckTime: number;
+  private neighborRadius = 4;
+  private maxNeighbors = 10;
+  private arrivalRadius = 0.5;
+  private chainGap = 0.2;
+  private stuckDistance = 0.5;
+  private stuckTime = 2;
 
   private hash: SpatialHash;
   private hashCellSize: number;
@@ -133,12 +139,7 @@ export class CrowdSimulation {
     if (options.math !== undefined && options.math !== 'native' && options.math !== 'strict') {
       throw new RangeError(`math must be 'native' or 'strict', got ${options.math}`);
     }
-    const neighborRadius = positive('neighborRadius', options.neighborRadius ?? 4);
-    const maxNeighbors = integer('maxNeighbors', positive('maxNeighbors', options.maxNeighbors ?? 10));
-    const arrivalRadius = nonNegative('arrivalRadius', options.arrivalRadius ?? 0.5);
-    const arrivalChainGap = nonNegative('arrivalChainGap', options.arrivalChainGap ?? 0.2);
-    const stuckDistance = nonNegative('stuckDistance', options.stuckDistance ?? 0.5);
-    const stuckTime = positive('stuckTime', options.stuckTime ?? 2);
+    this.configure(options);
     const hashCellSize = positive('hashCellSize', options.hashCellSize ?? 2);
     this.timestep = options.timestep;
     this.grid = grid;
@@ -150,12 +151,6 @@ export class CrowdSimulation {
     this.arrival = options.arrival ?? new HoldPosition();
     this.overlap = options.overlap === undefined ? new OverlapResolver() : options.overlap;
     this.congestion = options.congestion ?? null;
-    this.neighborRadius = neighborRadius;
-    this.maxNeighbors = maxNeighbors;
-    this.arrivalRadius = arrivalRadius;
-    this.chainGap = arrivalChainGap;
-    this.stuckDistance = stuckDistance;
-    this.stuckTime = stuckTime;
 
     this.hashCellSize = hashCellSize;
     this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
@@ -168,6 +163,38 @@ export class CrowdSimulation {
       navigation: this.nav,
       density: this.congestion?.field,
       math: options.math === 'strict' ? strictMath : nativeMath,
+    };
+  }
+
+  /**
+   * Change the simulation's own options while it runs; omitted ones keep
+   * their value, an invalid one throws and changes nothing. `timestep`,
+   * `math`, `hashCellSize` and the components need a new simulation.
+   */
+  configure(options: CrowdTuning): void {
+    const neighborRadius = positive('neighborRadius', options.neighborRadius ?? this.neighborRadius);
+    const maxNeighbors = integer('maxNeighbors', positive('maxNeighbors', options.maxNeighbors ?? this.maxNeighbors));
+    const arrivalRadius = nonNegative('arrivalRadius', options.arrivalRadius ?? this.arrivalRadius);
+    const arrivalChainGap = nonNegative('arrivalChainGap', options.arrivalChainGap ?? this.chainGap);
+    const stuckDistance = nonNegative('stuckDistance', options.stuckDistance ?? this.stuckDistance);
+    const stuckTime = positive('stuckTime', options.stuckTime ?? this.stuckTime);
+    this.neighborRadius = neighborRadius;
+    this.maxNeighbors = maxNeighbors;
+    this.arrivalRadius = arrivalRadius;
+    this.chainGap = arrivalChainGap;
+    this.stuckDistance = stuckDistance;
+    this.stuckTime = stuckTime;
+  }
+
+  /** Current options of `configure()`. */
+  get options(): Required<CrowdTuning> {
+    return {
+      neighborRadius: this.neighborRadius,
+      maxNeighbors: this.maxNeighbors,
+      arrivalRadius: this.arrivalRadius,
+      arrivalChainGap: this.chainGap,
+      stuckDistance: this.stuckDistance,
+      stuckTime: this.stuckTime,
     };
   }
 

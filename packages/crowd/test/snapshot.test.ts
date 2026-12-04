@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { StepAsideReturnHome } from '../src/arrival/step-aside.ts';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
-import { OrcaSolver } from '../src/solvers/orca.ts';
-import { SlotTargets } from '../src/targets/slots.ts';
+import { crowdPresets } from '../src/presets.ts';
 import { FlowRouteGuidance } from '../src/guidance/flow-route.ts';
 import { PathGuidance } from '../src/guidance/path.ts';
 import { GuidanceStatus } from '../src/guidance/types.ts';
@@ -25,14 +23,7 @@ const CONFIGURATIONS: Record<string, OptionsFor> = {
     congestion: new DensityCostModel(),
   }),
   'strict math with congestion': () => ({ timestep: 1 / 20, congestion: new DensityCostModel(), math: 'strict' }),
-  'ORCA with slots and step aside': () => ({
-    timestep: 1 / 20,
-    solver: new OrcaSolver(),
-    targets: new SlotTargets(),
-    arrival: new StepAsideReturnHome(),
-    preferredModifiers: [],
-    arrivalChainGap: 0,
-  }),
+  'ORCA preset': () => ({ timestep: 1 / 20, ...crowdPresets.orca() }),
 };
 
 function populate(sim: CrowdSimulation): number[] {

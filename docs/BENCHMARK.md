@@ -69,21 +69,22 @@ Time per `CrowdSimulation.step()`. *Uniform*: agents spread over the map with ra
 packed around one goal, about 1.5 agents per cell. *+ congestion*: with `DensityCostModel`.
 
 <!-- benchmark-crowd:start -->
-Host: _Node v26 · AMD Ryzen 7 9800X3D 8-Core · x64_
+Host: _Node v24 · AMD Ryzen 7 9800X3D 8-Core · x64_
 
 Median time per `step()` (60 ticks after 40 warm-up), 256×256 map, sector size 16
 
-| Agents | Uniform | Uniform + congestion | Jam | Jam + congestion |
-| ---: | ---: | ---: | ---: | ---: |
-| **100** | 0.12&#x2009;<small>ms</small> | 0.14&#x2009;<small>ms</small> | 0.19&#x2009;<small>ms</small> | 0.19&#x2009;<small>ms</small> |
-| **500** | 0.42&#x2009;<small>ms</small> | 0.55&#x2009;<small>ms</small> | 1.10&#x2009;<small>ms</small> | 1.09&#x2009;<small>ms</small> |
-| **1,000** | 0.82&#x2009;<small>ms</small> | 0.94&#x2009;<small>ms</small> | 2.30&#x2009;<small>ms</small> | 2.29&#x2009;<small>ms</small> |
-| **5,000** | 3.92&#x2009;<small>ms</small> | 4.17&#x2009;<small>ms</small> | 11.94&#x2009;<small>ms</small> | 13.03&#x2009;<small>ms</small> |
-| **10,000** | 9.78&#x2009;<small>ms</small> | 10.13&#x2009;<small>ms</small> | 23.98&#x2009;<small>ms</small> | 25.41&#x2009;<small>ms</small> |
+| Agents | Uniform | Uniform + congestion | Jam | Jam + congestion | Uniform, ORCA | Jam, ORCA |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **100** | 0.11&#x2009;<small>ms</small> | 0.11&#x2009;<small>ms</small> | 0.21&#x2009;<small>ms</small> | 0.22&#x2009;<small>ms</small> | 0.08&#x2009;<small>ms</small> | 0.19&#x2009;<small>ms</small> |
+| **500** | 0.42&#x2009;<small>ms</small> | 0.55&#x2009;<small>ms</small> | 1.23&#x2009;<small>ms</small> | 1.22&#x2009;<small>ms</small> | 0.38&#x2009;<small>ms</small> | 0.91&#x2009;<small>ms</small> |
+| **1,000** | 0.85&#x2009;<small>ms</small> | 0.95&#x2009;<small>ms</small> | 2.61&#x2009;<small>ms</small> | 2.60&#x2009;<small>ms</small> | 0.79&#x2009;<small>ms</small> | 1.93&#x2009;<small>ms</small> |
+| **5,000** | 4.59&#x2009;<small>ms</small> | 4.84&#x2009;<small>ms</small> | 13.73&#x2009;<small>ms</small> | 14.64&#x2009;<small>ms</small> | 5.18&#x2009;<small>ms</small> | 10.07&#x2009;<small>ms</small> |
+| **10,000** | 12.20&#x2009;<small>ms</small> | 12.57&#x2009;<small>ms</small> | 27.64&#x2009;<small>ms</small> | 28.86&#x2009;<small>ms</small> | 12.60&#x2009;<small>ms</small> | 20.52&#x2009;<small>ms</small> |
 <!-- benchmark-crowd:end -->
 
 A jam costs about 2–3× a spread crowd: every agent has its full set of neighbors, and the overlap resolver works on
-every pair.
+every pair. ORCA costs about as much as the default strategy in a spread crowd and less in a jam, where its
+collision-free velocities leave the overlap resolver less to do.
 
 ### Usage
 

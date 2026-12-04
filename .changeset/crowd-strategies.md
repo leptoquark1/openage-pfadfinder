@@ -9,3 +9,5 @@ Agents head for a target point within their goal. `setGoal(id, goal, target?)` a
 Agents at rest get an exchangeable `ArrivalBehavior` and a home position (`getHome()`, `AgentView.homeX/homeY`). `HoldPosition` (default) stands still; `StepAsideReturnHome` steps aside for movers on a collision course, returns home afterwards and settles when its home stays occupied. The new state `AgentState.YIELDING` marks agents that step aside or return home; `hasArrived()` counts it as arrived when the agent has a goal. Snapshots carry homes (format version 4).
 
 `OrcaSolver` adds Optimal Reciprocal Collision Avoidance as a second velocity solver, ported from the linear programs of RVO2. It ignores `maxAccel` and steering forces, needs only exact arithmetic, and keeps lockstep.
+
+`crowdPresets.socialForce()` and `crowdPresets.orca()` return complete strategies. `CrowdSimulation.configure()` changes `neighborRadius`, `maxNeighbors`, `arrivalRadius`, `arrivalChainGap`, `stuckDistance` and `stuckTime` while the simulation runs, and `OverlapResolver.configure()` its passes and stiffness.

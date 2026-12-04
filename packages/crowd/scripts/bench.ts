@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { arch, cpus } from 'node:os';
 import { relative, resolve } from 'node:path';
 import { buildGrid, COST_MIN, Pathfinder } from '@leptoquark1/openage-pfadfinder';
-import { CrowdSimulation, DensityCostModel } from '../dist/index.js';
+import { CrowdSimulation, crowdPresets, DensityCostModel } from '../dist/index.js';
 
 const COUNTS = [100, 500, 1_000, 5_000, 10_000];
 const SIZE = 256;
@@ -16,14 +16,17 @@ interface Scenario {
   readonly label: string;
   readonly jam: boolean;
   readonly congestion: boolean;
+  readonly orca: boolean;
 }
 
 /** The columns of the table. */
 const SCENARIOS: readonly Scenario[] = [
-  { label: 'Uniform', jam: false, congestion: false },
-  { label: 'Uniform + congestion', jam: false, congestion: true },
-  { label: 'Jam', jam: true, congestion: false },
-  { label: 'Jam + congestion', jam: true, congestion: true },
+  { label: 'Uniform', jam: false, congestion: false, orca: false },
+  { label: 'Uniform + congestion', jam: false, congestion: true, orca: false },
+  { label: 'Jam', jam: true, congestion: false, orca: false },
+  { label: 'Jam + congestion', jam: true, congestion: true, orca: false },
+  { label: 'Uniform, ORCA', jam: false, congestion: false, orca: true },
+  { label: 'Jam, ORCA', jam: true, congestion: false, orca: true },
 ];
 
 const DOCS_FILE = resolve(import.meta.dirname, '../../../docs/BENCHMARK.md');
@@ -70,12 +73,13 @@ function renderTable(): string {
   ].join('\n');
 }
 
-function createCrowd(count: number, { jam, congestion }: Scenario): CrowdSimulation {
+function createCrowd(count: number, { jam, congestion, orca }: Scenario): CrowdSimulation {
   const pathfinder = new Pathfinder();
   const costs = new Uint8Array(SIZE * SIZE).fill(COST_MIN);
   pathfinder.addGrid(buildGrid(costs, { width: SIZE, height: SIZE }, SECTOR_SIZE));
   const sim = new CrowdSimulation(pathfinder, 0, {
     timestep: 1 / 20,
+    ...(orca && crowdPresets.orca()),
     congestion: congestion ? new DensityCostModel() : null,
   });
   const rnd = random(12345);

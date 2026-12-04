@@ -1,4 +1,5 @@
-export type { CrowdOptions } from './simulation.js';
+export { crowdPresets } from './presets.js';
+export type { CrowdOptions, CrowdTuning } from './simulation.js';
 export { CrowdSimulation } from './simulation.js';
 export type { AgentId, AgentParams } from './types.js';
 export { AgentState } from './types.js';

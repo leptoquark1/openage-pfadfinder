@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OverlapResolver } from '../src/collision/overlap.ts';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
 import { SocialForceSolver } from '../src/solvers/social-force.ts';
 import { PowerLawAvoidance } from '../src/steering/power-law.ts';
@@ -78,6 +79,37 @@ describe('configure()', () => {
     expect(model.options.commitInterval).toBe(1);
     expect(() => model.configure({ commitInterval: 0 })).toThrow(RangeError);
     expect(() => model.configure({ freeDensity: -1 })).toThrow(RangeError);
+  });
+});
+
+describe('configure() of the simulation and the overlap resolver', () => {
+  it('changes the simulation options live and validates', () => {
+    const sim = simulation(openWorld(16, 16));
+    expect(sim.options).toEqual({
+      neighborRadius: 4,
+      maxNeighbors: 10,
+      arrivalRadius: 0.5,
+      arrivalChainGap: 0.2,
+      stuckDistance: 0.5,
+      stuckTime: 2,
+    });
+    const id = sim.addAgent({ position: { x: 2.5, y: 2.5 }, radius: 0.4, maxSpeed: 1, goal: { ne: 6, se: 2 } });
+    sim.configure({ arrivalRadius: 4.5 });
+    sim.step();
+    expect(sim.getState(id)).toBe('ARRIVED');
+    expect(() => sim.configure({ neighborRadius: 6, maxNeighbors: 2.5 })).toThrow(RangeError);
+    expect(() => sim.configure({ stuckTime: 0 })).toThrow(RangeError);
+    expect(sim.options.neighborRadius).toBe(4);
+    expect(sim.options.arrivalRadius).toBe(4.5);
+  });
+
+  it('changes the overlap resolver live and validates', () => {
+    const overlap = new OverlapResolver();
+    overlap.configure({ iterations: 2 });
+    expect(overlap.options).toEqual({ iterations: 2, stiffness: 1 });
+    expect(() => overlap.configure({ iterations: 1, stiffness: 1.5 })).toThrow(RangeError);
+    expect(() => overlap.configure({ iterations: 0.5 })).toThrow(RangeError);
+    expect(overlap.options).toEqual({ iterations: 2, stiffness: 1 });
   });
 });
 

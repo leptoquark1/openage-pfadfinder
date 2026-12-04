@@ -971,7 +971,8 @@ and sources are in its [README](../packages/crowd/README.md).
 | ------- | ------ | ------------------ |
 | Global guidance | `guidance/flow-route.ts` | `Pathfinder.getFlowRoute()`, `FlowRoute.next()`, `isLineWalkable()`, `CostField.getVersion()` |
 | Map view | `navigation.ts` | `Grid.getSector()`, live `CostField.getCosts()` arrays |
-| Local steering | `steering/*`, `collision/*` | — |
+| Local steering | `steering/*`, `solvers/*`, `collision/*` | — |
+| Targets and arrival | `targets/*`, `arrival/*` | — |
 | Congestion | `congestion/*` | `CostField.setCosts()`, `Grid.updateCosts()` |
 
 How it relies on the core's contracts:
@@ -984,4 +985,19 @@ How it relies on the core's contracts:
   and replans at once when passability may have changed (`UNSAFE`), told apart by cost field versions.
 - **Known limits carry over** (section 9): congestion cannot change portal selection, and surcharged cells (cost above
   `COST_MIN`) block line of sight, so string-pulling stops in a jam.
+
+Strategies differ along three independent axes, each behind one interface; a preset (`crowdPresets`) combines one
+implementation per axis:
+
+| Axis | Interface | Implementations |
+| ---- | --------- | --------------- |
+| Velocity choice | `VelocitySolver` | `SocialForceSolver` (goal force, steering forces, acceleration clamp), `OrcaSolver` (RVO2 linear programs) |
+| Target model | `TargetAssigner` | `CellCenterTargets`, `SlotTargets` (hexagonal lattice, flood-fill reachability) |
+| Behavior after arrival | `ArrivalBehavior` | `HoldPosition`, `StepAsideReturnHome` (state `YIELDING`) |
+
+Every extension point may implement the `CrowdLifecycle` hooks (`prepare`, `release`, `dispose`, `saveState`,
+`loadState`); composites such as `SocialForceSolver` forward them to their parts. Per tick, `step()` first assigns
+pending targets, then runs congestion, the guidance and the components' `prepare()`. The simulation keeps the preferred
+velocity, the modifiers, the speed clamp, walls and overlap resolution. Every strategy reads only the `CrowdContext` of
+the tick and uses `ctx.math` for transcendental functions, so lockstep (`math: 'strict'`) holds for every preset.
 

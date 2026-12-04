@@ -1,14 +1,18 @@
 {
   "name": "@leptoquark1/openage-pfadfinder-crowd",
-  "version": "0.0.0-alpha4",
+  "version": "0.0.1",
   "description": "Crowd simulation for openage-pfadfinder: steering, avoidance, lane formation and congestion costs",
   "keywords": [
     "crowd-simulation",
+    "crowd-control",
     "flow-field",
     "openage",
     "pathfinding",
     "steering",
-    "typescript"
+    "typescript",
+    "rts",
+    "simulation",
+    "crowd"
   ],
   "homepage": "https://github.com/leptoquark1/openage-pfadfinder/tree/main/packages/crowd#readme",
   "bugs": {

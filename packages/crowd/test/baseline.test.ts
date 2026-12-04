@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
 import { PathGuidance } from '../src/guidance/path.ts';
+import { crowdPresets } from '../src/presets.ts';
 import type { CrowdOptions } from '../src/simulation.ts';
 import { runCorridorScenario, type World } from './helpers.ts';
 
@@ -33,6 +34,10 @@ const CONFIGURATIONS = ['native', 'strict'].flatMap(math =>
 );
 
 describe('default strategies', () => {
+  it('equal the social force preset', { timeout: 60_000 }, () => {
+    expect(runCorridorScenario(crowdPresets.socialForce, TICKS)).toBe(PINNED_STATE_HASHES['native / flow / free']);
+  });
+
   for (const name of CONFIGURATIONS) {
     it(`keep the pinned state hash with ${name}`, { timeout: 60_000 }, () => {
       expect(runCorridorScenario(optionsFor(name), TICKS)).toBe(PINNED_STATE_HASHES[name]);
