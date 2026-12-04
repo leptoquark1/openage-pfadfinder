@@ -35,6 +35,11 @@ export const GROUP_RANGES = {
 
 export const GROUP_COLORS = ['#4FD1C5', '#F5A623', '#F472B6', '#A78BFA', '#60A5FA', '#A3E635'] as const;
 
+export type SceneTemplate = 'crossing' | 'parking';
+
+const PARKING_CROSSERS = 8;
+const PARKING_CROSSING_DELAY = 8;
+
 const MEDIUM_GROUP = 30;
 const CORNER_INSET = 2;
 const STUCK_GRACE = 2;
@@ -181,12 +186,19 @@ export class CrowdScene extends World {
     return null;
   }
 
-  applyTemplate(name: 'crossing'): void {
-    if (name !== 'crossing') {
-      return;
-    }
+  applyTemplate(name: SceneTemplate): void {
     this.groups = [];
     this.nextGroupId = 0;
+    if (name === 'parking') {
+      this.createParkingGroups();
+    } else {
+      this.createCrossingGroups();
+    }
+    this.selected = this.groups[0]!.id;
+    this.toSetup();
+  }
+
+  private createCrossingGroups(): void {
     const right = Math.max(0, this.viewCols - 1 - CORNER_INSET);
     const bottom = Math.max(0, this.viewRows - 1 - CORNER_INSET);
     const corners: Waypoint[] = [
@@ -208,8 +220,32 @@ export class CrowdScene extends World {
         delay: 0,
       });
     });
-    this.selected = this.groups[0]!.id;
-    this.toSetup();
+  }
+
+  private createParkingGroups(): void {
+    const middleNe = Math.floor(this.viewCols / 2);
+    const middleSe = Math.floor(this.viewRows / 2);
+    const bottom = Math.max(0, this.viewRows - 1 - CORNER_INSET);
+    this.createGroup({
+      name: 'Parked',
+      color: GROUP_COLORS[0],
+      start: this.freeNear({ ne: CORNER_INSET, se: middleSe }),
+      goal: this.freeNear({ ne: middleNe, se: middleSe }),
+      count: MEDIUM_GROUP,
+      speed: 3,
+      speedVariance: 0.15,
+      delay: 0,
+    });
+    this.createGroup({
+      name: 'Crossing',
+      color: GROUP_COLORS[1],
+      start: this.freeNear({ ne: middleNe, se: CORNER_INSET }),
+      goal: this.freeNear({ ne: middleNe, se: bottom }),
+      count: PARKING_CROSSERS,
+      speed: 3,
+      speedVariance: 0.15,
+      delay: PARKING_CROSSING_DELAY,
+    });
   }
 
   getPhase(): ScenePhase {

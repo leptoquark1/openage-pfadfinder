@@ -1,3 +1,4 @@
+import { withCrowdPreset } from '../src/world/crowd.js';
 import { Pathfinder } from '@leptoquark1/openage-pfadfinder';
 import { describe, expect, it } from 'vitest';
 import { CELL_SIZE, World } from '../src/world/world.js';
@@ -93,6 +94,7 @@ describe('the playground follows the library routes', () => {
   it('shares one route between mobs in the same sector area', () => {
     const world = new World();
     world.resize(32, 16);
+    world.setCrowdSettings(withCrowdPreset(world.getCrowdSettings(), 'socialForce'));
     expect(world.setTargetAt(px(28), px(4))).toBe(true);
     world.addMob(px(1), px(1));
     world.addMob(px(5), px(5));

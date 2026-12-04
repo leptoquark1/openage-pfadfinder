@@ -140,6 +140,14 @@ export function ScenePanel({ scene }: ScenePanelProps) {
           </button>
           <button
             type="button"
+            onClick={act(() => scene.applyTemplate('parking'))}
+            className="rounded px-1 hover:text-fg"
+            title="One group parks around the center, a second one crosses it later"
+          >
+            Parking
+          </button>
+          <button
+            type="button"
             onClick={act(() => scene.addGroup())}
             className="rounded px-1 hover:text-fg"
             aria-label="Add group"

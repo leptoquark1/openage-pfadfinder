@@ -1,16 +1,44 @@
-import { COST_MIN } from '@leptoquark1/openage-pfadfinder';
+import { buildGrid, COST_MIN, Pathfinder } from '@leptoquark1/openage-pfadfinder';
 import { describe, expect, it } from 'vitest';
 import {
+  CrowdSimulation,
+  DensityCostModel,
+  FlowRouteGuidance,
+  OrcaSolver,
+  OverlapResolver,
+  PathGuidance,
+  PowerLawAvoidance,
+  Separation,
+  SideRule,
+  SlotTargets,
+  SocialForceSolver,
+  StepAsideReturnHome,
+} from '@leptoquark1/openage-pfadfinder-crowd';
+import {
+  activeOptionGroups,
+  CROWD_PARAMETERS,
   CROWD_PRESETS,
-  CROWD_SETTING_RANGES,
-  type CrowdSettings,
+  type CrowdPreset,
   DEFAULT_CROWD_SETTINGS,
+  defaultCrowdPreset,
   matchingCrowdPreset,
+  type NumberParameter,
   ObstacleRepulsion,
+  type OptionGroup,
+  PLANNING_INTERVAL_RANGE,
+  patchCrowdSettings,
+  withCrowdPreset,
 } from '../src/world/crowd.js';
 import { CELL_SIZE, MOB_RADIUS, World } from '../src/world/world.js';
 
 const px = (cell: number) => cell * CELL_SIZE + CELL_SIZE / 2;
+
+function gridWorld() {
+  const pathfinder = new Pathfinder();
+  const grid = buildGrid(new Uint8Array(16 * 16).fill(COST_MIN), { width: 16, height: 16 }, 8);
+  pathfinder.addGrid(grid);
+  return { pathfinder, grid };
+}
 
 function run(world: World, frames: number, from = 0): void {
   for (let i = 0; i < frames; i++) {
@@ -67,64 +95,146 @@ describe('mobs as a crowd', () => {
     run(world, 20, 200);
     const mob = world.getMobs()[0]!;
     const agent = mob.agent;
-    world.setCrowdSettings({ side: 'left' });
+    world.setCrowdSettings({ sideRule: 'left' });
     expect(mob.agent).toBe(agent);
-    world.setCrowdSettings({ side: 'off' });
-    expect(world.getCrowdSettings().side).toBe('off');
+    world.setCrowdSettings({ sideRule: 'off' });
+    expect(world.getCrowdSettings().sideRule).toBe('off');
     const before = { x: mob.x, y: mob.y };
     run(world, 60, 600);
     expect(Math.hypot(mob.x - before.x, mob.y - before.y)).toBeGreaterThan(CELL_SIZE);
   });
 
-  it('changes avoidance, look-ahead, personal space and replan interval live', () => {
+  it('clamps options into their ranges and rounds whole ones', () => {
     const world = new World();
     world.resize(16, 16);
-    world.addMob(px(2), px(2));
-    world.setTargetAt(px(12), px(12));
-    world.step(0, 100);
-    const agent = world.getMobs()[0]!.agent;
-    world.setCrowdSettings({ avoidance: 3, lookahead: 1.5, personalSpace: 0.5, replanInterval: 500 });
-    expect(world.getMobs()[0]!.agent).toBe(agent);
-    expect(world.getCrowdSettings()).toMatchObject({
-      avoidance: 3,
-      lookahead: 1.5,
-      personalSpace: 0.5,
-      replanInterval: 500,
+    world.setCrowdSettings({
+      options: { powerLaw: { strength: 99 }, separation: { range: 0 }, flowRoute: { lookahead: 7.4 } },
     });
-    world.setCrowdSettings({ avoidance: 99, personalSpace: 0, replanInterval: 1 });
-    expect(world.getCrowdSettings()).toMatchObject({
-      avoidance: CROWD_SETTING_RANGES.avoidance.max,
-      personalSpace: CROWD_SETTING_RANGES.personalSpace.min,
-      replanInterval: CROWD_SETTING_RANGES.replanInterval.min,
-    });
+    world.setCrowdSettings({ planningInterval: 1 });
+    const { options, planningInterval } = world.getCrowdSettings();
+    expect(options.powerLaw.strength).toBe(5);
+    expect(options.powerLaw.horizon).toBe(DEFAULT_CROWD_SETTINGS.options.powerLaw.horizon);
+    expect(options.separation.range).toBe(0.05);
+    expect(options.flowRoute.lookahead).toBe(7);
+    expect(planningInterval).toBe(PLANNING_INTERVAL_RANGE.min);
   });
 
-  it('applies presets unclamped, keeps the switches and recognizes them', () => {
+  it('recognizes every preset and shows custom after any change of an active option', () => {
     const world = new World();
     world.resize(16, 16);
-    expect(matchingCrowdPreset(world.getCrowdSettings())).toBe('standard');
-    world.setCrowdSettings({ side: 'left', replanInterval: 500 });
-    world.setCrowdSettings(CROWD_PRESETS.calibrated);
-    expect(world.getCrowdSettings()).toMatchObject({ ...CROWD_PRESETS.calibrated, side: 'left', replanInterval: 500 });
-    expect(matchingCrowdPreset(world.getCrowdSettings())).toBe('calibrated');
-    world.setCrowdSettings({ slowRadius: 1 });
-    expect(matchingCrowdPreset(world.getCrowdSettings())).toBeNull();
+    world.setCrowdSettings({ guidance: 'path', congestion: true, planningInterval: 500 });
+    for (const preset of Object.keys(CROWD_PRESETS) as CrowdPreset[]) {
+      world.setCrowdSettings(withCrowdPreset(world.getCrowdSettings(), preset));
+      expect(world.getCrowdSettings()).toMatchObject({ guidance: 'path', congestion: true, planningInterval: 500 });
+      expect(matchingCrowdPreset(world.getCrowdSettings())).toBe(preset);
+      for (const group of activeOptionGroups(world.getCrowdSettings())) {
+        const parameter = CROWD_PARAMETERS[group].parameters[0]!;
+        const value = (world.getCrowdSettings().options[group] as unknown as Record<string, number | boolean>)[
+          parameter.key
+        ];
+        const changed = parameter.kind === 'toggle' ? !value : value === parameter.min ? parameter.max : parameter.min;
+        const custom = patchCrowdSettings(world.getCrowdSettings(), {
+          options: { [group]: { [parameter.key]: changed } },
+        });
+        expect(matchingCrowdPreset(custom), `${preset}: ${group}.${parameter.key}`).toBeNull();
+      }
+    }
+    expect(defaultCrowdPreset(world.getCrowdSettings())).toBe('orca');
+  });
+
+  it('has a control for every option of every implementation', () => {
+    const { pathfinder, grid } = gridWorld();
+    const instances: { readonly [G in OptionGroup]: { readonly options: object } } = {
+      simulation: new CrowdSimulation(pathfinder, grid.getId(), { timestep: 1 / 60 }),
+      overlap: new OverlapResolver(),
+      flowRoute: new FlowRouteGuidance(pathfinder, grid.getId()),
+      path: new PathGuidance(pathfinder, grid.getId()),
+      socialForce: new SocialForceSolver(),
+      powerLaw: new PowerLawAvoidance(),
+      separation: new Separation(),
+      sideRule: new SideRule(),
+      orca: new OrcaSolver(),
+      slots: new SlotTargets(),
+      stepAside: new StepAsideReturnHome(),
+      densityCost: new DensityCostModel(),
+    };
+    for (const group of Object.keys(CROWD_PARAMETERS) as OptionGroup[]) {
+      const covered = CROWD_PARAMETERS[group].parameters.map(p => p.key as string);
+      const bySelection = group === 'sideRule' ? ['side'] : [];
+      expect([...covered, ...bySelection].sort(), group).toEqual(Object.keys(instances[group].options).sort());
+      expect(Object.keys(DEFAULT_CROWD_SETTINGS.options[group]).sort(), group).toEqual(covered.sort());
+    }
   });
 
   it.each([
-    'avoidanceTau0',
-    'avoidanceMaxForce',
-    'separationStrength',
-    'sideStrength',
-    'sideHorizon',
-    'sideInflate',
-    'slowRadius',
+    ['guidance', 'path'],
+    ['solver', 'socialForce'],
+    ['targets', 'cellCenter'],
+    ['arrival', 'hold'],
+    ['sideRule', 'right'],
+    ['math', 'strict'],
+    ['congestion', true],
+  ] as const)('keeps the mobs, their positions and velocities when %s switches', (key, value) => {
+    const world = new World();
+    world.resize(16, 16);
+    world.setTargetAt(px(12), px(12));
+    for (let k = 0; k < 6; k++) {
+      world.addMob(px(2 + k), px(2));
+    }
+    run(world, 40);
+    const simulation = () => world.getCrowdParts()!.simulation;
+    const states = () =>
+      world.getMobs().map(mob => ({ p: simulation().getPosition(mob.agent), v: simulation().getVelocity(mob.agent) }));
+    const before = states();
+    const old = simulation();
+    world.setCrowdSettings({ [key]: value });
+    expect(simulation()).not.toBe(old);
+    expect(world.getMobs()).toHaveLength(6);
+    expect(states()).toEqual(before);
+  });
+
+  it('restores the options of an implementation when switching back to it', () => {
+    const world = new World();
+    world.resize(16, 16);
+    world.step(0, 100);
+    world.setCrowdSettings({ options: { powerLaw: { strength: 3.3 }, orca: { timeHorizon: 4 } } });
+    world.setCrowdSettings({ solver: 'orca' });
+    expect(world.getCrowdParts()!.solver.options).toEqual({ timeHorizon: 4 });
+    world.setCrowdSettings({ solver: 'socialForce' });
+    expect(world.getCrowdParts()!.powerLaw!.options.strength).toBe(3.3);
+  });
+
+  it('applies options to the running instances without a new crowd', () => {
+    const world = new World();
+    world.resize(16, 16);
+    world.step(0, 100);
+    world.setCrowdSettings(withCrowdPreset(world.getCrowdSettings(), 'orca'));
+    const parts = world.getCrowdParts()!;
+    world.setCrowdSettings({
+      options: {
+        simulation: { neighborRadius: 7 },
+        orca: { timeHorizon: 3 },
+        slots: { spacing: 1 },
+        stepAside: { returnDelay: 2 },
+        overlap: { iterations: 2 },
+      },
+    });
+    expect(world.getCrowdParts()).toBe(parts);
+    expect(parts.simulation.options.neighborRadius).toBe(7);
+    expect(parts.solver.options).toEqual({ timeHorizon: 3 });
+    expect((parts.targets as SlotTargets).options.spacing).toBe(1);
+    expect((parts.arrival as StepAsideReturnHome).options.returnDelay).toBe(2);
+    expect(parts.overlap.options.iterations).toBe(2);
+  });
+
+  it.each([
     'neighborRadius',
     'maxNeighbors',
-    'relaxationTime',
     'arrivalRadius',
     'arrivalChainGap',
-  ] as const)('accepts both ends of the %s slider while the mobs walk', key => {
+    'stuckDistance',
+    'stuckTime',
+  ] as const)('accepts both ends of the %s range while the mobs walk', key => {
     for (const guidance of ['flow', 'path'] as const) {
       for (const end of ['min', 'max'] as const) {
         const world = new World();
@@ -133,10 +243,9 @@ describe('mobs as a crowd', () => {
         world.addMob(px(2), px(2));
         world.setTargetAt(px(12), px(12));
         world.step(0, 100);
-        const value = CROWD_SETTING_RANGES[key][end];
-        const patch: Partial<CrowdSettings> = { [key]: value };
-        world.setCrowdSettings(patch);
-        expect(world.getCrowdSettings()[key]).toBe(value);
+        const parameter = CROWD_PARAMETERS.simulation.parameters.find(p => p.key === key) as NumberParameter;
+        world.setCrowdSettings({ options: { simulation: { [key]: parameter[end] } } });
+        expect(world.getCrowdSettings().options.simulation[key]).toBe(parameter[end]);
         run(world, 60, 200);
         const mob = world.getMobs()[0]!;
         expect(Math.hypot(mob.x - px(2), mob.y - px(2))).toBeGreaterThan(CELL_SIZE / 2);
@@ -144,31 +253,11 @@ describe('mobs as a crowd', () => {
     }
   });
 
-  it('changes the route look-ahead live, as whole cells within its range', () => {
-    const world = new World();
-    world.resize(16, 16);
-    world.addMob(px(2), px(2));
-    world.setTargetAt(px(12), px(12));
-    world.step(0, 100);
-    const agent = world.getMobs()[0]!.agent;
-    world.setCrowdSettings({ routeLookahead: 6 });
-    expect(world.getMobs()[0]!.agent).toBe(agent);
-    expect(world.getCrowdSettings().routeLookahead).toBe(6);
-    world.setCrowdSettings({ routeLookahead: 7.4 });
-    expect(world.getCrowdSettings().routeLookahead).toBe(7);
-    world.setCrowdSettings({ routeLookahead: 0 });
-    expect(world.getCrowdSettings().routeLookahead).toBe(CROWD_SETTING_RANGES.routeLookahead.min);
-    world.setCrowdSettings({ guidance: 'path', routeLookahead: 12 });
-    run(world, 10, 200);
-    world.setCrowdSettings({ guidance: 'flow' });
-    expect(world.getCrowdSettings().routeLookahead).toBe(12);
-  });
-
-  it('runs the planning tick at the replan interval', () => {
+  it('runs the planning tick at the planning interval', () => {
     const plansIn = (interval: number) => {
       const world = new World();
       world.resize(16, 16);
-      world.setCrowdSettings({ replanInterval: interval });
+      world.setCrowdSettings({ planningInterval: interval });
       world.addMob(px(2), px(2));
       world.setTargetAt(px(12), px(12));
       for (let i = 0; i < 120; i++) {
@@ -237,7 +326,7 @@ describe('mobs as a crowd', () => {
   it('raises the costs under a jam with congestion on, and restores them when switched off', () => {
     const world = new World();
     world.resize(16, 16);
-    world.setCrowdSettings({ congestion: true, congestionCost: 80 });
+    world.setCrowdSettings({ congestion: true, options: { densityCost: { costPerDensity: 80 } } });
     world.setTargetAt(px(8), px(8));
     for (let k = 0; k < 30; k++) {
       world.addMob(px(6) + (k % 6) * 8, px(6) + Math.floor(k / 6) * 8);
@@ -308,15 +397,15 @@ describe('ObstacleRepulsion', () => {
       y: () => 5,
       radius: () => 0.2,
     };
-    const ctx = { agents } as unknown as Parameters<ObstacleRepulsion['accumulate']>[0];
+    const ctx = { agents } as unknown as Parameters<ObstacleRepulsion['apply']>[0];
     const neighbors = { count: 0, index: new Int32Array(0), distSq: new Float64Array(0) };
     const out = { x: 0, y: 0 };
-    force.accumulate(ctx, 0, neighbors, out);
+    force.apply(ctx, 0, neighbors, out);
     expect(out.x).toBeGreaterThan(0);
     expect(out.y).toBeCloseTo(0);
     obstacles[0] = { x: 20, y: 20, half: 0.4 };
     const none = { x: 0, y: 0 };
-    force.accumulate(ctx, 0, neighbors, none);
+    force.apply(ctx, 0, neighbors, none);
     expect(none).toEqual({ x: 0, y: 0 });
   });
 
@@ -324,10 +413,10 @@ describe('ObstacleRepulsion', () => {
     const obstacles = [{ x: 5.1, y: 5.1, half: 0.4 }];
     const force = new ObstacleRepulsion(() => obstacles);
     const agents = { x: () => 4.2, y: () => 4.3, radius: () => 0.2 };
-    const ctx = { agents } as unknown as Parameters<ObstacleRepulsion['accumulate']>[0];
+    const ctx = { agents } as unknown as Parameters<ObstacleRepulsion['apply']>[0];
     const neighbors = { count: 0, index: new Int32Array(0), distSq: new Float64Array(0) };
     const out = { x: 0, y: 0 };
-    force.accumulate(ctx, 0, neighbors, out);
+    force.apply(ctx, 0, neighbors, out);
     expect(out.x).toBeLessThan(0);
     expect(out.y).toBe(0);
   });

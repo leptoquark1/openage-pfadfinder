@@ -23,14 +23,15 @@ import {
   CROWD_TIMESTEP,
   type Crowd,
   type CrowdSettings,
-  clampCrowdSettings,
+  type CrowdSettingsPatch,
   createCrowd,
   DEFAULT_CROWD_SETTINGS,
   MAX_CROWD_STEPS,
   needsNewCrowd,
-  switchNeedsNewCrowd,
+  patchCrowdSettings,
   type ObstacleView,
 } from './crowd.js';
+import { DeterminismCheck, type DeterminismReport } from './determinism-check.js';
 import { PerfMeter } from './perf.js';
 import { type TerrainId, terrainById } from './terrain.js';
 
@@ -90,7 +91,8 @@ export interface WorldStats {
 
 /** Mob traces refreshed per planning tick, so a large crowd spreads over ticks. */
 const TRACES_PER_TICK = 12;
-const CROWD_REBUILD_DEBOUNCE_MS = 150;
+
+const DETERMINISM_CHECK_TICKS = 600;
 
 const MOB_SPEED_MIN = 70; // px/s
 const MOB_SPEED_MAX = 160; // px/s
@@ -167,12 +169,13 @@ export class World {
   private gridDirtyAll = true;
 
   private crowd: CrowdSimulation | null = null;
+  private determinismCheck: DeterminismCheck | null = null;
+  private lastDeterminismReport: DeterminismReport | null = null;
   private guidance: FlowRouteGuidance | PathGuidance | null = null;
   private crowdParts: Crowd | null = null;
   private crowdSettings: CrowdSettings = DEFAULT_CROWD_SETTINGS;
   private planVersion = -1;
   private crowdAccumulator = 0;
-  private crowdRebuildDueMs: number | null = null;
   private readonly agentPosition: Vec2 = { x: 0, y: 0 };
   private obstacleViews: ObstacleView[] = [];
   /** Merged flow cells of the routes in use, rebuilt on demand for the overlay. */
@@ -274,24 +277,58 @@ export class World {
     return this.perf;
   }
 
+  getCrowdParts(): Crowd | null {
+    return this.crowdParts;
+  }
+
   getCrowdSettings(): CrowdSettings {
     return this.crowdSettings;
   }
 
-  setCrowdSettings(settings: Partial<CrowdSettings>): void {
+  setCrowdSettings(patch: CrowdSettingsPatch): void {
     const prev = this.crowdSettings;
-    const next = clampCrowdSettings({ ...prev, ...settings });
+    const next = patchCrowdSettings(prev, patch);
     this.crowdSettings = next;
     if (!this.grid || !this.crowdParts) {
       return;
     }
-    if (switchNeedsNewCrowd(prev, next)) {
+    if (needsNewCrowd(prev, next)) {
       this.rebuildCrowd();
-    } else if (needsNewCrowd(prev, next) || this.crowdRebuildDueMs !== null) {
-      this.crowdRebuildDueMs = this.elapsedMs + CROWD_REBUILD_DEBOUNCE_MS;
     } else {
       applyCrowdSettings(this.crowdParts, next);
+      if (this.determinismCheck) {
+        applyCrowdSettings(this.determinismCheck.shadow, next);
+      }
     }
+  }
+
+  startDeterminismCheck(ticks = DETERMINISM_CHECK_TICKS): boolean {
+    if (!this.grid || !this.crowdParts) {
+      return false;
+    }
+    this.stopDeterminismCheck();
+    const pathfinder = new Pathfinder();
+    const grid = buildGrid(this.dynamicCost.slice(), { width: this.cols, height: this.rows }, SECTOR_SIZE);
+    pathfinder.addGrid(grid);
+    const snapshot = this.crowdParts.simulation.snapshot();
+    const shadow = createCrowd(pathfinder, grid.getId(), this.crowdSettings, () => this.obstacleViews, snapshot);
+    this.determinismCheck = new DeterminismCheck(this.crowdParts.simulation, shadow, ticks);
+    this.crowd = this.determinismCheck.crowd;
+    return true;
+  }
+
+  getDeterminismReport(): DeterminismReport | null {
+    return this.determinismCheck?.report() ?? this.lastDeterminismReport;
+  }
+
+  private stopDeterminismCheck(): void {
+    if (!this.determinismCheck) {
+      return;
+    }
+    this.determinismCheck.stop();
+    this.lastDeterminismReport = this.determinismCheck.report();
+    this.determinismCheck = null;
+    this.crowd = this.crowdParts?.simulation ?? null;
   }
 
   getStats(): WorldStats {
@@ -1195,9 +1232,6 @@ export class World {
   step(dtMs: number, nowMs: number): void {
     const dt = this.paused ? 0 : (Math.min(dtMs, 50) / 1000) * this.timeScale;
     this.elapsedMs += dtMs;
-    if (this.crowdRebuildDueMs !== null && this.elapsedMs >= this.crowdRebuildDueMs) {
-      this.rebuildCrowd();
-    }
 
     this.perf.begin('Obstacles');
     this.moveObstacles(dt);
@@ -1416,7 +1450,7 @@ export class World {
   }
 
   private plan(nowMs: number): void {
-    if (nowMs - this.lastPlanMs < this.crowdSettings.replanInterval) {
+    if (nowMs - this.lastPlanMs < this.crowdSettings.planningInterval) {
       return;
     }
     this.lastPlanMs = nowMs;
@@ -1679,7 +1713,8 @@ export class World {
     }
     const route = mob.route;
     if (!route) {
-      mob.trace = trace;
+      const approach = this.straightApproach(mob, start);
+      mob.trace = approach ? [start, approach] : trace;
       mob.blocked = mob.agent >= 0 && this.crowd?.getState(mob.agent) === 'UNREACHABLE';
       return;
     }
@@ -1759,6 +1794,7 @@ export class World {
         crowd.setMaxSpeed(mob.agent, this.agentSpeed(crowd, mob));
       }
       crowd.step();
+      this.determinismCheck?.afterStep();
       for (const mob of this.mobs) {
         if (crowd.hasArrived(mob.agent)) {
           this.onArrived(mob);
@@ -1773,6 +1809,18 @@ export class World {
       mob.y = p.y * CELL_SIZE;
     }
     this.refreshRoutes();
+    if (this.determinismCheck?.done) {
+      this.stopDeterminismCheck();
+    }
+  }
+
+  private straightApproach(mob: Mob, start: Waypoint): Waypoint | null {
+    if (!this.crowd || mob.agent < 0 || this.crowd.getState(mob.agent) !== 'MOVING') {
+      return null;
+    }
+    const target = this.crowd.getTarget(mob.agent);
+    const cell = { ne: Math.floor(target.x), se: Math.floor(target.y) };
+    return cell.ne === start.ne && cell.se === start.se ? null : cell;
   }
 
   private agentSpeed(crowd: CrowdSimulation, mob: Mob): number {
@@ -1798,7 +1846,18 @@ export class World {
     return this.crowd !== null && mob.agent >= 0 && this.crowd.hasArrived(mob.agent);
   }
 
-  protected agentState(mob: Mob): string | null {
+  agentAnchors(mob: Mob): { readonly target: Vec2 | null; readonly home: Vec2 } | null {
+    const crowd = this.crowd;
+    if (!crowd || mob.agent < 0) {
+      return null;
+    }
+    const toPx = (p: Vec2) => ({ x: p.x * CELL_SIZE, y: p.y * CELL_SIZE });
+    const agents = crowd.agents;
+    const hasGoal = agents.hasGoal(agents.indexOf(mob.agent));
+    return { target: hasGoal ? toPx(crowd.getTarget(mob.agent)) : null, home: toPx(crowd.getHome(mob.agent)) };
+  }
+
+  agentState(mob: Mob): string | null {
     return this.crowd && mob.agent >= 0 ? this.crowd.getState(mob.agent) : null;
   }
 
@@ -1862,12 +1921,12 @@ export class World {
   }
 
   private disposeCrowd(): void {
+    this.stopDeterminismCheck();
     this.crowd?.dispose();
     this.crowd = null;
     this.guidance = null;
     this.crowdParts = null;
     this.crowdAccumulator = 0;
-    this.crowdRebuildDueMs = null;
     for (const mob of this.mobs) {
       mob.agent = -1;
       mob.route = null;

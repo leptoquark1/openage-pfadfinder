@@ -20,6 +20,7 @@ export function App() {
   const lastDrawMode = useRef<Exclude<Mode, 'target'>>('obstacle');
   const [showFlow, setShowFlow] = useState(true);
   const [showTraces, setShowTraces] = useState(true);
+  const [showAnchors, setShowAnchors] = useState(false);
   const [mazeActive, setMazeActive] = useState(false);
   // Obstacles the labyrinth would remove, while its confirmation is open.
   const [mazeConfirm, setMazeConfirm] = useState<{ walls: number; moving: number } | null>(null);
@@ -136,6 +137,8 @@ export function App() {
         onShowFlow={setShowFlow}
         showTraces={showTraces}
         onShowTraces={setShowTraces}
+        showAnchors={showAnchors}
+        onShowAnchors={setShowAnchors}
         status={status}
         onStats={setStats}
         onTargetPlaced={handleTargetPlaced}
