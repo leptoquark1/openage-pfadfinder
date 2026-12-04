@@ -231,7 +231,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
       return GuidanceStatus.OK;
     }
     if (nav.isBlocked(ne, se)) {
-      return GuidanceStatus.OK; // inside a wall: the wall resolution pushes it out first
+      return GuidanceStatus.OK;
     }
     if (
       guide.unreachableTick >= 0 &&
@@ -246,7 +246,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
       return GuidanceStatus.UNREACHABLE;
     }
     if (!rec) {
-      return GuidanceStatus.OK; // over budget: wait a tick
+      return GuidanceStatus.OK;
     }
     rec.lastUsed = this.tick;
 
@@ -582,7 +582,6 @@ export class FlowRouteGuidance implements GuidanceProvider {
       const dNe = further.ne - curNe;
       const dSe = further.se - curSe;
       if (dNe !== dirNe || dSe !== dirSe) {
-        // the flow turns at the current cell
         if (!(curNe === aimNe && curSe === aimSe)) {
           if (!isLineWalkable(this.grid, ne, se, curNe, curSe)) {
             blocked = true;

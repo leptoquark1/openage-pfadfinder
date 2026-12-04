@@ -58,9 +58,6 @@ export class OverlapResolver {
       this.prevX.set(store.px.subarray(0, n));
       this.prevY.set(store.py.subarray(0, n));
       left = this.pass(store, hash);
-      // the corrections move against the walls like any other move: summed
-      // over several neighbors they can exceed a cell's width, and resolving
-      // only the end position could put a body through a thin wall
       for (let i = 0; i < n; i++) {
         const x0 = this.prevX[i]!;
         const y0 = this.prevY[i]!;

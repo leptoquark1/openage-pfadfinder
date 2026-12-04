@@ -106,11 +106,6 @@ export class SpatialHash implements NeighborQuery {
     if (k <= 0) {
       return out;
     }
-    // Rings of buckets around the agent's bucket, nearest first. Every
-    // bucket of ring ρ + 1 is at least ρ · cellSize away, so once k agents
-    // are found closer than that, no later ring can hold a nearer one. The
-    // result is the exact k nearest by (distance, index), whatever the
-    // order the buckets are visited in.
     const cs = this.cellSize;
     const col = this.clampCol(Math.floor(x / cs));
     const row = this.clampRow(Math.floor(y / cs));
@@ -122,7 +117,6 @@ export class SpatialHash implements NeighborQuery {
         if (r < 0 || r >= this.rows) {
           continue;
         }
-        // full rows at the top and bottom of the ring, only the ends in between
         const step = r === r0 || r === r1 ? 1 : Math.max(1, 2 * ring);
         for (let c = col - ring; c <= col + ring; c += step) {
           if (c >= 0 && c < this.cols) {
@@ -162,7 +156,7 @@ export class SpatialHash implements NeighborQuery {
         if (!before(d2, j, out.distSq[k - 1]!, out.index[k - 1]!)) {
           continue;
         }
-        p = k - 1; // the last one drops out
+        p = k - 1;
       } else {
         count++;
       }

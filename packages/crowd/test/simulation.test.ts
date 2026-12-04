@@ -43,7 +43,7 @@ describe('CrowdSimulation', () => {
     expect(sim.agentCount).toBe(0);
     const id = sim.addAgent({ ...ok, goal: { ne: 8, se: 8 } });
     expect(() => sim.setGoal(id, { ne: Number.NaN, se: 3 })).toThrow(RangeError);
-    expect(sim.getState(id)).toBe('MOVING'); // still on its way to (8, 8)
+    expect(sim.getState(id)).toBe('MOVING');
     runUntil(sim, () => sim.getState(id) === 'ARRIVED', 400);
     expect(sim.getState(id)).toBe('ARRIVED');
   });
@@ -64,7 +64,6 @@ describe('CrowdSimulation', () => {
     const out = { x: 0, y: 0 };
     expect(sim.getPosition(b, out)).toBe(out);
     expect(sim.getVelocity(b)).toEqual({ x: 0, y: 0 });
-    // the agent view is by ascending id
     const view = sim.agents;
     expect([view.id(0), view.id(1)]).toEqual([b, c]);
     expect(view.indexOf(c)).toBe(1);
@@ -91,12 +90,10 @@ describe('CrowdSimulation', () => {
       1000,
     );
     expect(sim.getState(id)).toBe('ARRIVED');
-    // 34.6 cells at 2 cells/s: about 17 s, plus braking
     expect(ticks).toBeLessThan(25 * 20);
     expect(turns).toBe(0);
     const p = sim.getPosition(id);
     expect(Math.hypot(p.x - 28.5, p.y - 25.5)).toBeLessThanOrEqual(0.5);
-    // arrived agents come to rest
     for (let t = 0; t < 40; t++) {
       sim.step();
     }
@@ -139,7 +136,7 @@ describe('CrowdSimulation', () => {
     expect(sim.getState(id)).toBe('UNREACHABLE');
     const wall = sim.addAgent({ position: { x: 2.5, y: 2.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 7, se: 3 } });
     sim.step();
-    expect(sim.getState(wall)).toBe('UNREACHABLE'); // goal inside a wall
+    expect(sim.getState(wall)).toBe('UNREACHABLE');
     sim.applyTerrain([{ ne: 7, se: 8, cost: 1 }]);
     runUntil(sim, () => sim.getState(id) === 'ARRIVED', 600);
     expect(sim.getState(id)).toBe('ARRIVED');
@@ -198,9 +195,9 @@ describe('CrowdSimulation', () => {
     };
     const chained = arrivalSpread(0.2);
     expect(chained.arrived).toBe(12);
-    expect(chained.spread).toBeGreaterThan(1); // arrived next to the others, not at the cell
+    expect(chained.spread).toBeGreaterThan(1);
     const lone = arrivalSpread(0);
-    expect(lone.spread).toBeLessThanOrEqual(0.5); // each one had to reach the goal itself
+    expect(lone.spread).toBeLessThanOrEqual(0.5);
   });
 
   it('lists the neighbors of an agent by ascending id', () => {
@@ -292,8 +289,8 @@ describe('CrowdSimulation', () => {
       seen.push([n, d]);
       if (n === ids[1]) {
         sim.removeAgent(ids[1]!);
-        sim.getPosition(ids[0]!); // compacts the store
-        sim.forEachNeighbor(ids[3]!, 5, () => {}); // reuses the neighbor buffer
+        sim.getPosition(ids[0]!);
+        sim.forEachNeighbor(ids[3]!, 5, () => {});
       }
     });
     expect(seen.map(([n]) => n)).toEqual([ids[1], ids[2], ids[3]]);
@@ -303,10 +300,9 @@ describe('CrowdSimulation', () => {
 
   it('does not take a slow agent walking steadily for stuck', () => {
     const sim = simulation(openWorld(32, 16));
-    // 0.1 cells/s: 0.2 cells in the 2 s stuck time, less than stuckDistance
     const id = sim.addAgent({ position: { x: 2.5, y: 8.5 }, radius: 0.4, maxSpeed: 0.1, goal: { ne: 28, se: 8 } });
     for (let t = 0; t < 200; t++) {
-      sim.step(); // 10 s
+      sim.step();
       expect(sim.getState(id)).toBe('MOVING');
     }
     expect(sim.getPosition(id).x).toBeGreaterThan(3.3);
@@ -320,7 +316,7 @@ describe('CrowdSimulation', () => {
     sim.step();
     const plans = guidance.getPlanCount();
     const same = world.grid.getSectorAt(2, 2)!.getCostField().getCost(2, 2);
-    sim.applyTerrain([{ ne: 2, se: 2, cost: same }]); // no change
+    sim.applyTerrain([{ ne: 2, se: 2, cost: same }]);
     sim.step();
     expect(guidance.getPlanCount()).toBe(plans);
     sim.applyTerrain([{ ne: 2, se: 3, cost: same + 5 }]);

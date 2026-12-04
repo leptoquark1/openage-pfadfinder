@@ -35,7 +35,6 @@ export function moveWithWalls(
     pos.x += sx;
     pos.y += sy;
     if (nav.isBlocked(Math.floor(pos.x), Math.floor(pos.y)) && !nav.isBlocked(Math.floor(x), Math.floor(y))) {
-      // keep whichever axis of the move stays free, drop the rest
       pos.y = y;
       if (nav.isBlocked(Math.floor(pos.x), Math.floor(pos.y))) {
         pos.x = x;
@@ -73,7 +72,6 @@ export function resolveWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, r
         if (!nav.isBlocked(ne, se)) {
           continue;
         }
-        // closest point of the cell to the center
         const cx = pos.x < ne ? ne : Math.min(pos.x, ne + 1);
         const cy = pos.y < se ? se : Math.min(pos.y, se + 1);
         const ox = pos.x - cx;
@@ -90,13 +88,10 @@ export function resolveWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, r
           nx = ox / d;
           ny = oy / d;
         } else {
-          // center exactly on the cell's border (it is not inside: that was
-          // pushed out above): push away from the cell, out of the border
           nx = pos.x >= ne + 1 ? 1 : pos.x <= ne ? -1 : 0;
           ny = pos.y >= se + 1 ? 1 : pos.y <= se ? -1 : 0;
           const len = Math.sqrt(nx * nx + ny * ny);
           if (len === 0) {
-            // pushed into another blocked cell's interior in a tight spot
             pushOut(nav, pos);
             hit = true;
             continue;
@@ -139,7 +134,6 @@ export function pushOut(nav: NavigationView, pos: Vec2): boolean {
   const startNe = clamp(Math.floor(pos.x), 0, nav.width - 1);
   const startSe = clamp(Math.floor(pos.y), 0, nav.height - 1);
   const seen = new Set<number>([startNe + startSe * nav.width]);
-  // (ne, se, depth) triples
   const queue: number[] = [startNe, startSe, 0];
   let bestNe = 0;
   let bestSe = 0;

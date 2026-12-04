@@ -120,7 +120,6 @@ describe('terrain', () => {
 
   it('slows mobs down by the cost of the cell they walk on', () => {
     // One row, target far to the east: the mob walks straight along it.
-    // Agents accelerate towards their top speed, so measure once it is reached.
     const pace = (paint: boolean) => {
       const world = new World();
       world.resize(16, 16);
@@ -147,7 +146,6 @@ describe('terrain', () => {
       return { moved: mob.x - startX, speed: mob.speed };
     };
 
-    // 30 frames of 16 ms; fixed crowd steps may leave up to one step unspent
     const seconds = 30 * 0.016;
     const free = pace(false);
     const mud = pace(true);

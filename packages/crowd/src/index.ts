@@ -1,12 +1,8 @@
-// Public API — openage-pfadfinder-crowd
-
-// --- Simulation ---
 export type { CrowdOptions } from './simulation.js';
 export { CrowdSimulation } from './simulation.js';
 export type { AgentId, AgentParams } from './types.js';
 export { AgentState } from './types.js';
 
-// --- Extension points and the context they see ---
 export type {
   AgentView,
   CrowdContext,
@@ -21,7 +17,6 @@ export { GuidanceStatus, Invalidation } from './guidance/types.js';
 export type { PreferredVelocityModifier, SteeringForce } from './steering/types.js';
 export type { CongestionCommit, CongestionModel, CostChange } from './congestion/types.js';
 
-// --- Built-in strategies ---
 export type { FlowRouteGuidanceOptions } from './guidance/flow-route.js';
 export { FlowRouteGuidance } from './guidance/flow-route.js';
 export type { PathGuidanceOptions } from './guidance/path.js';
@@ -38,7 +33,6 @@ export type { DensityCostOptions } from './congestion/density-cost.js';
 export { DensityCostModel } from './congestion/density-cost.js';
 export { DensityField } from './congestion/density-field.js';
 
-// --- Helpers ---
 export { moveWithWalls, pushOut, resolveWalls } from './collision/walls.js';
 export { GridNavigation } from './navigation.js';
 export { SNAPSHOT_FORMAT_VERSION, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';

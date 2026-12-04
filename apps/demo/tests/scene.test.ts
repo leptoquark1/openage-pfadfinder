@@ -9,7 +9,7 @@ const px = (cell: number) => cell * CELL_SIZE + CELL_SIZE / 2;
 function scene(): CrowdScene {
   const s = new CrowdScene();
   s.resize(40, 24);
-  s.step(0, 0); // first planning tick: grid and crowd
+  s.step(0, 0);
   return s;
 }
 
@@ -42,7 +42,7 @@ describe('CrowdScene', () => {
     expect(ne!.start).toEqual({ ne: 37, se: 2 });
     expect(sw!.start).toEqual({ ne: 2, se: 21 });
     expect(s.getPhase()).toBe('setup');
-    expect(s.statusText()).toBe(''); // nothing to say before the start
+    expect(s.statusText()).toBe('');
   });
 
   it('waits in the setup, runs after start, and ends once all groups arrived', { timeout: 60_000 }, () => {
@@ -50,7 +50,7 @@ describe('CrowdScene', () => {
     const mobs = s.getMobs();
     const before = mobs.map(m => ({ x: m.x, y: m.y }));
     run(s, 60);
-    expect(mobs.map(m => ({ x: m.x, y: m.y }))).toEqual(before); // setup: nobody moves
+    expect(mobs.map(m => ({ x: m.x, y: m.y }))).toEqual(before);
 
     s.setSpeed(4);
     s.start();
@@ -63,13 +63,11 @@ describe('CrowdScene', () => {
       expect(g.arrived).toBe(g.total);
       expect(g.finishedAt).not.toBeNull();
     }
-    // they stay at their goals (no respawn): every mob near its group's goal corner
     const goals = new Map(s.getGroups().map(g => [g.id, g.goal]));
     for (const mob of mobs) {
       const goal = goals.get(mob.group)!;
       expect(Math.hypot(mob.x - px(goal.ne), mob.y - px(goal.se))).toBeLessThan(6 * CELL_SIZE);
     }
-    // over: time stands still
     const t = s.getSimTime();
     run(s, 30, undefined, 200_000);
     expect(s.getSimTime()).toBe(t);
@@ -77,7 +75,6 @@ describe('CrowdScene', () => {
 
   it('ends as stuck when the goals cannot be reached', () => {
     const s = scene();
-    // wall the north-west quarter off: its group has no way out, the others no way in
     for (let k = 0; k < 12; k++) {
       s.paintWall(px(12), px(k));
       s.paintWall(px(k), px(12));
@@ -134,14 +131,13 @@ describe('CrowdScene', () => {
     const [first, second] = s.getGroups();
     s.updateGroup(second!.id, { delay: 2 });
     s.start();
-    run(s, 30); // 0.5 s
+    run(s, 30);
     const groups = s.getGroups();
     expect(groups.find(g => g.id === first!.id)!.released).toBe(true);
     expect(groups.find(g => g.id === second!.id)!.released).toBe(false);
     const waiting = s.getMobs().filter(m => m.group === second!.id);
-    // waiting: they only shuffle apart to their personal space, they do not walk off
     expect(waiting.every(m => Math.hypot(m.x - m.spawnX, m.y - m.spawnY) < CELL_SIZE / 2)).toBe(true);
-    run(s, 120, undefined, 3000); // past 2 s
+    run(s, 120, undefined, 3000);
     expect(s.getGroups().find(g => g.id === second!.id)!.released).toBe(true);
   });
 
@@ -151,7 +147,7 @@ describe('CrowdScene', () => {
     s.selectGroup(id);
     s.updateGroup(id, { count: 10 });
     expect(s.getGroups()[0]!.total).toBe(10);
-    s.updateGroup(id, { count: 999, speed: -1 }); // clamped
+    s.updateGroup(id, { count: 999, speed: -1 });
     expect(s.getGroups()[0]!.count).toBe(GROUP_RANGES.count.max);
     expect(s.getGroups()[0]!.speed).toBe(GROUP_RANGES.speed.min);
     s.updateGroup(id, { count: 8 });
@@ -162,7 +158,6 @@ describe('CrowdScene', () => {
     expect(s.getGroups()[0]!.goal).toEqual({ ne: 20, se: 12 });
     s.paintWall(px(5), px(5));
     expect(s.setTargetAt(px(5), px(5))).toBe(false);
-    // mobs come from the groups only: no single mobs placed or removed
     expect(s.canPlaceMob(px(15), px(15))).toBe(false);
     s.addMob(px(15), px(15));
     expect(s.getGroups()[0]!.total).toBe(8);
@@ -184,37 +179,36 @@ describe('CrowdScene', () => {
     const s = scene();
     const [a, b] = s.getGroups();
     s.updateGroup(a!.id, { count: 10 });
-    expect(s.getGroups().find(g => g.id === a!.id)!.total).toBe(10); // in the setup: placed at once
+    expect(s.getGroups().find(g => g.id === a!.id)!.total).toBe(10);
     s.start();
-    run(s, 30); // frames at 1000 … 1464 ms
+    run(s, 30);
 
     s.updateGroup(a!.id, { name: 'Renamed', goal: { ne: 20, se: 2 } });
     run(s, 30, undefined, 1480);
-    expect(s.getSimTime()).toBeGreaterThan(0.6); // name and goal: no restart
+    expect(s.getSimTime()).toBeGreaterThan(0.6);
 
-    // a dragged slider: one change per frame, restarted once they pause
     for (const count of [11, 12, 13]) {
       s.updateGroup(a!.id, { count });
       run(s, 1, undefined, 2000 + count * 16);
     }
-    expect(s.getGroups().find(g => g.id === a!.id)!.total).toBe(10); // still the old run
+    expect(s.getGroups().find(g => g.id === a!.id)!.total).toBe(10);
     run(s, 1, undefined, 2208 + RESTART_DEBOUNCE_MS);
-    expect(s.getPhase()).toBe('running'); // restarted, not paused
+    expect(s.getPhase()).toBe('running');
     expect(s.getSimTime()).toBeLessThan(0.1);
     expect(s.getGroups().find(g => g.id === a!.id)!.total).toBe(13);
 
     s.pause();
-    s.updateGroup(b!.id, { delay: 3 }); // paused too: restarts and runs
+    s.updateGroup(b!.id, { delay: 3 });
     run(s, 1, undefined, 3000);
     run(s, 1, undefined, 3000 + RESTART_DEBOUNCE_MS);
     expect(s.getPhase()).toBe('running');
 
-    const id = s.addGroup(); // a new group restarts the run as well
+    const id = s.addGroup();
     run(s, 1, undefined, 4000);
     run(s, 1, undefined, 4000 + RESTART_DEBOUNCE_MS);
     expect(s.getGroups().find(g => g.id === id)!.total).toBeGreaterThan(0);
     run(s, 10, undefined, 5000);
-    s.removeGroup(id); // gone at once, the others walk on
+    s.removeGroup(id);
     run(s, 1, undefined, 6000);
     expect(s.getSimTime()).toBeGreaterThan(0.1);
     expect(s.getGroups().some(g => g.id === id)).toBe(false);
@@ -264,7 +258,7 @@ describe('CrowdScene', () => {
       .mockImplementation(mob => {
         resent.add(mob.group);
       });
-    s.resize(30, 18); // the east and south corners move inside
+    s.resize(30, 18);
     send.mockRestore();
     const moved = s.getGroups().filter(g => {
       const prev = before.get(g.id)!;

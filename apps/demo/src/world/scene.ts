@@ -102,8 +102,6 @@ export class CrowdScene extends World {
   private viewCols = 0;
   private viewRows = 0;
 
-  // --- groups ---
-
   getGroups(): readonly CrowdGroup[] {
     return this.groups.map(g => {
       let total = 0;
@@ -160,7 +158,7 @@ export class CrowdScene extends World {
 
   removeGroup(id: number): void {
     this.groups = this.groups.filter(g => g.id !== id);
-    this.dropMobs(m => m.group === id); // gone at once, the others walk on
+    this.dropMobs(m => m.group === id);
     if (this.selected === id) {
       this.selected = this.groups[0]?.id ?? -1;
     }
@@ -261,8 +259,6 @@ export class CrowdScene extends World {
     this.selected = this.groups[0]!.id;
     this.toSetup();
   }
-
-  // --- the run ---
 
   getPhase(): ScenePhase {
     return this.phase;
@@ -372,13 +368,11 @@ export class CrowdScene extends World {
       this.applyTemplate('crossing');
       return;
     }
-    // keep starts and goals inside the (smaller) view
     for (const group of this.groups) {
       const clamp = (c: Waypoint) =>
         this.freeNear({ ne: Math.min(c.ne, viewCols - 1), se: Math.min(c.se, viewRows - 1) });
       const prevGoal = group.config.goal;
       group.config = { ...group.config, start: clamp(group.config.start), goal: clamp(group.config.goal) };
-      // groups under way head for the moved goal at once, as with updateGroup()
       if (group.released && (prevGoal.ne !== group.config.goal.ne || prevGoal.se !== group.config.goal.se)) {
         this.resendGroup(group);
       }
@@ -401,8 +395,6 @@ export class CrowdScene extends World {
 
   /** Arrived mobs stay where they came to rest. */
   protected override onArrived(_mob: Mob): void {}
-
-  // --- internals ---
 
   private createGroup(config: GroupConfig): number {
     const id = this.nextGroupId++;

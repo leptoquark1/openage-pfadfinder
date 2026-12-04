@@ -84,7 +84,6 @@ export class SideRule implements PreferredVelocityModifier {
     if (!(next.angle >= 0 && next.angle <= 90)) {
       throw new RangeError(`angle must be between 0 and 90 degrees, got ${next.angle}`);
     }
-    // validate everything first: an invalid option changes nothing
     nonNegative('strength', next.strength);
     positive('horizon', next.horizon);
     positive('inflate', next.inflate);
@@ -114,7 +113,6 @@ export class SideRule implements PreferredVelocityModifier {
     const agents = ctx.agents;
     const fx = v.x / speed;
     const fy = v.y / speed;
-    // right of the heading in the grid frame (se pointing down), see perpRight()
     const rx = -fy;
     const ry = fx;
     const px = agents.x(i);
@@ -127,23 +125,23 @@ export class SideRule implements PreferredVelocityModifier {
       const relX = agents.x(j) - px;
       const relY = agents.y(j) - py;
       if (fx * relX + fy * relY <= 0) {
-        continue; // behind
+        continue;
       }
       const vjx = agents.vx(j);
       const vjy = agents.vy(j);
       const sj = Math.sqrt(vjx * vjx + vjy * vjy);
       const heading = sj < 1e-9 ? 0 : (fx * vjx + fy * vjy) / sj;
-      let dir: number; // +1: turn to the kept side, -1: to the other
+      let dir: number;
       if (sj >= 1e-9 && heading < -this.cosAngle) {
-        dir = 1; // counter-flow
+        dir = 1;
       } else if (this.overtake && sj >= 1e-9 && heading > this.cosAngle && sj < speed * this.overtakeBelow) {
-        dir = -1; // slower ahead, same way
+        dir = -1;
       } else {
         continue;
       }
       const r = ri + agents.radius(j);
       if (dir * this.side * (relX * rx + relY * ry) > this.lateral * r) {
-        continue; // already on the side we would turn to: pass it the natural way
+        continue;
       }
       const tau = timeToCollision(-relX, -relY, v.x - vjx, v.y - vjy, r * this.inflate);
       if (tau < this.horizon) {
@@ -155,7 +153,6 @@ export class SideRule implements PreferredVelocityModifier {
         }
       }
     }
-    // counter-flow comes first: never overtake into oncoming agents
     const weight = counter > 0 ? counter : -passing;
     if (weight === 0) {
       return;

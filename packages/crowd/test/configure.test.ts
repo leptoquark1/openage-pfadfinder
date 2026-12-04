@@ -12,9 +12,9 @@ describe('configure()', () => {
     law.configure({ strength: 3 });
     expect(law.pairForce(-2, 0, 2, 0, 1)!.x).toBeCloseTo(before * 2);
     expect(law.options.strength).toBe(3);
-    expect(law.options.horizon).toBe(3); // kept
+    expect(law.options.horizon).toBe(3);
     law.configure({ horizon: 0.1 });
-    expect(law.pairForce(-2, 0, 2, 0, 1)).toBeNull(); // τ = 0.5 s beyond the horizon
+    expect(law.pairForce(-2, 0, 2, 0, 1)).toBeNull();
     expect(() => law.configure({ tau0: 0 })).toThrow(RangeError);
     expect(() => law.configure({ strength: Number.NaN })).toThrow(RangeError);
   });
@@ -27,7 +27,7 @@ describe('configure()', () => {
     ]);
     const out = { x: 0, y: 0 };
     sep.accumulate(ctx, 0, neighborsOf(0), out);
-    expect(out.x).toBe(0); // gap 0.5 > 0.2
+    expect(out.x).toBe(0);
     sep.configure({ range: 1 });
     expect(sep.options).toEqual({ range: 1, strength: 8 });
     sep.accumulate(ctx, 0, neighborsOf(0), out);
@@ -56,7 +56,7 @@ describe('configure()', () => {
     const model = new DensityCostModel();
     model.configure({ costPerDensity: 80, maxSurcharge: 999 });
     expect(model.options.costPerDensity).toBe(80);
-    expect(model.options.maxSurcharge).toBe(254); // capped at COST_MAX
+    expect(model.options.maxSurcharge).toBe(254);
     simulation(openWorld(16, 16), { congestion: model });
     model.configure({ commitInterval: 1, dwellTime: 0, smoothingTime: 0 });
     expect(model.options.commitInterval).toBe(1);

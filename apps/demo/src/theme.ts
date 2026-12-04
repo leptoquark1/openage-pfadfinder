@@ -70,7 +70,6 @@ export interface ModeDescriptor {
 
 export const MODES: ModeDescriptor[] = [
   { id: 'target', label: 'Target', icon: Target, type: 'target' },
-  // crowd scene only: the selected group's start
   { id: 'start', label: 'Start', icon: Flag, type: 'target' },
   { id: 'mob', label: 'Mob', icon: Circle, type: 'spawn' },
   { id: 'obstacle', label: 'Wall', icon: Square, type: 'obstacle' },

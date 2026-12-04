@@ -106,7 +106,6 @@ export class CrowdSimulation {
   private tickCount = 0;
   private disposed = false;
 
-  // per-tick scratch
   private nvx = new Float64Array(16);
   private nvy = new Float64Array(16);
   private status = new Uint8Array(16);
@@ -338,8 +337,6 @@ export class CrowdSimulation {
     const store = this.store;
     const x = store.px[i]!;
     const y = store.py[i]!;
-    // snapshot first: the callback may change the crowd (compacting the
-    // store) or query neighbors itself (reusing the shared buffer)
     const ids: AgentId[] = [];
     const distances: number[] = [];
     for (const j of this.hash.within(x, y, radius, this.found)) {
@@ -368,8 +365,6 @@ export class CrowdSimulation {
     if (this.congestion?.applyTerrain) {
       touched = this.congestion.applyTerrain(changes);
     } else {
-      // cost field versions before the update: only sectors whose costs
-      // really changed invalidate routes
       const before = new Map<Sector, number>();
       for (const { ne, se } of changes) {
         const sector = this.nav.sectorObjectAt(ne, se);
@@ -437,7 +432,6 @@ export class CrowdSimulation {
     }
     this.guidance.prepare(this.ctx);
 
-    // velocities from the state at the start of the tick (Jacobi)
     const arrivedCode = stateCode(AgentState.ARRIVED);
     for (let i = 0; i < n; i++) {
       const neighbors = this.hash.nearest(i, this.neighborRadius, this.maxNeighbors, this.neighbors);
@@ -474,7 +468,6 @@ export class CrowdSimulation {
       this.status[i] = status;
     }
 
-    // move against the walls
     for (let i = 0; i < n; i++) {
       this.pos.x = store.px[i]!;
       this.pos.y = store.py[i]!;

@@ -11,7 +11,6 @@ import { World, type WorldStats } from './world/world.js';
 const EMPTY_STATS: WorldStats = { mobs: 0, obstacles: 0, blocked: 0, hasTarget: false };
 
 export function App() {
-  // Two maps, each with its own world: switching keeps both as they are.
   const sandbox = useMemo(() => new World(), []);
   const crowds = useMemo(() => new CrowdScene(), []);
   const [scene, setScene] = useState<Scene>('sandbox');
@@ -47,7 +46,6 @@ export function App() {
   );
 
   const handleTargetPlaced = useCallback(() => {
-    // the playground's single target is placed once; group goals are moved again and again
     if (scene === 'sandbox') {
       setMode(lastDrawMode.current);
     }
@@ -113,14 +111,12 @@ export function App() {
     world.scatterWallsAroundTarget();
   }, [world]);
 
-  // scatter rewrites the cells around the playground's target: nothing to do without one
   const scatterHint =
     world instanceof CrowdScene
       ? 'Scatter has no effect in the crowd scene'
       : stats.hasTarget
         ? null
         : 'Place a target first: scatter puts walls around it';
-  // the crowd scene reports its run in its own panel
   const status = world instanceof CrowdScene ? '' : statusText(stats, mode);
 
   return (

@@ -60,7 +60,7 @@ describe('PathGuidance', () => {
     for (let t = 0; t < 20; t++) {
       sim.step();
     }
-    expect(guidance.getPlanCount()).toBe(5); // no interval: nothing to replan
+    expect(guidance.getPlanCount()).toBe(5);
   });
 
   it('replans every interval and after a STALE invalidation', () => {
@@ -69,17 +69,17 @@ describe('PathGuidance', () => {
     const sim = simulation(world, { guidance });
     sim.addAgent({ position: { x: 2.5, y: 2.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 28, se: 28 } });
     for (let t = 0; t < 21; t++) {
-      sim.step(); // 1.05 s at 20 Hz
+      sim.step();
     }
     expect(guidance.getPlanCount()).toBe(3);
     guidance.configure({ replanInterval: 0 });
-    guidance.invalidate(new Set(), Invalidation.STALE); // nothing: ignored
+    guidance.invalidate(new Set(), Invalidation.STALE);
     sim.step();
     expect(guidance.getPlanCount()).toBe(3);
     guidance.invalidate(new Set([0]), Invalidation.STALE);
     sim.step();
     expect(guidance.getPlanCount()).toBe(4);
-    guidance.invalidate(new Set([0]), Invalidation.UNSAFE); // checked by the line test, no replan
+    guidance.invalidate(new Set([0]), Invalidation.UNSAFE);
     sim.step();
     expect(guidance.getPlanCount()).toBe(4);
   });
@@ -133,11 +133,10 @@ describe('PathGuidance', () => {
     const guidance = new PathGuidance(world.pathfinder, 0, { maxPlansPerTick: 2, replanInterval: 0.1 });
     const sim = simulation(world, { guidance });
     for (let k = 0; k < 8; k++) {
-      // standing still, each in a cell of its own: the start cell names the agent
       sim.addAgent({ position: { x: 2.5 + k, y: 2.5 }, radius: 0.4, maxSpeed: 0, goal: { ne: 28, se: 28 } });
     }
     for (let t = 0; t < 4; t++) {
-      sim.step(); // everybody gets a first path
+      sim.step();
     }
     expect(guidance.getPlanCount()).toBe(8);
     const plansBy = new Map<number, number>();
@@ -146,8 +145,6 @@ describe('PathGuidance', () => {
       plansBy.set(request.start.ne, (plansBy.get(request.start.ne) ?? 0) + 1);
       return getPath(request);
     });
-    // due every 2 ticks: 4 plans per 2 ticks for 8 agents, so the
-    // rotation must serve every agent, not the first four over and over
     for (let t = 0; t < 16; t++) {
       sim.step();
     }
@@ -158,13 +155,13 @@ describe('PathGuidance', () => {
   });
 
   it('marks only paths through the invalidated sectors as stale', () => {
-    const world = openWorld(32, 32); // sectors of 8: 4 × 4
+    const world = openWorld(32, 32);
     const guidance = new PathGuidance(world.pathfinder, 0, { replanInterval: 0 });
     const sim = simulation(world, { guidance });
     sim.addAgent({ position: { x: 2.5, y: 2.5 }, radius: 0.4, maxSpeed: 0, goal: { ne: 28, se: 2 } });
     sim.step();
     expect(guidance.getPlanCount()).toBe(1);
-    const off = world.grid.getSectorAt(2, 28)!.getId(); // far from the path along the top row
+    const off = world.grid.getSectorAt(2, 28)!.getId();
     guidance.invalidate(new Set([off]), Invalidation.STALE);
     sim.step();
     expect(guidance.getPlanCount()).toBe(1);

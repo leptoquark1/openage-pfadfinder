@@ -1,6 +1,3 @@
-// Time per CrowdSimulation.step() for growing crowds, uniformly spread and
-// jammed into one spot. Runs the built package: `pnpm benchmark` builds first.
-// `--docs` also writes the results into docs/BENCHMARK.md.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { arch, cpus } from 'node:os';
 import { relative, resolve } from 'node:path';
@@ -30,7 +27,6 @@ const SCENARIOS: readonly Scenario[] = [
 ];
 
 const DOCS_FILE = resolve(import.meta.dirname, '../../../docs/BENCHMARK.md');
-// markers of its own: the pathfinder's benchmark writes the `benchmark` block
 const DOCS_START = '<!-- benchmark-crowd:start -->';
 const DOCS_END = '<!-- benchmark-crowd:end -->';
 
@@ -47,7 +43,6 @@ function main(args: readonly string[]): void {
   if (unknown !== undefined) {
     fail(`unknown argument "${unknown}", only --docs is supported`);
   }
-  // read before measuring, so a missing block doesn't cost a full run
   const docs = args.includes('--docs') ? readDocs() : null;
 
   const table = renderTable();
@@ -85,7 +80,6 @@ function createCrowd(count: number, { jam, congestion }: Scenario): CrowdSimulat
   });
   const rnd = random(12345);
   const center = SIZE / 2;
-  // a jam starts in a square around its one goal
   const side = jam ? Math.sqrt(count / JAM_DENSITY) : SIZE;
   const origin = jam ? center - side / 2 : 0;
   for (let k = 0; k < count; k++) {

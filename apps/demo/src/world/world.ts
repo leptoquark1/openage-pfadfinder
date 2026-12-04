@@ -1467,8 +1467,6 @@ export class World {
       this.perf.end('Grid');
     }
 
-    // Routes are planned while the crowd steps; after a change, plan them
-    // right away so the traces and the overlay do not wait for movement.
     if (this.crowd && this.planVersion !== this.version) {
       this.planVersion = this.version;
       this.perf.begin('Flow');
@@ -1559,8 +1557,6 @@ export class World {
         changes.push({ ne, se, cost: this.dynamicCost[ne + se * this.cols]! });
       }
     }
-    // Through the crowd: it replans routes over the changed sectors at once,
-    // and keeps congestion surcharges apart from the terrain.
     if (this.crowd) {
       this.crowd.applyTerrain(changes);
     } else {
@@ -1720,7 +1716,6 @@ export class World {
     const trace: Waypoint[] = [start];
     const guidance = this.guidance;
     if (guidance && !(guidance instanceof FlowRouteGuidance)) {
-      // one path per agent: the waypoints still ahead, the target last
       const path = mob.agent >= 0 ? guidance.getPath(mob.agent) : null;
       mob.trace = path ? [start, ...path] : trace;
       mob.blocked = mob.agent >= 0 && this.crowd?.getState(mob.agent) === 'UNREACHABLE';
@@ -1728,7 +1723,6 @@ export class World {
     }
     const route = mob.route;
     if (!route) {
-      // no route yet (the guidance plans within a budget) or none at all
       mob.trace = trace;
       mob.blocked = mob.agent >= 0 && this.crowd?.getState(mob.agent) === 'UNREACHABLE';
       return;
@@ -1752,7 +1746,6 @@ export class World {
     }
 
     mob.trace = trace;
-    // Off its route (pushed aside, the crowd replans next step) is not blocked.
     mob.blocked = this.crowd?.getState(mob.agent) === 'UNREACHABLE';
   }
 
@@ -1902,7 +1895,6 @@ export class World {
    * do changed settings.
    */
   private rebuildCrowd(): void {
-    // velocities survive the rebuild, so switching a strategy does not stop the crowd
     const velocities = new Map<Mob, Vec2>();
     const arrivedMobs = new Set<Mob>();
     for (const mob of this.mobs) {
