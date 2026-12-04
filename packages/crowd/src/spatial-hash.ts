@@ -14,6 +14,7 @@ export class SpatialHash implements NeighborQuery {
   private readonly rows: number;
   /** Bucket b holds `items[starts[b] .. starts[b + 1])`. */
   private readonly starts: Int32Array;
+  private readonly fillCursor: Int32Array;
   private items = new Int32Array(16);
   private cellOf = new Int32Array(16);
   private store: AgentStore | null = null;
@@ -24,6 +25,7 @@ export class SpatialHash implements NeighborQuery {
     this.cols = Math.max(1, Math.ceil(width / cellSize));
     this.rows = Math.max(1, Math.ceil(height / cellSize));
     this.starts = new Int32Array(this.cols * this.rows + 1);
+    this.fillCursor = new Int32Array(this.cols * this.rows);
   }
 
   build(store: AgentStore): void {
@@ -47,8 +49,8 @@ export class SpatialHash implements NeighborQuery {
     for (let b = 1; b < starts.length; b++) {
       starts[b]! += starts[b - 1]!;
     }
-    // Counting sort, filled in ascending index: every bucket stays sorted.
-    const fill = starts.slice(0, -1);
+    const fill = this.fillCursor;
+    fill.set(starts.subarray(0, -1));
     for (let i = 0; i < n; i++) {
       const c = this.cellOf[i]!;
       if (c >= 0) {

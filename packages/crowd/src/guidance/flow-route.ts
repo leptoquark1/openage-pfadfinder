@@ -558,7 +558,6 @@ export class FlowRouteGuidance implements GuidanceProvider {
     return this.grid.getSector(sectorId)?.getCostField().getVersion();
   }
 
-  /** Velocity towards the center of the aim cell, braking near the goal center. */
   /**
    * The cell to aim at from (ne, se), as `ne + se · width`: the furthest
    * cell up to `lookahead` along the flow that is in straight sight, at
@@ -606,6 +605,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
     return aimNe + aimSe * width;
   }
 
+  /** Velocity towards the center of the aim cell, braking near the goal center. */
   private aim(
     x: number,
     y: number,
