@@ -220,7 +220,12 @@ export class PathGuidance implements GuidanceProvider {
     // reached the waypoint: on to the next one; skip ahead while in straight sight
     const wps = path.waypoints;
     let wp = wps[path.index]!;
-    if (path.index < wps.length - 1 && Math.hypot(wp.ne + 0.5 - x, wp.se + 0.5 - y) < this.waypointRadius) {
+    const waypointDx = wp.ne + 0.5 - x;
+    const waypointDy = wp.se + 0.5 - y;
+    if (
+      path.index < wps.length - 1 &&
+      waypointDx * waypointDx + waypointDy * waypointDy < this.waypointRadius * this.waypointRadius
+    ) {
       path.index++;
       wp = wps[path.index]!;
     }
