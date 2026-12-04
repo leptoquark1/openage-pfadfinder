@@ -11,6 +11,7 @@ import {
   Separation,
   SideRule,
   type SideRuleOptions,
+  SocialForceSolver,
   type SteeringForce,
   type Vec2,
 } from '@leptoquark1/openage-pfadfinder-crowd';
@@ -291,11 +292,13 @@ export function createCrowd(
     timestep: CROWD_TIMESTEP,
     guidance,
     preferredModifiers: modifiers,
-    forces: [avoidance, separation, new ObstacleRepulsion(obstacles)],
+    solver: new SocialForceSolver({
+      relaxationTime: settings.relaxationTime,
+      forces: [avoidance, separation, new ObstacleRepulsion(obstacles)],
+    }),
     congestion,
     neighborRadius: settings.neighborRadius,
     maxNeighbors: settings.maxNeighbors,
-    relaxationTime: settings.relaxationTime,
     arrivalRadius: settings.arrivalRadius,
     arrivalChainGap: settings.arrivalChainGap,
   });

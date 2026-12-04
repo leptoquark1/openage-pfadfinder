@@ -46,11 +46,11 @@ Lengths are in **cells**, times in **seconds**. Cell `(ne, se)` covers `[ne, ne 
 `CrowdSimulation.step()`:
 
 1. **Congestion** (optional): `observe()` takes in where the agents are; `commit()` writes cost surcharges when due. Changed sectors are invalidated in the guidance.
-2. **Guidance**: `prepare()` plans or refreshes routes within its budget.
+2. **Guidance**: `prepare()` plans or refreshes routes within its budget. Next, the modifiers and the solver run their optional `prepare()`.
 3. Per agent, in ascending id, all from the state at the start of the tick:
    - **preferred velocity** from the guidance (towards the goal, ignoring others; braking near the goal),
    - **preferred-velocity modifiers** (the side rule),
-   - **forces**: the goal term `(v_pref − v)/ξ` plus every `SteeringForce` (avoidance, separation), clamped to `maxAccel`; the velocity is clamped to `maxSpeed`.
+   - **velocity solver**: `SocialForceSolver` (default) adds the goal term `(v_pref − v)/ξ` and every `SteeringForce` (avoidance, separation), clamped to `maxAccel`; the velocity is clamped to `maxSpeed`.
 4. **Movement** against the walls, in sub-steps (no tunneling), sliding along them.
 5. **Overlap resolution**: several deterministic passes, each followed by pushing agents out of walls again.
 6. **States**: `IDLE` (no goal), `MOVING`, `ARRIVED` (within `arrivalRadius` of the goal, or touching an arrived agent of its group with the same goal), `UNREACHABLE` (no route), `STUCK` (less than `stuckDistance` progress in `stuckTime`; it keeps trying).
@@ -76,10 +76,12 @@ The side rule acts on the *preferred* velocity, before avoidance, so avoidance a
 | **`CrowdSimulation`** | | |
 | `neighborRadius` / `maxNeighbors` | 4 / 10 | Neighbors considered per agent (nearest first, ties by id) |
 | `hashCellSize` | 2 | Bucket size of the neighbor grid |
-| `relaxationTime` (ξ) | 0.5 s | How fast the velocity follows the preferred one |
 | `arrivalRadius` / `arrivalChainGap` | 0.5 / 0.2 | Arrival at the goal / next to arrived agents (0: off) |
 | `stuckDistance` / `stuckTime` | 0.5 / 2 s | `STUCK` detection |
 | `math` | `'native'` | `'strict'`: bit-identical lockstep across JavaScript engines (see [Determinism](#determinism)) |
+| **`SocialForceSolver`** | | |
+| `relaxationTime` (ξ) | 0.5 s | How fast the velocity follows the preferred one |
+| `forces` | `PowerLawAvoidance`, `Separation` | Steering forces added to the goal term (a part, not an option) |
 | **`FlowRouteGuidance`** | | |
 | `maxPlansPerTick` | 8 | Route plans per tick (UNSAFE replans do not count) |
 | `lookahead` | 24 | Cells followed ahead along the flow; agents aim at the furthest one in straight sight. Transit-sector flow fields lead along the sector borders as a staircase, a long look-ahead cuts across it (1: cell by cell) |
@@ -151,7 +153,7 @@ const copy = CrowdSimulation.restore(pathfinder, gridId, { timestep: 1 / 20, con
 - **Restore target**: Pass the same options with fresh component instances, and a pathfinder with the same terrain. The congestion model writes its surcharges back onto the grid.
 - **Mismatches**: Other options, another map size or other terrain throw a `SnapshotError` instead of diverging silently.
 - **Lockstep**: Together with `math: 'strict'`, a snapshot continues bit-identically on another JavaScript engine or in another process.
-- **Custom components**: Guidance providers and congestion models need `saveState(writer)` and `loadState(reader)` for snapshots; without them `snapshot()` throws. Modifiers and forces with state of their own implement the same pair. Their options are compared when they expose an `options` getter.
+- **Custom components**: Guidance providers and congestion models need `saveState(writer)` and `loadState(reader)` for snapshots; without them `snapshot()` throws. Modifiers, solvers and forces with state of their own implement the same pair. Every component is compared by its class and, when it exposes an `options` getter, by its options.
 
 ## Extending
 
@@ -164,6 +166,7 @@ import {
   type NeighborList,
   PowerLawAvoidance,
   Separation,
+  SocialForceSolver,
   type SteeringForce,
   type Vec2,
 } from '@leptoquark1/openage-pfadfinder-crowd';
@@ -182,15 +185,21 @@ class Cohesion implements SteeringForce {
   }
 }
 
-new CrowdSimulation(pathfinder, 0, { timestep: 1 / 20, forces: [new PowerLawAvoidance(), new Separation(), new Cohesion()] });
+new CrowdSimulation(pathfinder, 0, {
+  timestep: 1 / 20,
+  solver: new SocialForceSolver({ forces: [new PowerLawAvoidance(), new Separation(), new Cohesion()] }),
+});
 ```
 
 | Interface | Role |
 | --- | --- |
 | `GuidanceProvider` | Preferred velocity of an agent (`prepare`, `preferredVelocity`, `invalidate`, `release`, `dispose`) |
-| `PreferredVelocityModifier` | Shapes the preferred velocity before the forces |
-| `SteeringForce` | Adds an acceleration; reads the state at the start of the tick |
+| `PreferredVelocityModifier` | Shapes the preferred velocity before the solver |
+| `VelocitySolver` | Chooses the new velocity from the preferred one and the neighbors |
+| `SteeringForce` | Adds an acceleration inside `SocialForceSolver`; reads the state at the start of the tick |
 | `CongestionModel` | `attach`, `observe`, `commit` (returns `stale` / `unsafe` sectors), optional `applyTerrain`, `dispose` |
+
+Every extension point may implement the optional `CrowdLifecycle` hooks: `prepare(ctx)` once per tick, `release(agent)` on `removeAgent()` and `setGoal()`, `dispose()`, and `saveState`/`loadState`. The simulation calls them on its top-level components; `SocialForceSolver` forwards them to its forces.
 
 Extension points see a narrow, read-only `CrowdContext`: `agents` (by dense index, valid within one tick), `neighbors`, `navigation` (costs, passability, sectors), `density`, `math` (the engine's or the strict functions, see [Determinism](#determinism)) and the tick. Providers that need the pathfinder take it in their constructor.
 

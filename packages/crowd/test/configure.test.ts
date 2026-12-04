@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
+import { SocialForceSolver } from '../src/solvers/social-force.ts';
 import { PowerLawAvoidance } from '../src/steering/power-law.ts';
 import { Separation } from '../src/steering/separation.ts';
 import { SideRule } from '../src/steering/side-rule.ts';
@@ -17,6 +18,21 @@ describe('configure()', () => {
     expect(law.pairForce(-2, 0, 2, 0, 1)).toBeNull();
     expect(() => law.configure({ tau0: 0 })).toThrow(RangeError);
     expect(() => law.configure({ strength: Number.NaN })).toThrow(RangeError);
+  });
+
+  it('changes the relaxation time of the social force solver live and validates', () => {
+    const solver = new SocialForceSolver({ forces: [] });
+    const { ctx, neighborsOf } = contextOf([{ x: 0, y: 0 }]);
+    const out = { x: 0, y: 0 };
+    solver.solve(ctx, 0, neighborsOf(0), { x: 1, y: 0 }, out);
+    expect(out.x).toBeCloseTo(0.1);
+    solver.configure({ relaxationTime: 0.1 });
+    expect(solver.options).toEqual({ relaxationTime: 0.1 });
+    solver.solve(ctx, 0, neighborsOf(0), { x: 1, y: 0 }, out);
+    expect(out.x).toBeCloseTo(0.5);
+    expect(() => solver.configure({ relaxationTime: 0 })).toThrow(RangeError);
+    expect(() => new SocialForceSolver({ relaxationTime: Number.NaN })).toThrow(RangeError);
+    expect(solver.options.relaxationTime).toBe(0.1);
   });
 
   it('changes the separation range live', () => {

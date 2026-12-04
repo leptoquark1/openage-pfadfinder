@@ -149,3 +149,56 @@ export function contextOf(bodies: readonly Body[]): {
   };
   return { ctx, store, neighborsOf };
 }
+
+/** The corridor with a gap in its middle wall used by the determinism, baseline and snapshot tests. */
+export function corridorWorld(): World {
+  const rows = ['################################'];
+  for (let y = 0; y < 14; y++) {
+    rows.push(y === 6 ? '#...............#..............#' : '#..............................#');
+  }
+  rows.push('################################');
+  return worldFromRows(rows, 8);
+}
+
+/**
+ * Two groups crossing the corridor in opposite directions, turning around on
+ * arrival, with a terrain change halfway. Returns the final `stateHash()`.
+ */
+export function runCorridorScenario(
+  optionsFor: (world: World) => Partial<CrowdOptions>,
+  ticks: number,
+  seed = 99,
+): number {
+  const world = corridorWorld();
+  const sim = simulation(world, optionsFor(world));
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  };
+  const ids: number[] = [];
+  for (let k = 0; k < 40; k++) {
+    const east = k % 2 === 0;
+    ids.push(
+      sim.addAgent({
+        position: { x: east ? 2 + rnd() * 6 : 24 + rnd() * 6, y: 2 + rnd() * 12 },
+        radius: 0.35,
+        maxSpeed: 1 + rnd(),
+        group: east ? 0 : 1,
+        goal: { ne: east ? 29 : 2, se: 1 + Math.floor(rnd() * 13) },
+      }),
+    );
+  }
+  for (let t = 0; t < ticks; t++) {
+    sim.step();
+    for (const id of ids) {
+      if (sim.getState(id) === 'ARRIVED') {
+        const p = sim.getPosition(id);
+        sim.setGoal(id, { ne: p.x < 16 ? 29 : 2, se: Math.floor(p.y) });
+      }
+    }
+    if (t === Math.floor(ticks / 2)) {
+      sim.applyTerrain([{ ne: 16, se: 10, cost: 255 }]);
+    }
+  }
+  return sim.stateHash();
+}

@@ -172,6 +172,10 @@ export class AgentStore implements AgentView {
     return this.speed[i]!;
   }
 
+  maxAccel(i: number): number {
+    return this.accel[i]!;
+  }
+
   group(i: number): number {
     return this.grp[i]!;
   }

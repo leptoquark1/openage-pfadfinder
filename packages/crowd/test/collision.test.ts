@@ -1,3 +1,4 @@
+import { SocialForceSolver } from '../src/solvers/social-force.ts';
 import { describe, expect, it } from 'vitest';
 import { OverlapResolver } from '../src/collision/overlap.ts';
 import { moveWithWalls, pushOut, resolveWalls } from '../src/collision/walls.ts';
@@ -194,7 +195,7 @@ describe('OverlapResolver', () => {
 
   it('resolves three agents pressed together in a bottleneck without pushing them into walls', () => {
     const world = worldFromRows(['################', '#######.########', '################'], 8);
-    const sim = simulation(world, { forces: [] });
+    const sim = simulation(world, { solver: new SocialForceSolver({ forces: [] }) });
     for (const x of [7.4, 7.5, 7.6]) {
       sim.addAgent({ position: { x, y: 1.5 }, radius: 0.3, maxSpeed: 1 });
     }
@@ -207,7 +208,7 @@ describe('OverlapResolver', () => {
       ['################', '#....#.........#', '#....#.........#', '#....#.........#', '################'],
       8,
     );
-    const sim = simulation(world, { forces: [], preferredModifiers: [] });
+    const sim = simulation(world, { solver: new SocialForceSolver({ forces: [] }), preferredModifiers: [] });
     const front = sim.addAgent({ position: { x: 4.55, y: 2.5 }, radius: 0.45, maxSpeed: 1 });
     for (const y of [2.45, 2.5, 2.55]) {
       sim.addAgent({ position: { x: 4.2, y }, radius: 0.45, maxSpeed: 1 });
@@ -218,7 +219,7 @@ describe('OverlapResolver', () => {
   });
 
   it('can be turned off', () => {
-    const sim = simulation(openWorld(16, 16), { overlap: null, forces: [] });
+    const sim = simulation(openWorld(16, 16), { overlap: null, solver: new SocialForceSolver({ forces: [] }) });
     sim.addAgent({ position: { x: 8, y: 8 }, radius: 0.4, maxSpeed: 1 });
     sim.addAgent({ position: { x: 8.2, y: 8 }, radius: 0.4, maxSpeed: 1 });
     sim.step();

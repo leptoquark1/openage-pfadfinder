@@ -1,15 +1,13 @@
 import type { CrowdContext, NeighborList } from '../context.js';
-import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
+import type { CrowdLifecycle } from '../lifecycle.js';
 import type { Vec2 } from '../vec2.js';
 
 /**
  * Shapes an agent's preferred velocity before the forces act, e.g. the side
  * rule. Gets the velocity the guidance wants and changes it in place.
  */
-export interface PreferredVelocityModifier {
+export interface PreferredVelocityModifier extends CrowdLifecycle {
   apply(ctx: CrowdContext, agent: number, neighbors: NeighborList, preferred: Vec2): void;
-  saveState?(writer: SnapshotWriter): void;
-  loadState?(reader: SnapshotReader): void;
 }
 
 /**
@@ -18,8 +16,6 @@ export interface PreferredVelocityModifier {
  * the order of the agents does not matter. Must add to `outAccel`, never
  * overwrite it.
  */
-export interface SteeringForce {
+export interface SteeringForce extends CrowdLifecycle {
   accumulate(ctx: CrowdContext, agent: number, neighbors: NeighborList, outAccel: Vec2): void;
-  saveState?(writer: SnapshotWriter): void;
-  loadState?(reader: SnapshotReader): void;
 }

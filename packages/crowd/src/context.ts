@@ -19,6 +19,8 @@ export interface AgentView {
   vy(i: number): number;
   radius(i: number): number;
   maxSpeed(i: number): number;
+  /** Top acceleration (cells/s²); `Infinity` when unbounded. */
+  maxAccel(i: number): number;
   group(i: number): number;
   state(i: number): AgentState;
   hasGoal(i: number): boolean;

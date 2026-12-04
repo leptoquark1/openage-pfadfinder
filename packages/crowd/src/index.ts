@@ -14,6 +14,8 @@ export type {
 } from './context.js';
 export type { GuidanceProvider } from './guidance/types.js';
 export { GuidanceStatus, Invalidation } from './guidance/types.js';
+export type { CrowdLifecycle } from './lifecycle.js';
+export type { VelocitySolver } from './solvers/types.js';
 export type { PreferredVelocityModifier, SteeringForce } from './steering/types.js';
 export type { CongestionCommit, CongestionModel, CostChange } from './congestion/types.js';
 
@@ -21,6 +23,8 @@ export type { FlowRouteGuidanceOptions } from './guidance/flow-route.js';
 export { FlowRouteGuidance } from './guidance/flow-route.js';
 export type { PathGuidanceOptions } from './guidance/path.js';
 export { PathGuidance } from './guidance/path.js';
+export type { SocialForceSolverOptions, SocialForceSolverParts } from './solvers/social-force.js';
+export { SocialForceSolver } from './solvers/social-force.js';
 export type { PowerLawOptions } from './steering/power-law.js';
 export { PowerLawAvoidance } from './steering/power-law.js';
 export type { SeparationOptions } from './steering/separation.js';

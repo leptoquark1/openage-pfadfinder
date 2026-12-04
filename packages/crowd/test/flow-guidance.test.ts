@@ -1,4 +1,5 @@
 import { COST_IMPASSABLE, COST_MIN } from '@leptoquark1/openage-pfadfinder';
+import { SocialForceSolver } from '../src/solvers/social-force.ts';
 import { describe, expect, it } from 'vitest';
 import { FlowRouteGuidance } from '../src/guidance/flow-route.ts';
 import { Invalidation } from '../src/guidance/types.ts';
@@ -63,7 +64,7 @@ describe('FlowRouteGuidance', () => {
   it('waits while the planning budget is used up', () => {
     const world = openWorld(32, 32);
     const guidance = new FlowRouteGuidance(world.pathfinder, 0, { maxPlansPerTick: 1 });
-    const sim = simulation(world, { guidance, preferredModifiers: [], forces: [] });
+    const sim = simulation(world, { guidance, preferredModifiers: [], solver: new SocialForceSolver({ forces: [] }) });
     const [, waiting] = [0, 1].map(group =>
       sim.addAgent({
         position: { x: 2.5 + group * 2, y: 2.5 },
@@ -202,7 +203,10 @@ describe('FlowRouteGuidance', () => {
   });
 
   it('steers straight at the goal center inside the goal cell', () => {
-    const sim = simulation(openWorld(16, 16), { preferredModifiers: [], forces: [] });
+    const sim = simulation(openWorld(16, 16), {
+      preferredModifiers: [],
+      solver: new SocialForceSolver({ forces: [] }),
+    });
     const id = sim.addAgent({ position: { x: 4.1, y: 4.1 }, radius: 0.4, maxSpeed: 2, goal: { ne: 4, se: 4 } });
     sim.step();
     const v = sim.getVelocity(id);
@@ -292,7 +296,7 @@ describe('FlowRouteGuidance', () => {
   it('looks ahead as far as newly configured, also on routes in use', () => {
     const world = openWorld(40, 24);
     const guidance = new FlowRouteGuidance(world.pathfinder, 0);
-    const sim = simulation(world, { guidance, preferredModifiers: [], forces: [] });
+    const sim = simulation(world, { guidance, preferredModifiers: [], solver: new SocialForceSolver({ forces: [] }) });
     const id = sim.addAgent({ position: { x: 2.5, y: 2.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 37, se: 21 } });
     for (let t = 0; t < 20; t++) {
       sim.step();

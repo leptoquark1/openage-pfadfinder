@@ -5,16 +5,17 @@ import { moveWithWalls, resolveWalls } from './collision/walls.js';
 import type { CongestionModel, CostChange } from './congestion/types.js';
 import type { AgentView, CrowdContext, DensityFieldView, NavigationView, NeighborQuery } from './context.js';
 import { FlowRouteGuidance } from './guidance/flow-route.js';
+import type { CrowdLifecycle } from './lifecycle.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './guidance/types.js';
 import { GridNavigation } from './navigation.js';
 import { NeighborBuffer, SpatialHash } from './spatial-hash.js';
-import { PowerLawAvoidance } from './steering/power-law.js';
-import { Separation } from './steering/separation.js';
 import { SideRule } from './steering/side-rule.js';
-import type { PreferredVelocityModifier, SteeringForce } from './steering/types.js';
+import { SocialForceSolver } from './solvers/social-force.js';
+import type { VelocitySolver } from './solvers/types.js';
+import type { PreferredVelocityModifier } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
 import { integer, nonNegative, positive } from './options.js';
-import { optionsFingerprint, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
+import { componentFingerprint, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
 import { nativeMath, strictMath } from './strict-math.js';
 import type { Vec2 } from './vec2.js';
 
@@ -25,8 +26,8 @@ export interface CrowdOptions {
   readonly guidance?: GuidanceProvider;
   /** Applied to the preferred velocity, in order; default `[new SideRule()]`. */
   readonly preferredModifiers?: readonly PreferredVelocityModifier[];
-  /** Accelerations added to the goal force; default `[new PowerLawAvoidance(), new Separation()]`. */
-  readonly forces?: readonly SteeringForce[];
+  /** Chooses the velocity from the preferred one; default `new SocialForceSolver()`. */
+  readonly solver?: VelocitySolver;
   /** Positional overlap resolution; default `new OverlapResolver()`, `null` to turn it off. */
   readonly overlap?: OverlapResolver | null;
   /** Congestion feedback into the costs; off by default, e.g. `new DensityCostModel()`. */
@@ -40,8 +41,6 @@ export interface CrowdOptions {
    * diameter. Small buckets keep dense crowds cheap. Default 2.
    */
   readonly hashCellSize?: number;
-  /** ξ: the goal force `(v_pref − v)/ξ` closes the gap to the preferred velocity in about this time (seconds). Default 0.5. */
-  readonly relaxationTime?: number;
   /** An agent arrives when its center is this close to the goal cell's center (cells). Default 0.5. */
   readonly arrivalRadius?: number;
   /**
@@ -67,11 +66,11 @@ export interface CrowdOptions {
  * A crowd on one grid of a pathfinder, advanced in fixed timesteps.
  *
  * Per tick: congestion observes and commits, the guidance prepares its
- * routes, then for every agent (ascending id, all from the state at the
- * start of the tick): preferred velocity → modifiers (side rule) → goal
- * force `(v_pref − v)/ξ` plus steering forces (avoidance, separation) →
- * acceleration clamp → velocity and speed clamp. Then all agents move
- * against the walls, overlaps are resolved and states updated.
+ * routes, the modifiers and the solver prepare, then for every agent
+ * (ascending id, all from the state at the start of the tick): preferred
+ * velocity → modifiers (side rule) → velocity solver (by default the goal
+ * force plus steering forces) → speed clamp. Then all agents move against
+ * the walls, overlaps are resolved and states updated.
  *
  * Deterministic for identical inputs, timestep and call order. With
  * `math: 'strict'` also bit-identical across JavaScript engines; with
@@ -87,12 +86,11 @@ export class CrowdSimulation {
   private readonly store = new AgentStore();
   private readonly guidance: GuidanceProvider;
   private readonly modifiers: readonly PreferredVelocityModifier[];
-  private readonly forces: readonly SteeringForce[];
+  private readonly solver: VelocitySolver;
   private readonly overlap: OverlapResolver | null;
   private readonly congestion: CongestionModel | null;
   private readonly neighborRadius: number;
   private readonly maxNeighbors: number;
-  private readonly relaxation: number;
   private readonly arrivalRadius: number;
   private readonly chainGap: number;
   private readonly stuckDistance: number;
@@ -110,7 +108,6 @@ export class CrowdSimulation {
   private nvy = new Float64Array(16);
   private status = new Uint8Array(16);
   private readonly pref: Vec2 = { x: 0, y: 0 };
-  private readonly acc: Vec2 = { x: 0, y: 0 };
   private readonly pos: Vec2 = { x: 0, y: 0 };
   private readonly vel: Vec2 = { x: 0, y: 0 };
   private readonly found: number[] = [];
@@ -128,7 +125,6 @@ export class CrowdSimulation {
     }
     const neighborRadius = positive('neighborRadius', options.neighborRadius ?? 4);
     const maxNeighbors = integer('maxNeighbors', positive('maxNeighbors', options.maxNeighbors ?? 10));
-    const relaxationTime = positive('relaxationTime', options.relaxationTime ?? 0.5);
     const arrivalRadius = nonNegative('arrivalRadius', options.arrivalRadius ?? 0.5);
     const arrivalChainGap = nonNegative('arrivalChainGap', options.arrivalChainGap ?? 0.2);
     const stuckDistance = nonNegative('stuckDistance', options.stuckDistance ?? 0.5);
@@ -139,12 +135,11 @@ export class CrowdSimulation {
     this.nav = new GridNavigation(grid);
     this.guidance = options.guidance ?? new FlowRouteGuidance(pathfinder, gridId);
     this.modifiers = options.preferredModifiers ?? [new SideRule()];
-    this.forces = options.forces ?? [new PowerLawAvoidance(), new Separation()];
+    this.solver = options.solver ?? new SocialForceSolver();
     this.overlap = options.overlap === undefined ? new OverlapResolver() : options.overlap;
     this.congestion = options.congestion ?? null;
     this.neighborRadius = neighborRadius;
     this.maxNeighbors = maxNeighbors;
-    this.relaxation = relaxationTime;
     this.arrivalRadius = arrivalRadius;
     this.chainGap = arrivalChainGap;
     this.stuckDistance = stuckDistance;
@@ -249,7 +244,7 @@ export class CrowdSimulation {
     if (!this.store.remove(id)) {
       return false;
     }
-    this.guidance.release(id);
+    this.releaseComponents(id);
     this.hashDirty = true;
     return true;
   }
@@ -261,7 +256,7 @@ export class CrowdSimulation {
       assertGoal(goal);
     }
     const store = this.store;
-    this.guidance.release(id);
+    this.releaseComponents(id);
     store.refX[i] = store.px[i]!;
     store.refY[i] = store.py[i]!;
     store.stall[i] = 0;
@@ -431,6 +426,9 @@ export class CrowdSimulation {
       this.guidance.invalidate(unsafe, Invalidation.UNSAFE);
     }
     this.guidance.prepare(this.ctx);
+    for (const component of this.components()) {
+      component.prepare?.(this.ctx);
+    }
 
     const arrivedCode = stateCode(AgentState.ARRIVED);
     for (let i = 0; i < n; i++) {
@@ -448,15 +446,9 @@ export class CrowdSimulation {
       for (const modifier of this.modifiers) {
         modifier.apply(this.ctx, i, neighbors, pref);
       }
-      const acc = this.acc;
-      acc.x = (pref.x - store.pvx[i]!) / this.relaxation;
-      acc.y = (pref.y - store.pvy[i]!) / this.relaxation;
-      for (const force of this.forces) {
-        force.accumulate(this.ctx, i, neighbors, acc);
-      }
-      clamp(acc, store.accel[i]!);
-      let vx = store.pvx[i]! + acc.x * dt;
-      let vy = store.pvy[i]! + acc.y * dt;
+      this.solver.solve(this.ctx, i, neighbors, pref, this.vel);
+      let vx = this.vel.x;
+      let vy = this.vel.y;
       const speed = Math.sqrt(vx * vx + vy * vy);
       const max = store.speed[i]!;
       if (speed > max) {
@@ -505,7 +497,7 @@ export class CrowdSimulation {
     congestion?.saveState?.(writer);
     writer.number(this.gridCostHash());
     guidance.saveState(writer);
-    for (const component of [...this.modifiers, ...this.forces]) {
+    for (const component of this.components()) {
       component.saveState?.(writer);
     }
     return writer.finish();
@@ -555,7 +547,7 @@ export class CrowdSimulation {
     congestion?.loadState?.(reader);
     reader.expect('terrain', this.gridCostHash(), reader.number());
     guidance.loadState(reader);
-    for (const component of [...this.modifiers, ...this.forces]) {
+    for (const component of this.components()) {
       component.loadState?.(reader);
     }
     reader.assertEnd();
@@ -568,16 +560,15 @@ export class CrowdSimulation {
       math: this.ctx.math === strictMath ? 'strict' : 'native',
       neighborRadius: this.neighborRadius,
       maxNeighbors: this.maxNeighbors,
-      relaxationTime: this.relaxation,
       arrivalRadius: this.arrivalRadius,
       arrivalChainGap: this.chainGap,
       stuckDistance: this.stuckDistance,
       stuckTime: this.stuckTime,
-      guidance: optionsFingerprint(this.guidance),
-      preferredModifiers: this.modifiers.map(optionsFingerprint),
-      forces: this.forces.map(optionsFingerprint),
-      overlap: this.overlap && optionsFingerprint(this.overlap),
-      congestion: this.congestion && optionsFingerprint(this.congestion),
+      guidance: componentFingerprint(this.guidance),
+      preferredModifiers: this.modifiers.map(componentFingerprint),
+      solver: componentFingerprint(this.solver),
+      overlap: componentFingerprint(this.overlap),
+      congestion: componentFingerprint(this.congestion),
     });
   }
 
@@ -628,6 +619,9 @@ export class CrowdSimulation {
     this.disposed = true;
     this.congestion?.dispose();
     this.guidance.dispose();
+    for (const component of this.components()) {
+      component.dispose?.();
+    }
     this.store.clear();
     this.hash.build(this.store);
   }
@@ -704,6 +698,18 @@ export class CrowdSimulation {
     return false;
   }
 
+  /** The top-level lifecycle components, in the order they prepare and save their state. */
+  private components(): readonly CrowdLifecycle[] {
+    return [...this.modifiers, this.solver];
+  }
+
+  private releaseComponents(agent: AgentId): void {
+    this.guidance.release(agent);
+    for (const component of this.components()) {
+      component.release?.(agent);
+    }
+  }
+
   private ensureHash(): void {
     this.store.compact();
     if (this.hashDirty) {
@@ -759,17 +765,6 @@ function restoreSectorCosts(sectorCosts: readonly SectorCosts[]): void {
     if (costField.getVersion() !== version) {
       costField.setCosts(costs);
     }
-  }
-}
-
-function clamp(v: Vec2, max: number): void {
-  if (max === Infinity) {
-    return;
-  }
-  const len = Math.sqrt(v.x * v.x + v.y * v.y);
-  if (len > max) {
-    v.x *= max / len;
-    v.y *= max / len;
   }
 }
 

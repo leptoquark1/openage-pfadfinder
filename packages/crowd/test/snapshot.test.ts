@@ -5,7 +5,7 @@ import { PathGuidance } from '../src/guidance/path.ts';
 import { GuidanceStatus } from '../src/guidance/types.ts';
 import { type CrowdOptions, CrowdSimulation } from '../src/simulation.ts';
 import { SNAPSHOT_FORMAT_VERSION, SnapshotError, SnapshotReader, SnapshotWriter } from '../src/snapshot.ts';
-import { type World, worldFromRows } from './helpers.ts';
+import { corridorWorld, type World } from './helpers.ts';
 
 const TERRAIN_CHANGE = [{ ne: 16, se: 10, cost: 255 }];
 const TERRAIN_CHANGE_TICK = 700;
@@ -23,15 +23,6 @@ const CONFIGURATIONS: Record<string, OptionsFor> = {
   }),
   'strict math with congestion': () => ({ timestep: 1 / 20, congestion: new DensityCostModel(), math: 'strict' }),
 };
-
-function corridorWorld(): World {
-  const rows = ['################################'];
-  for (let y = 0; y < 14; y++) {
-    rows.push(y === 6 ? '#...............#..............#' : '#..............................#');
-  }
-  rows.push('################################');
-  return worldFromRows(rows, 8);
-}
 
 function populate(sim: CrowdSimulation): number[] {
   let seed = 7;
