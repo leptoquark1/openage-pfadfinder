@@ -2,7 +2,7 @@ import { COST_IMPASSABLE, COST_MIN } from '@leptoquark1/openage-pfadfinder';
 import { describe, expect, it } from 'vitest';
 import { FlowRouteGuidance } from '../src/guidance/flow-route.ts';
 import { Invalidation } from '../src/guidance/types.ts';
-import { openWorld, runUntil, simulation } from './helpers.ts';
+import { openWorld, runUntil, simulation, worldFromRows } from './helpers.ts';
 
 function twoGroups() {
   const world = openWorld(32, 32);
@@ -61,13 +61,21 @@ describe('FlowRouteGuidance', () => {
 
   it('waits while the planning budget is used up', () => {
     const world = openWorld(32, 32);
-    const guidance = new FlowRouteGuidance(world.pathfinder, 0, { maxPlansPerTick: 0 });
-    const sim = simulation(world, { guidance });
-    const id = sim.addAgent({ position: { x: 2.5, y: 2.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 28, se: 28 } });
+    const guidance = new FlowRouteGuidance(world.pathfinder, 0, { maxPlansPerTick: 1 });
+    const sim = simulation(world, { guidance, preferredModifiers: [], forces: [] });
+    const [, waiting] = [0, 1].map(group =>
+      sim.addAgent({
+        position: { x: 2.5 + group * 2, y: 2.5 },
+        radius: 0.4,
+        maxSpeed: 2,
+        group,
+        goal: { ne: 28, se: 28 },
+      }),
+    );
     sim.step();
-    expect(guidance.getPlanCount()).toBe(0);
-    expect(sim.getVelocity(id)).toEqual({ x: 0, y: 0 });
-    expect(sim.getState(id)).toBe('MOVING');
+    expect(guidance.getPlanCount()).toBe(1);
+    expect(sim.getVelocity(waiting!)).toEqual({ x: 0, y: 0 });
+    expect(sim.getState(waiting!)).toBe('MOVING');
   });
 
   it('replans STALE routes within the budget and follows them meanwhile', () => {
@@ -100,6 +108,27 @@ describe('FlowRouteGuidance', () => {
     world.grid.updateCosts([{ ne: 6, se: 6, cost: COST_IMPASSABLE }]);
     sim.step();
     expect(guidance.getPlanCount()).toBe(4);
+  });
+
+  it('treats a STALE write on top of an unannounced change as UNSAFE', () => {
+    const { world, guidance, sim, sector } = twoGroups();
+    world.grid.updateCosts([{ ne: 6, se: 6, cost: COST_IMPASSABLE }]);
+    const field = sector.getCostField();
+    field.setCosts(field.getCosts().slice());
+    guidance.invalidate(new Set([sector.getId()]), Invalidation.STALE);
+    sim.step();
+    expect(guidance.getPlanCount()).toBe(4);
+  });
+
+  it('keeps consecutive STALE writes STALE', () => {
+    const { guidance, sim, sector } = twoGroups();
+    const field = sector.getCostField();
+    for (let write = 0; write < 2; write++) {
+      field.setCosts(field.getCosts().slice());
+      guidance.invalidate(new Set([sector.getId()]), Invalidation.STALE);
+    }
+    sim.step();
+    expect(guidance.getPlanCount()).toBe(3);
   });
 
   it('keeps a route UNSAFE when a STALE announcement follows an UNSAFE one', () => {
@@ -141,6 +170,19 @@ describe('FlowRouteGuidance', () => {
     sim.applyTerrain([{ ne: 7, se: 8, cost: COST_MIN }]);
     runUntil(sim, () => sim.getState(id) === 'ARRIVED', 400);
     expect(sim.getState(id)).toBe('ARRIVED');
+  });
+
+  it('plans at once for an unreachable agent teleported out of its pocket', () => {
+    const world = worldFromRows(['....', '.###', '.#.#', '.###']);
+    const guidance = new FlowRouteGuidance(world.pathfinder, 0, { retryInterval: 1000 });
+    const sim = simulation(world, { guidance });
+    const id = sim.addAgent({ position: { x: 2.5, y: 2.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 6, se: 6 } });
+    sim.step();
+    expect(sim.getState(id)).toBe('UNREACHABLE');
+    sim.teleport(id, { x: 0.5, y: 6.5 });
+    sim.step();
+    expect(sim.getState(id)).toBe('MOVING');
+    expect(guidance.getRoute(id)).not.toBeNull();
   });
 
   it('drops routes nobody used for a while', () => {
@@ -236,7 +278,14 @@ describe('FlowRouteGuidance', () => {
       expect(() => guidance.configure({ lookahead, slowRadius: 3 })).toThrow(RangeError);
     }
     expect(guidance.options).toMatchObject({ lookahead: 6, slowRadius: 1.5 });
-    expect(() => new FlowRouteGuidance(world.pathfinder, 0, { maxPlansPerTick: -1 })).toThrow(RangeError);
+    for (const invalid of [
+      { maxPlansPerTick: -1 },
+      { maxPlansPerTick: 0 },
+      { maxPlansPerTick: 1.5 },
+      { routeTtl: 0 },
+    ]) {
+      expect(() => new FlowRouteGuidance(world.pathfinder, 0, invalid)).toThrow(RangeError);
+    }
   });
 
   it('looks ahead as far as newly configured, also on routes in use', () => {

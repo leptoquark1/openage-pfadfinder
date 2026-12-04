@@ -1,5 +1,6 @@
 import type { AgentStore } from '../agents.js';
 import type { NavigationView } from '../context.js';
+import { integer, nonNegative, positive } from '../options.js';
 import type { SpatialHash } from '../spatial-hash.js';
 import { fallbackDirection } from '../steering/fallback.js';
 import type { Vec2 } from '../vec2.js';
@@ -31,8 +32,17 @@ export class OverlapResolver {
   private prevY = new Float64Array(16);
 
   constructor(options: OverlapResolverOptions = {}) {
-    this.iterations = options.iterations ?? 4;
-    this.stiffness = options.stiffness ?? 1;
+    const iterations = integer('iterations', nonNegative('iterations', options.iterations ?? 4));
+    const stiffness = positive('stiffness', options.stiffness ?? 1);
+    if (stiffness > 1) {
+      throw new RangeError(`stiffness must be at most 1, got ${stiffness}`);
+    }
+    this.iterations = iterations;
+    this.stiffness = stiffness;
+  }
+
+  get options(): Required<OverlapResolverOptions> {
+    return { iterations: this.iterations, stiffness: this.stiffness };
   }
 
   /** Run the passes; `hash` is rebuilt as needed. Returns the overlap left (sum of depths). */

@@ -86,21 +86,20 @@ describe('PathGuidance', () => {
 
   it('replans at once when a wall cuts the line to the next waypoint', () => {
     const world = openWorld(32, 16);
-    const guidance = new PathGuidance(world.pathfinder, 0, { maxPlansPerTick: 0, replanInterval: 0 });
+    const guidance = new PathGuidance(world.pathfinder, 0, { maxPlansPerTick: 1, replanInterval: 0 });
     const sim = simulation(world, { guidance });
-    const id = sim.addAgent({ position: { x: 2.5, y: 8.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 28, se: 8 } });
-    sim.step();
-    expect(guidance.getPlanCount()).toBe(0);
-    guidance.configure({ maxPlansPerTick: 1 });
+    const ids = [8.5, 9.5].map(y =>
+      sim.addAgent({ position: { x: 2.5, y }, radius: 0.4, maxSpeed: 2, goal: { ne: 28, se: 8 } }),
+    );
     sim.step();
     expect(guidance.getPlanCount()).toBe(1);
-    guidance.configure({ maxPlansPerTick: 0 });
-    sim.applyTerrain(Array.from({ length: 12 }, (_, k) => ({ ne: 10, se: 2 + k, cost: COST_IMPASSABLE })));
     sim.step();
     expect(guidance.getPlanCount()).toBe(2);
-    guidance.configure({ maxPlansPerTick: 8 });
-    runUntil(sim, () => sim.getState(id) === 'ARRIVED', 1000);
-    expect(sim.getState(id)).toBe('ARRIVED');
+    sim.applyTerrain(Array.from({ length: 12 }, (_, k) => ({ ne: 10, se: 2 + k, cost: COST_IMPASSABLE })));
+    sim.step();
+    expect(guidance.getPlanCount()).toBe(4);
+    runUntil(sim, () => ids.every(id => sim.getState(id) === 'ARRIVED'), 1000);
+    expect(ids.every(id => sim.getState(id) === 'ARRIVED')).toBe(true);
   });
 
   it('reports unreachable goals and retries them', () => {
@@ -170,6 +169,27 @@ describe('PathGuidance', () => {
     guidance.invalidate(new Set([on]), Invalidation.STALE);
     sim.step();
     expect(guidance.getPlanCount()).toBe(2);
+  });
+
+  it('rejects a planning budget that is not a positive integer', () => {
+    const world = openWorld(16, 16);
+    for (const maxPlansPerTick of [0, -1, 1.5]) {
+      expect(() => new PathGuidance(world.pathfinder, 0, { maxPlansPerTick })).toThrow(RangeError);
+    }
+  });
+
+  it('plans again from the new position after a teleport', () => {
+    const world = openWorld(32, 16);
+    const guidance = new PathGuidance(world.pathfinder, 0, { replanInterval: 0 });
+    const sim = simulation(world, { guidance });
+    const id = sim.addAgent({ position: { x: 2.5, y: 8.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 28, se: 8 } });
+    sim.step();
+    expect(guidance.getPlanCount()).toBe(1);
+    sim.teleport(id, { x: 20.5, y: 2.5 });
+    expect(guidance.getPath(id)).toBeNull();
+    sim.step();
+    expect(guidance.getPlanCount()).toBe(2);
+    expect(guidance.getPath(id)?.at(-1)).toEqual({ ne: 28, se: 8 });
   });
 
   it('reports its options', () => {

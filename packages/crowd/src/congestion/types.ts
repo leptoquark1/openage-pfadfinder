@@ -1,10 +1,16 @@
 import type { Grid, SectorId } from '@leptoquark1/openage-pfadfinder';
 import type { CrowdContext, DensityFieldView } from '../context.js';
 import type { NavigationView } from '../context.js';
+import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
 
 /** Sectors whose cost fields a congestion model changed, by how routes through them are affected. */
 export interface CongestionCommit {
-  /** Only costs changed (surcharges): routes stay safe, they are just no longer the cheapest. */
+  /**
+   * Only costs changed (surcharges): routes stay safe, they are just no
+   * longer the cheapest. Each sector written with exactly one cost field
+   * version bump (`CostField.setCosts()`); any further change since the
+   * previous invalidation counts as unannounced.
+   */
   readonly stale: ReadonlySet<SectorId>;
   /** Changes the model found but did not make itself (external terrain edits): passability may differ. */
   readonly unsafe: ReadonlySet<SectorId>;
@@ -38,6 +44,8 @@ export interface CongestionModel {
   applyTerrain?(changes: readonly CostChange[]): ReadonlySet<SectorId>;
   /** Remove every surcharge again, restoring the current base costs. */
   dispose(): void;
+  saveState?(writer: SnapshotWriter): void;
+  loadState?(reader: SnapshotReader): void;
 }
 
 export const EMPTY_COMMIT: CongestionCommit = { stale: new Set(), unsafe: new Set() };

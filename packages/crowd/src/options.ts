@@ -11,3 +11,10 @@ export function nonNegative(name: string, value: number): number {
   }
   return value;
 }
+
+export function integer(name: string, value: number): number {
+  if (!Number.isInteger(value)) {
+    throw new RangeError(`${name} must be an integer, got ${value}`);
+  }
+  return value;
+}

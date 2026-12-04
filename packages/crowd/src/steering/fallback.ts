@@ -1,3 +1,4 @@
+import { strictCos, strictSin } from '../strict-math.js';
 import type { Vec2 } from '../vec2.js';
 
 export function fallbackDirection(self: number, other: number, out: Vec2): Vec2 {
@@ -8,7 +9,7 @@ export function fallbackDirection(self: number, other: number, out: Vec2): Vec2 
   h ^= h >>> 13;
   const angle = ((h >>> 0) / 0x100000000) * Math.PI * 2;
   const sign = self === lo ? 1 : -1;
-  out.x = Math.cos(angle) * sign;
-  out.y = Math.sin(angle) * sign;
+  out.x = strictCos(angle) * sign;
+  out.y = strictSin(angle) * sign;
   return out;
 }

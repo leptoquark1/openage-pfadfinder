@@ -1,4 +1,5 @@
 import type { AgentView } from './context.js';
+import { SnapshotError, type SnapshotReader, type SnapshotWriter } from './snapshot.js';
 import { type AgentId, AgentState } from './types.js';
 
 const STATES: readonly AgentState[] = [
@@ -179,6 +180,49 @@ export class AgentStore implements AgentView {
     return this.goalY[i]!;
   }
 
+  saveState(writer: SnapshotWriter): void {
+    this.compact();
+    const n = this.count;
+    writer.number(n);
+    writer.number(this.nextId);
+    writer.number(this.maxRadius);
+    for (const values of [this.ids, this.px, this.py, this.pvx, this.pvy, this.rad, this.speed, this.accel, this.grp]) {
+      writer.numbers(values.subarray(0, n));
+    }
+    writer.numbers(this.goalX.subarray(0, n));
+    writer.numbers(this.goalY.subarray(0, n));
+    writer.byteArray(this.goalSet.subarray(0, n));
+    writer.byteArray(this.stateCode.subarray(0, n));
+    writer.numbers(this.refX.subarray(0, n));
+    writer.numbers(this.refY.subarray(0, n));
+    writer.numbers(this.stall.subarray(0, n));
+  }
+
+  loadState(reader: SnapshotReader): void {
+    const n = reader.number();
+    this.clear();
+    if (n > this.ids.length) {
+      this.grow(n);
+    }
+    this.count = n;
+    this.nextId = reader.number();
+    this.maxRadius = reader.number();
+    for (const values of [this.ids, this.px, this.py, this.pvx, this.pvy, this.rad, this.speed, this.accel, this.grp]) {
+      values.set(readExactly(reader.numbers(), n));
+    }
+    this.goalX.set(readExactly(reader.numbers(), n));
+    this.goalY.set(readExactly(reader.numbers(), n));
+    this.goalSet.set(readExactly(reader.byteArray(), n));
+    this.stateCode.set(readExactly(reader.byteArray(), n));
+    this.refX.set(readExactly(reader.numbers(), n));
+    this.refY.set(readExactly(reader.numbers(), n));
+    this.stall.set(readExactly(reader.numbers(), n));
+    this.alive.fill(1, 0, n);
+    for (let i = 0; i < n; i++) {
+      this.indexById.set(this.ids[i]!, i);
+    }
+  }
+
   private grow(capacity: number): void {
     const f64 = (a: Float64Array) => {
       const b = new Float64Array(capacity);
@@ -213,4 +257,11 @@ export class AgentStore implements AgentView {
     this.refY = f64(this.refY);
     this.stall = f64(this.stall);
   }
+}
+
+function readExactly<T extends ArrayLike<number>>(values: T, length: number): T {
+  if (values.length !== length) {
+    throw new SnapshotError(`expected ${length} agent values in the snapshot, got ${values.length}`);
+  }
+  return values;
 }
