@@ -5,7 +5,12 @@ import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
 
 /** Sectors whose cost fields a congestion model changed, by how routes through them are affected. */
 export interface CongestionCommit {
-  /** Only costs changed (surcharges): routes stay safe, they are just no longer the cheapest. */
+  /**
+   * Only costs changed (surcharges): routes stay safe, they are just no
+   * longer the cheapest. Each sector written with exactly one cost field
+   * version bump (`CostField.setCosts()`); any further change since the
+   * previous invalidation counts as unannounced.
+   */
   readonly stale: ReadonlySet<SectorId>;
   /** Changes the model found but did not make itself (external terrain edits): passability may differ. */
   readonly unsafe: ReadonlySet<SectorId>;

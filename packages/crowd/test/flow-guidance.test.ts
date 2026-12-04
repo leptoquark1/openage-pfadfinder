@@ -112,6 +112,27 @@ describe('FlowRouteGuidance', () => {
     expect(guidance.getPlanCount()).toBe(4);
   });
 
+  it('treats a STALE write on top of an unannounced change as UNSAFE', () => {
+    const { world, guidance, sim, sector } = twoGroups();
+    world.grid.updateCosts([{ ne: 6, se: 6, cost: COST_IMPASSABLE }]);
+    const field = sector.getCostField();
+    field.setCosts(field.getCosts().slice());
+    guidance.invalidate(new Set([sector.getId()]), Invalidation.STALE);
+    sim.step();
+    expect(guidance.getPlanCount()).toBe(4);
+  });
+
+  it('keeps consecutive STALE writes STALE', () => {
+    const { guidance, sim, sector } = twoGroups();
+    const field = sector.getCostField();
+    for (let write = 0; write < 2; write++) {
+      field.setCosts(field.getCosts().slice());
+      guidance.invalidate(new Set([sector.getId()]), Invalidation.STALE);
+    }
+    sim.step();
+    expect(guidance.getPlanCount()).toBe(3);
+  });
+
   it('keeps a route UNSAFE when a STALE announcement follows an UNSAFE one', () => {
     const { guidance, sim, sector } = twoGroups();
     const field = sector.getCostField();
