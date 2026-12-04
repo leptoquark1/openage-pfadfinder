@@ -5,7 +5,7 @@
   "fixed": [],
   "linked": [],
   "changedFilePatterns": ["src/**", "package.json"],
-  "format": "auto",
+  "format": false,
   "access": "public",
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
