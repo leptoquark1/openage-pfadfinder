@@ -1,3 +1,4 @@
+import { SocialForceSolver } from '../src/solvers/social-force.ts';
 import { describe, expect, it } from 'vitest';
 import { FlowRouteGuidance } from '../src/guidance/flow-route.ts';
 import { CrowdSimulation } from '../src/simulation.ts';
@@ -26,7 +27,6 @@ describe('CrowdSimulation', () => {
       { neighborRadius: 0 },
       { maxNeighbors: 0 },
       { maxNeighbors: 10.5 },
-      { relaxationTime: 0 },
       { arrivalRadius: -1 },
       { arrivalChainGap: Number.NaN },
       { stuckDistance: -0.5 },
@@ -213,7 +213,11 @@ describe('CrowdSimulation', () => {
   });
 
   it('runs without any steering strategies', () => {
-    const sim = simulation(openWorld(16, 16), { preferredModifiers: [], forces: [], overlap: null });
+    const sim = simulation(openWorld(16, 16), {
+      preferredModifiers: [],
+      solver: new SocialForceSolver({ forces: [] }),
+      overlap: null,
+    });
     const id = sim.addAgent({
       position: { x: 2.5, y: 2.5 },
       radius: 0.4,
@@ -246,7 +250,10 @@ describe('CrowdSimulation', () => {
   });
 
   it('changes the top speed of an agent', () => {
-    const sim = simulation(openWorld(32, 16), { preferredModifiers: [], forces: [] });
+    const sim = simulation(openWorld(32, 16), {
+      preferredModifiers: [],
+      solver: new SocialForceSolver({ forces: [] }),
+    });
     const id = sim.addAgent({ position: { x: 2.5, y: 8.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 30, se: 8 } });
     sim.setMaxSpeed(id, 0.5);
     for (let t = 0; t < 60; t++) {
@@ -257,7 +264,10 @@ describe('CrowdSimulation', () => {
   });
 
   it('limits the acceleration', () => {
-    const sim = simulation(openWorld(16, 16), { preferredModifiers: [], forces: [] });
+    const sim = simulation(openWorld(16, 16), {
+      preferredModifiers: [],
+      solver: new SocialForceSolver({ forces: [] }),
+    });
     const id = sim.addAgent({
       position: { x: 2.5, y: 2.5 },
       radius: 0.4,

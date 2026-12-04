@@ -23,8 +23,8 @@ export interface OverlapResolverOptions {
  * followed by moving the agents' corrections against the walls.
  */
 export class OverlapResolver {
-  private readonly iterations: number;
-  private readonly stiffness: number;
+  private iterations = 4;
+  private stiffness = 1;
   private readonly pos: Vec2 = { x: 0, y: 0 };
   private readonly vel: Vec2 = { x: 0, y: 0 };
   private readonly dir: Vec2 = { x: 0, y: 0 };
@@ -32,8 +32,13 @@ export class OverlapResolver {
   private prevY = new Float64Array(16);
 
   constructor(options: OverlapResolverOptions = {}) {
-    const iterations = integer('iterations', nonNegative('iterations', options.iterations ?? 4));
-    const stiffness = positive('stiffness', options.stiffness ?? 1);
+    this.configure(options);
+  }
+
+  /** Change options while the simulation runs; omitted ones keep their value. */
+  configure(options: OverlapResolverOptions): void {
+    const iterations = integer('iterations', nonNegative('iterations', options.iterations ?? this.iterations));
+    const stiffness = positive('stiffness', options.stiffness ?? this.stiffness);
     if (stiffness > 1) {
       throw new RangeError(`stiffness must be at most 1, got ${stiffness}`);
     }
@@ -41,6 +46,7 @@ export class OverlapResolver {
     this.stiffness = stiffness;
   }
 
+  /** Current options. */
   get options(): Required<OverlapResolverOptions> {
     return { iterations: this.iterations, stiffness: this.stiffness };
   }

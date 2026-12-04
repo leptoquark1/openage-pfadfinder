@@ -4,7 +4,7 @@ import * as crowd from '../src/index.ts';
 
 describe('package entry', () => {
   it('exports the agent states', () => {
-    expect(Object.values(crowd.AgentState)).toEqual(['IDLE', 'MOVING', 'ARRIVED', 'UNREACHABLE', 'STUCK']);
+    expect(Object.values(crowd.AgentState)).toEqual(['IDLE', 'MOVING', 'ARRIVED', 'UNREACHABLE', 'STUCK', 'YIELDING']);
   });
 
   it('exports the vector helpers', () => {

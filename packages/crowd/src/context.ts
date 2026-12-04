@@ -19,12 +19,26 @@ export interface AgentView {
   vy(i: number): number;
   radius(i: number): number;
   maxSpeed(i: number): number;
+  /** Top acceleration (cells/s²); `Infinity` when unbounded. */
+  maxAccel(i: number): number;
   group(i: number): number;
   state(i: number): AgentState;
   hasGoal(i: number): boolean;
   /** Goal cell; only meaningful when `hasGoal(i)`. */
   goalNe(i: number): number;
   goalSe(i: number): number;
+  /**
+   * The point the agent heads for and arrives at; only meaningful when
+   * `hasGoal(i)`. The goal cell center unless a target assigner or
+   * `setGoal()` chose another point.
+   */
+  targetX(i: number): number;
+  targetY(i: number): number;
+  /** True while the target assigner has yet to choose the target (until the next `step()` or `plan()`). */
+  targetPending(i: number): boolean;
+  /** Where the agent stood when it last turned `ARRIVED` or `IDLE`; arrival behaviors return it there. */
+  homeX(i: number): number;
+  homeY(i: number): number;
 }
 
 /**

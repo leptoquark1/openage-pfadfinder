@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
+import { crowdPresets } from '../src/presets.ts';
 import { FlowRouteGuidance } from '../src/guidance/flow-route.ts';
 import { PathGuidance } from '../src/guidance/path.ts';
 import { GuidanceStatus } from '../src/guidance/types.ts';
 import { type CrowdOptions, CrowdSimulation } from '../src/simulation.ts';
 import { SNAPSHOT_FORMAT_VERSION, SnapshotError, SnapshotReader, SnapshotWriter } from '../src/snapshot.ts';
-import { type World, worldFromRows } from './helpers.ts';
+import { corridorWorld, type World } from './helpers.ts';
 
 const TERRAIN_CHANGE = [{ ne: 16, se: 10, cost: 255 }];
 const TERRAIN_CHANGE_TICK = 700;
@@ -22,16 +23,8 @@ const CONFIGURATIONS: Record<string, OptionsFor> = {
     congestion: new DensityCostModel(),
   }),
   'strict math with congestion': () => ({ timestep: 1 / 20, congestion: new DensityCostModel(), math: 'strict' }),
+  'ORCA preset': () => ({ timestep: 1 / 20, ...crowdPresets.orca() }),
 };
-
-function corridorWorld(): World {
-  const rows = ['################################'];
-  for (let y = 0; y < 14; y++) {
-    rows.push(y === 6 ? '#...............#..............#' : '#..............................#');
-  }
-  rows.push('################################');
-  return worldFromRows(rows, 8);
-}
 
 function populate(sim: CrowdSimulation): number[] {
   let seed = 7;
@@ -58,7 +51,7 @@ function populate(sim: CrowdSimulation): number[] {
 function advance(sim: CrowdSimulation, ids: readonly number[]): void {
   sim.step();
   for (const id of ids) {
-    if (sim.getState(id) === 'ARRIVED') {
+    if (sim.hasArrived(id)) {
       const position = sim.getPosition(id);
       sim.setGoal(id, { ne: position.x < 16 ? 29 : 2, se: Math.floor(position.y) });
     }
