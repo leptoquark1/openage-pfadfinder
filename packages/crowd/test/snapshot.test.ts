@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { StepAsideReturnHome } from '../src/arrival/step-aside.ts';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
+import { OrcaSolver } from '../src/solvers/orca.ts';
+import { SlotTargets } from '../src/targets/slots.ts';
 import { FlowRouteGuidance } from '../src/guidance/flow-route.ts';
 import { PathGuidance } from '../src/guidance/path.ts';
 import { GuidanceStatus } from '../src/guidance/types.ts';
@@ -22,6 +25,14 @@ const CONFIGURATIONS: Record<string, OptionsFor> = {
     congestion: new DensityCostModel(),
   }),
   'strict math with congestion': () => ({ timestep: 1 / 20, congestion: new DensityCostModel(), math: 'strict' }),
+  'ORCA with slots and step aside': () => ({
+    timestep: 1 / 20,
+    solver: new OrcaSolver(),
+    targets: new SlotTargets(),
+    arrival: new StepAsideReturnHome(),
+    preferredModifiers: [],
+    arrivalChainGap: 0,
+  }),
 };
 
 function populate(sim: CrowdSimulation): number[] {
@@ -49,7 +60,7 @@ function populate(sim: CrowdSimulation): number[] {
 function advance(sim: CrowdSimulation, ids: readonly number[]): void {
   sim.step();
   for (const id of ids) {
-    if (sim.getState(id) === 'ARRIVED') {
+    if (sim.hasArrived(id)) {
       const position = sim.getPosition(id);
       sim.setGoal(id, { ne: position.x < 16 ? 29 : 2, se: Math.floor(position.y) });
     }

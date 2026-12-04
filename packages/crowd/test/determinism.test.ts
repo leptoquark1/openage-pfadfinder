@@ -1,13 +1,33 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { StepAsideReturnHome } from '../src/arrival/step-aside.ts';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
 import type { CrowdOptions } from '../src/simulation.ts';
+import { OrcaSolver } from '../src/solvers/orca.ts';
 import { nativeMath } from '../src/strict-math.ts';
+import { SlotTargets } from '../src/targets/slots.ts';
 import { runCorridorScenario } from './helpers.ts';
 
-function run(ticks: number, math: CrowdOptions['math'] = 'native'): number {
-  return runCorridorScenario(() => ({ congestion: new DensityCostModel(), math }), ticks);
+type Strategy = () => Partial<CrowdOptions>;
+
+const STRATEGIES: Record<string, Strategy> = {
+  'social force': () => ({}),
+  ORCA: () => ({
+    solver: new OrcaSolver(),
+    targets: new SlotTargets(),
+    arrival: new StepAsideReturnHome(),
+    preferredModifiers: [],
+    arrivalChainGap: 0,
+  }),
+};
+
+function run(
+  ticks: number,
+  math: CrowdOptions['math'] = 'native',
+  strategy: Strategy = STRATEGIES['social force']!,
+): number {
+  return runCorridorScenario(() => ({ ...strategy(), congestion: new DensityCostModel(), math }), ticks);
 }
 
 describe('determinism', () => {
@@ -37,11 +57,13 @@ describe('lockstep across engines', () => {
     vi.restoreAllMocks();
   });
 
-  it('does not depend on the engine math in strict mode', { timeout: 60_000 }, () => {
-    const exact = run(2000, 'strict');
-    perturbEngineMath();
-    expect(run(2000, 'strict')).toBe(exact);
-  });
+  for (const [name, strategy] of Object.entries(STRATEGIES)) {
+    it(`does not depend on the engine math in strict mode with ${name}`, { timeout: 60_000 }, () => {
+      const exact = run(2000, 'strict', strategy);
+      perturbEngineMath();
+      expect(run(2000, 'strict', strategy)).toBe(exact);
+    });
+  }
 
   it('depends on the engine math in native mode', { timeout: 60_000 }, () => {
     const exact = run(2000, 'native');

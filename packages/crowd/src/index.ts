@@ -27,6 +27,8 @@ export type { PathGuidanceOptions } from './guidance/path.js';
 export { PathGuidance } from './guidance/path.js';
 export type { SocialForceSolverOptions, SocialForceSolverParts } from './solvers/social-force.js';
 export { SocialForceSolver } from './solvers/social-force.js';
+export type { OrcaSolverOptions } from './solvers/orca.js';
+export { OrcaSolver } from './solvers/orca.js';
 export { HoldPosition } from './arrival/hold-position.js';
 export type { StepAsideReturnHomeOptions } from './arrival/step-aside.js';
 export { StepAsideReturnHome } from './arrival/step-aside.js';
