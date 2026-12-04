@@ -76,7 +76,9 @@ interface AgentGuide {
  * planned on. A changed version is `STALE` when the sector was invalidated as
  * `STALE` at exactly that version (a congestion surcharge, passability
  * unchanged); anything else — an `UNSAFE` invalidation or a change nobody
- * announced — makes the route `UNSAFE`. Stale routes stay in use until the
+ * announced — makes the route `UNSAFE`. A `STALE` invalidation stands for
+ * exactly one write: when the version moved further since the previous
+ * invalidation, the writes in between count as unannounced. Stale routes stay in use until the
  * budget replans them; unsafe ones are dropped and their agents replan at
  * once, outside the budget.
  *
@@ -275,9 +277,19 @@ export class FlowRouteGuidance implements GuidanceProvider {
         this.unsafeAt.set(id, version);
         this.staleAt.delete(id);
       } else {
+        if (this.lastInvalidatedVersion(id) !== version - 1) {
+          this.unsafeAt.set(id, version - 1);
+        }
         this.staleAt.set(id, version);
       }
     }
+  }
+
+  private lastInvalidatedVersion(id: SectorId): number {
+    return Math.max(
+      this.staleAt.get(id) ?? Number.NEGATIVE_INFINITY,
+      this.unsafeAt.get(id) ?? Number.NEGATIVE_INFINITY,
+    );
   }
 
   release(agent: AgentId): void {
