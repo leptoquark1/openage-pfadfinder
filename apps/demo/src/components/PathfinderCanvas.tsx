@@ -46,6 +46,8 @@ interface PathfinderCanvasProps {
   onShowFlow: (show: boolean) => void;
   showTraces: boolean;
   onShowTraces: (show: boolean) => void;
+  showAnchors: boolean;
+  onShowAnchors: (show: boolean) => void;
   status: string;
   onStats: (stats: WorldStats) => void;
   /** Called once the target has actually been placed. */
@@ -92,6 +94,8 @@ export function PathfinderCanvas({
   onShowFlow,
   showTraces,
   onShowTraces,
+  showAnchors,
+  onShowAnchors,
   status,
   onStats,
   onTargetPlaced,
@@ -103,11 +107,13 @@ export function PathfinderCanvas({
   const modeRef = useRef(mode);
   const showFlowRef = useRef(showFlow);
   const showTracesRef = useRef(showTraces);
+  const showAnchorsRef = useRef(showAnchors);
   const onStatsRef = useRef(onStats);
   const onTargetPlacedRef = useRef(onTargetPlaced);
   modeRef.current = mode;
   showFlowRef.current = showFlow;
   showTracesRef.current = showTraces;
+  showAnchorsRef.current = showAnchors;
   onStatsRef.current = onStats;
   onTargetPlacedRef.current = onTargetPlaced;
 
@@ -279,7 +285,7 @@ export function PathfinderCanvas({
       const preview = cursor ? evaluatePreview(world, modeRef.current, cursor.x, cursor.y) : null;
 
       perf.begin('Draw');
-      draw(ctx, world, width, height, showFlowRef.current, showTracesRef.current, preview);
+      draw(ctx, world, width, height, showFlowRef.current, showTracesRef.current, showAnchorsRef.current, preview);
       perf.end('Draw');
 
       // Pointer over an object right-click removes, not-allowed when placing is impossible.
@@ -333,6 +339,8 @@ export function PathfinderCanvas({
         onShowFlow={onShowFlow}
         showTraces={showTraces}
         onShowTraces={onShowTraces}
+        showAnchors={showAnchors}
+        onShowAnchors={onShowAnchors}
         status={status}
       />
       {world instanceof CrowdScene && <ScenePanel scene={world} />}
@@ -407,6 +415,7 @@ function draw(
   height: number,
   showFlow: boolean,
   showTraces: boolean,
+  showAnchors: boolean,
   preview: Preview | null,
 ): void {
   ctx.clearRect(0, 0, width, height);
@@ -433,6 +442,9 @@ function draw(
   if (showTraces) {
     drawPatrolRoutes(ctx, world);
     drawTraces(ctx, world);
+  }
+  if (showAnchors) {
+    drawAnchors(ctx, world);
   }
   drawMobs(ctx, world);
   if (preview) {
@@ -642,6 +654,38 @@ function mobColor(world: World, mob: Mob): string {
   return world instanceof CrowdScene ? world.colorOf(mob.group) : COLORS.mob;
 }
 
+function drawAnchors(ctx: CanvasRenderingContext2D, world: World): void {
+  ctx.lineWidth = 1;
+  for (const mob of world.getMobs()) {
+    const anchors = world.agentAnchors(mob);
+    if (!anchors) {
+      continue;
+    }
+    ctx.strokeStyle = mobColor(world, mob);
+    ctx.globalAlpha = 0.6;
+    ctx.beginPath();
+    if (anchors.target) {
+      const { x, y } = anchors.target;
+      ctx.moveTo(x - 3, y - 3);
+      ctx.lineTo(x + 3, y + 3);
+      ctx.moveTo(x + 3, y - 3);
+      ctx.lineTo(x - 3, y + 3);
+    }
+    ctx.moveTo(anchors.home.x + 4, anchors.home.y);
+    ctx.arc(anchors.home.x, anchors.home.y, 4, 0, Math.PI * 2);
+    ctx.stroke();
+    if (world.agentState(mob) === 'YIELDING') {
+      ctx.strokeStyle = COLORS.yielding;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(mob.x, mob.y);
+      ctx.lineTo(anchors.home.x, anchors.home.y);
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 function drawGroups(ctx: CanvasRenderingContext2D, scene: CrowdScene): void {
   const selected = scene.getSelectedGroup();
   const center = (c: Waypoint) => [c.ne * CELL_SIZE + CELL_SIZE / 2, c.se * CELL_SIZE + CELL_SIZE / 2] as const;
@@ -682,7 +726,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, scene: CrowdScene): void {
 
 function drawMobs(ctx: CanvasRenderingContext2D, world: World): void {
   for (const mob of world.getMobs()) {
-    ctx.fillStyle = mobColor(world, mob);
+    ctx.fillStyle = world.agentState(mob) === 'YIELDING' ? COLORS.yielding : mobColor(world, mob);
     ctx.globalAlpha = mob.blocked ? 0.4 : 1;
     ctx.beginPath();
     ctx.arc(mob.x, mob.y, 6, 0, Math.PI * 2);

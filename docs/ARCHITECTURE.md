@@ -859,21 +859,29 @@ Next to the playground ("Sandbox") the demo has a crowd simulation scene ("Crowd
 `apps/demo/src/world/scene.ts`, a `World` with groups): groups of mobs with a start, a goal, a size, a speed (with
 spread) and a start delay walk to their goals and come to rest there. A run is started, paused and restarted from its
 panel, at 0.25× to 4× speed, and ends once every group arrived or every mob that has not arrived has been stuck for
-2 s. It opens with the "crossing" template: four groups of 30 ± 20 % mobs, each from a corner to the opposite one.
+2 s. It opens with the "crossing" template: four groups of 30 ± 20 % mobs, each from a corner to the opposite one. The "parking" template parks one group around the center; a second group sets off 8 s later and crosses it, which
+shows stepping aside and returning home with the ORCA preset.
 Walls, terrain and moving obstacles are edited as in the playground; mobs come from the groups only. The Start and
 Goal tools move the selected group's start and goal. A change to a group's size, start, speed or delay (or a new
 group) takes effect at once: in the setup the mobs are placed again, otherwise the scene restarts with them once the
 changes have paused for 300 ms (a dragged slider restarts once); names and goals change without a restart. `World` offers the hooks for it: `goalFor()`, `onArrived()`, a time scale and pause.
 
-What stays in the demo is the world around the crowd: walls, labyrinths, terrain, moving obstacles (a `SteeringForce` of
-the demo keeps mobs off them between planning ticks, and the planning tick stamps them into the cost layer), the
-respawn of arrived mobs and the terrain slowdown (`setMaxSpeed()` by the cost of the mob's cell). The crowd panel (always
-shown in the crowd scene, draggable like the simulation panel) sets the side rule (left, right, off), the steering (`FlowRouteGuidance` or `PathGuidance`), the route
-look-ahead of the flow fields (cells followed ahead to cut across the staircase the transit-sector fields lead along the
-sector borders), avoidance strength and look-ahead, personal space, the replan interval (the planning tick, and the path replan interval) and congestion costs;
-a preset switch (standard, calibrated) and, behind its Advanced button, sliders for the other tuning values complete it;
-strategy numbers change the running strategies through `configure()`, the switches and the simulation's own numbers build a new crowd that keeps positions and
-velocities. A mob counts as
+What stays in the demo is the world around the crowd: walls, labyrinths, terrain, moving obstacles (a
+`PreferredVelocityModifier` of the demo keeps mobs off them between planning ticks with every velocity solver, and the
+planning tick stamps them into the cost layer), the respawn of arrived mobs and the terrain slowdown (`setMaxSpeed()` by
+the cost of the mob's cell). The crowd panel (always shown in the crowd scene, draggable like the simulation panel)
+offers a strategy dropdown (social force standard or calibrated, ORCA for RTS units, the default), one implementation per axis
+(guidance, velocity solver, target model, behavior after arrival, side rule), the math mode (native or strict lockstep),
+the planning interval and congestion. Its controls come from a declarative parameter schema (`CROWD_PARAMETERS`) that
+lists every option of every implementation; the panel shows the options of the active implementations in sections that
+start collapsed, except the simulation section, and list every option of their implementation. The axes guidance,
+velocity solver, target model and behavior after arrival, with the sections of the flow field, the single path, ORCA,
+slots and step aside, sit in the collapsible Axes section under the strategy dropdown; the side rule switch sits in the side rule section. Options change the running instances through `configure()`; another implementation
+on an axis, the side rule on or off, congestion or the math mode build a new crowd that keeps positions and
+velocities. Mobs that step aside get their own color; the Targets overlay draws every mob's target point and home,
+with a line from a yielding mob to its home. The performance panel's determinism check restores a snapshot of the crowd
+into a shadow crowd on a pathfinder of its own, forwards every mutating call to both and reports the differing agents
+and the largest position deviation, which must stay 0; a grid or crowd rebuild ends it. A mob counts as
 blocked when the library has no route for it. The traces and the flow overlay show the routes the agents follow
 (`FlowRouteGuidance.getRoute()`), so sectors no mob's route passes through show no arrows; the view panel top right
 switches both on and off and shows the playground's hints (no target, mobs without a path). The target and mobs (in the

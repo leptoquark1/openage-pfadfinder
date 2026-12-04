@@ -1,3 +1,4 @@
+import { withCrowdPreset } from '../src/world/crowd.js';
 import { CrowdSimulation } from '@leptoquark1/openage-pfadfinder-crowd';
 import { describe, expect, it, vi } from 'vitest';
 import { CrowdScene, GROUP_RANGES, RESTART_DEBOUNCE_MS } from '../src/world/scene.js';
@@ -23,6 +24,25 @@ function run(s: CrowdScene, frames: number, done: () => boolean = () => false, f
 }
 
 describe('CrowdScene', () => {
+  it('parks one group and lets the second one cross it, stepping aside with the ORCA preset', {
+    timeout: 60_000,
+  }, () => {
+    const s = scene();
+    s.applyTemplate('parking');
+    expect(s.getGroups().map(g => g.name)).toEqual(['Parked', 'Crossing']);
+    s.setCrowdSettings(withCrowdPreset(s.getCrowdSettings(), 'orca'));
+    s.setSpeed(4);
+    s.start();
+    let yielded = false;
+    run(s, 8000, () => {
+      yielded ||= s.getMobs().some(mob => mob.group === s.getGroups()[0]!.id && s.agentState(mob) === 'YIELDING');
+      return s.getPhase() === 'ended';
+    });
+    expect(yielded).toBe(true);
+    expect(s.getEndReason()).toBe('arrived');
+    expect(s.getGroups().map(g => g.arrived)).toEqual(s.getGroups().map(g => g.total));
+  });
+
   it('starts with the crossing: four groups of 30 ± 20 % from corner to opposite corner', () => {
     const s = scene();
     const groups = s.getGroups();
@@ -212,7 +232,7 @@ describe('CrowdScene', () => {
     expect(s.getGroups().some(g => g.id === id)).toBe(false);
   });
 
-  it('keeps the arrivals when a slider rebuilds the crowd, once the changes pause', { timeout: 60_000 }, () => {
+  it('keeps the arrivals when a switch builds a new crowd, and changes options live', { timeout: 60_000 }, () => {
     const s = scene();
     s.setSpeed(4);
     s.start();
@@ -222,11 +242,11 @@ describe('CrowdScene', () => {
     expect(before.some(arrived => arrived >= 5)).toBe(true);
     const dispose = vi.spyOn(CrowdSimulation.prototype, 'dispose');
     for (const neighborRadius of [3, 3.5, 5]) {
-      s.setCrowdSettings({ neighborRadius });
+      s.setCrowdSettings({ options: { simulation: { neighborRadius } } });
       run(s, 2);
     }
     expect(dispose).not.toHaveBeenCalled();
-    run(s, 12, () => dispose.mock.calls.length > 0);
+    s.setCrowdSettings({ math: 'strict' });
     expect(dispose).toHaveBeenCalledTimes(1);
     for (const [group, arrived] of arrivedPerGroup().entries()) {
       expect(arrived).toBeGreaterThanOrEqual(before[group]!);
@@ -242,7 +262,8 @@ describe('CrowdScene', () => {
     s.updateGroup(g.id, { goal: { ne: 20, se: 2 } });
     run(s, 30, undefined, 3000);
     const mob = s.getMobs().find(m => m.group === g.id)!;
-    expect(mob.trace.at(-1)).toEqual({ ne: 20, se: 2 });
+    const end = mob.trace.at(-1)!;
+    expect(Math.max(Math.abs(end.ne - 20), Math.abs(end.se - 2))).toBeLessThanOrEqual(3);
   });
 
   it('sends groups under way to their goal again when a smaller view moves it', () => {

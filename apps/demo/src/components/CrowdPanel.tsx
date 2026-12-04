@@ -1,14 +1,23 @@
 import { GripHorizontal } from 'lucide-react';
-import { useCallback, useId, useState } from 'react';
+import { type ReactNode, useCallback, useId, useState } from 'react';
 import {
-  CROWD_PRESETS,
-  CROWD_SETTING_RANGES,
+  activeOptionGroups,
+  type ArrivalKind,
+  CROWD_PARAMETERS,
   type CrowdPreset,
   type CrowdSettings,
-  DEFAULT_CROWD_SETTINGS,
+  type CrowdSettingsPatch,
+  defaultCrowdPreset,
   type GuidanceMode,
+  type MathMode,
   matchingCrowdPreset,
+  type NumberParameter,
+  type OptionGroup,
+  PLANNING_INTERVAL_RANGE,
   type SideSetting,
+  type SolverKind,
+  type TargetsKind,
+  withCrowdPreset,
 } from '../world/crowd.js';
 import type { World } from '../world/world.js';
 import { useDraggable } from './useDraggable.js';
@@ -17,42 +26,33 @@ interface CrowdPanelProps {
   world: World;
 }
 
-const ADVANCED_SLIDERS = [
-  { key: 'avoidanceTau0', label: 'Avoidance decay', unit: 's' },
-  { key: 'avoidanceMaxForce', label: 'Avoidance max force', unit: '' },
-  { key: 'separationStrength', label: 'Separation strength', unit: '' },
-  { key: 'sideStrength', label: 'Side strength', unit: '' },
-  { key: 'sideHorizon', label: 'Side look-ahead', unit: 's' },
-  { key: 'sideInflate', label: 'Side body scale', unit: '×' },
-  { key: 'slowRadius', label: 'Braking radius', unit: 'cells' },
-  { key: 'neighborRadius', label: 'Neighbor radius', unit: 'cells' },
-  { key: 'maxNeighbors', label: 'Max neighbors', unit: '' },
-  { key: 'relaxationTime', label: 'Relaxation time', unit: 's' },
-  { key: 'arrivalRadius', label: 'Arrival radius', unit: 'cells' },
-  { key: 'arrivalChainGap', label: 'Arrival chain gap', unit: 'cells' },
-] as const;
+const SECTION_GROUPS: readonly OptionGroup[] = ['simulation', 'overlap', 'densityCost'];
+const ADVANCED_STRATEGY_GROUPS: readonly OptionGroup[] = ['flowRoute', 'path', 'orca', 'slots', 'stepAside'];
 
 const formatValue = (value: number, unit: string) => `${Number(value.toFixed(4))} ${unit}`.trim();
 
 export function CrowdPanel({ world }: CrowdPanelProps) {
   const [settings, setSettings] = useState<CrowdSettings>(() => world.getCrowdSettings());
-  const [advancedOpen, setAdvancedOpen] = useState(false);
-  const advancedId = useId();
   const { panelRef, position, onDragStart } = useDraggable();
 
   const update = useCallback(
-    (patch: Partial<CrowdSettings>) => {
+    (patch: CrowdSettingsPatch) => {
       world.setCrowdSettings(patch);
       setSettings(world.getCrowdSettings());
     },
     [world],
   );
+  const applyPreset = (preset: CrowdPreset) => update(withCrowdPreset(settings, preset));
+  const groups = activeOptionGroups(settings).filter(group => !SECTION_GROUPS.includes(group));
+  const advancedGroups = groups.filter(group => ADVANCED_STRATEGY_GROUPS.includes(group));
+  const basicGroups = groups.filter(group => !ADVANCED_STRATEGY_GROUPS.includes(group) && group !== 'sideRule');
+  const preset = matchingCrowdPreset(settings);
 
   return (
     <section
       ref={panelRef}
       aria-label="Crowd settings"
-      className={`absolute flex max-h-[calc(100%-1.75rem)] w-64 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm scrollbar-subtle ${
+      className={`absolute flex max-h-[min(70vh,calc(100%-1.75rem))] w-64 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm scrollbar-subtle ${
         position ? '' : 'top-1/2 right-3.5 -translate-y-1/2'
       }`}
       style={position ? { left: position.x, top: position.y } : undefined}
@@ -69,79 +69,114 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
         <button
           type="button"
           className="rounded px-1 text-[10px] text-muted hover:text-fg"
-          onClick={() => update(DEFAULT_CROWD_SETTINGS)}
+          onClick={() => applyPreset(defaultCrowdPreset(settings))}
         >
           defaults
         </button>
       </div>
 
-      <Segmented<CrowdPreset>
-        label="Preset"
-        value={matchingCrowdPreset(settings)}
-        options={[
-          { value: 'standard', label: 'Standard' },
-          { value: 'calibrated', label: 'Calibrated' },
-        ]}
-        onChange={preset => update(CROWD_PRESETS[preset])}
-      />
-      <Segmented<SideSetting>
-        label="Side rule"
-        value={settings.side}
-        options={[
-          { value: 'left', label: 'Left' },
-          { value: 'right', label: 'Right' },
-          { value: 'off', label: 'Off' },
-        ]}
-        onChange={side => update({ side })}
-      />
-      <Segmented<GuidanceMode>
-        label="Steering"
-        value={settings.guidance}
-        options={[
-          { value: 'flow', label: 'Flow field' },
-          { value: 'path', label: 'Single path' },
-        ]}
-        onChange={guidance => update({ guidance })}
-      />
-      <Slider
-        label="Route look-ahead"
-        value={settings.routeLookahead}
-        range={CROWD_SETTING_RANGES.routeLookahead}
-        format={v => `${v} cells`}
-        disabled={settings.guidance !== 'flow'}
-        onChange={routeLookahead => update({ routeLookahead })}
-      />
+      <label className="flex flex-col gap-1">
+        <span>Strategy</span>
+        <select
+          className="rounded-md border border-border bg-panel px-1 py-1 text-[11px] text-fg"
+          value={preset ?? ''}
+          onChange={e => applyPreset(e.target.value as CrowdPreset)}
+        >
+          {preset === null && (
+            <option value="" disabled>
+              Custom
+            </option>
+          )}
+          <option value="socialForce">Social force</option>
+          <option value="calibrated">Social force (calibrated)</option>
+          <option value="orca">ORCA (RTS)</option>
+        </select>
+      </label>
+      <Collapsible title="Axes">
+        <Segmented<GuidanceMode>
+          label="Steering"
+          value={settings.guidance}
+          options={[
+            { value: 'flow', label: 'Flow field' },
+            { value: 'path', label: 'Single path' },
+          ]}
+          onChange={guidance => update({ guidance })}
+        />
+        <Segmented<SolverKind>
+          label="Velocity"
+          value={settings.solver}
+          options={[
+            { value: 'socialForce', label: 'Social force' },
+            { value: 'orca', label: 'ORCA' },
+          ]}
+          onChange={solver => update({ solver })}
+        />
+        <Segmented<TargetsKind>
+          label="Targets"
+          value={settings.targets}
+          options={[
+            { value: 'cellCenter', label: 'Cell center' },
+            { value: 'slots', label: 'Slots' },
+          ]}
+          onChange={targets => update({ targets })}
+        />
+        <Segmented<ArrivalKind>
+          label="After arrival"
+          value={settings.arrival}
+          options={[
+            { value: 'hold', label: 'Hold' },
+            { value: 'stepAsideReturnHome', label: 'Step aside' },
+          ]}
+          onChange={arrival => update({ arrival })}
+        />
+        {advancedGroups.map(group => (
+          <ParameterGroupControls key={group} group={group} settings={settings} update={update} />
+        ))}
+      </Collapsible>
 
-      <Slider
-        label="Avoidance"
-        value={settings.avoidance}
-        range={CROWD_SETTING_RANGES.avoidance}
-        format={v => formatValue(v, '')}
-        onChange={avoidance => update({ avoidance })}
-      />
-      <Slider
-        label="Look-ahead"
-        value={settings.lookahead}
-        range={CROWD_SETTING_RANGES.lookahead}
-        format={v => formatValue(v, 's')}
-        onChange={lookahead => update({ lookahead })}
-      />
-      <Slider
-        label="Personal space"
-        value={settings.personalSpace}
-        range={CROWD_SETTING_RANGES.personalSpace}
-        format={v => formatValue(v, 'cells')}
-        onChange={personalSpace => update({ personalSpace })}
-      />
-      <Slider
-        label="Replan interval"
-        value={settings.replanInterval}
-        range={CROWD_SETTING_RANGES.replanInterval}
-        format={v => `${v} ms`}
-        onChange={replanInterval => update({ replanInterval })}
-      />
+      {basicGroups.map(group => (
+        <ParameterGroupControls key={group} group={group} settings={settings} update={update} />
+      ))}
+      <ParameterGroupControls
+        group="sideRule"
+        settings={settings}
+        update={update}
+        hideOptions={settings.sideRule === 'off'}
+      >
+        <Segmented<SideSetting>
+          label="Side"
+          value={settings.sideRule}
+          options={[
+            { value: 'left', label: 'Left' },
+            { value: 'right', label: 'Right' },
+            { value: 'off', label: 'Off' },
+          ]}
+          onChange={sideRule => update({ sideRule })}
+        />
+      </ParameterGroupControls>
 
-      <div className="flex flex-col gap-1 border-t border-border pt-2">
+      <Collapsible title="SIMULATION">
+        <Segmented<MathMode>
+          label="Math"
+          value={settings.math}
+          options={[
+            { value: 'native', label: 'Native' },
+            { value: 'strict', label: 'Strict (lockstep)' },
+          ]}
+          onChange={math => update({ math })}
+        />
+        <Slider
+          label="Planning interval"
+          value={settings.planningInterval}
+          range={PLANNING_INTERVAL_RANGE}
+          format={v => `${v} ms`}
+          onChange={planningInterval => update({ planningInterval })}
+        />
+        <ParameterGroupControls group="simulation" settings={settings} update={update} />
+        <ParameterGroupControls group="overlap" settings={settings} update={update} />
+      </Collapsible>
+
+      <div className="flex flex-col gap-2.5 border-t border-border pt-2">
         <label className="flex cursor-pointer items-center justify-between">
           <span>Congestion costs</span>
           <input
@@ -151,41 +186,94 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
             onChange={e => update({ congestion: e.target.checked })}
           />
         </label>
-        <Slider
-          label="Cost per density"
-          value={settings.congestionCost}
-          range={CROWD_SETTING_RANGES.congestionCost}
-          format={v => `${v}`}
-          disabled={!settings.congestion}
-          onChange={congestionCost => update({ congestionCost })}
-        />
+        {settings.congestion && <ParameterGroupControls group="densityCost" settings={settings} update={update} />}
       </div>
+    </section>
+  );
+}
 
+interface ParameterGroupControlsProps {
+  group: OptionGroup;
+  settings: CrowdSettings;
+  update: (patch: CrowdSettingsPatch) => void;
+  children?: ReactNode;
+  hideOptions?: boolean;
+}
+
+function Collapsible({
+  title,
+  initiallyOpen = false,
+  children,
+}: {
+  title: string;
+  initiallyOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(initiallyOpen);
+  const contentId = useId();
+  return (
+    <fieldset aria-label={title} className="flex min-w-0 flex-col border-0 border-t border-border p-0 pt-2">
       <button
         type="button"
-        aria-expanded={advancedOpen}
-        aria-controls={advancedId}
-        className="rounded-md border border-border px-1 py-1 text-[11px] text-muted hover:text-fg"
-        onClick={() => setAdvancedOpen(open => !open)}
+        aria-expanded={open}
+        aria-controls={contentId}
+        className="flex justify-between text-left tracking-[0.08em] text-[10px] text-section"
+        onClick={() => setOpen(o => !o)}
       >
-        Advanced
+        {title.toUpperCase()}
+        <span>{open ? '−' : '+'}</span>
       </button>
-      {advancedOpen && (
-        <div id={advancedId} className="flex flex-col gap-2.5">
-          {ADVANCED_SLIDERS.map(({ key, label, unit }) => (
+      <div
+        id={contentId}
+        inert={!open}
+        className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${
+          open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+        }`}
+      >
+        <div className="flex min-h-0 flex-col gap-2.5 overflow-hidden pt-2.5">{children}</div>
+      </div>
+    </fieldset>
+  );
+}
+
+function ParameterGroupControls({
+  group,
+  settings,
+  update,
+  children,
+  hideOptions = false,
+}: ParameterGroupControlsProps) {
+  const { title, parameters } = CROWD_PARAMETERS[group];
+  const values = settings.options[group] as unknown as Record<string, number | boolean>;
+  const change = (key: string, value: number | boolean) => update({ options: { [group]: { [key]: value } } });
+
+  return (
+    <Collapsible title={title}>
+      {children}
+      {!hideOptions &&
+        parameters.map(parameter =>
+          parameter.kind === 'toggle' ? (
+            <label key={parameter.key} className="flex cursor-pointer items-center justify-between">
+              <span>{parameter.label}</span>
+              <input
+                type="checkbox"
+                className="accent-current"
+                checked={values[parameter.key] === true}
+                onChange={e => change(parameter.key, e.target.checked)}
+              />
+            </label>
+          ) : (
             <Slider
-              key={key}
-              label={label}
-              value={settings[key]}
-              range={CROWD_SETTING_RANGES[key]}
-              format={v => formatValue(v, unit)}
-              disabled={key.startsWith('side') && settings.side === 'off'}
-              onChange={value => update({ [key]: value })}
+              key={parameter.key}
+              label={parameter.label}
+              value={values[parameter.key] as number}
+              range={parameter satisfies NumberParameter}
+              format={v => formatValue(v, parameter.unit)}
+              onChange={value => change(parameter.key, value)}
             />
-          ))}
-        </div>
-      )}
-    </section>
+          ),
+        )}
+    </Collapsible>
   );
 }
 
@@ -224,14 +312,13 @@ interface SliderProps {
   value: number;
   range: { readonly min: number; readonly max: number; readonly step: number };
   format: (value: number) => string;
-  disabled?: boolean;
   onChange: (value: number) => void;
 }
 
-function Slider({ label, value, range, format, disabled = false, onChange }: SliderProps) {
+function Slider({ label, value, range, format, onChange }: SliderProps) {
   const id = useId();
   return (
-    <div className={`flex flex-col gap-0.5 ${disabled ? 'opacity-50' : ''}`}>
+    <div className="flex flex-col gap-0.5">
       <label htmlFor={id} className="flex justify-between">
         <span>{label}</span>
         <span className="text-fg">{format(value)}</span>
@@ -244,7 +331,6 @@ function Slider({ label, value, range, format, disabled = false, onChange }: Sli
         max={range.max}
         step={range.step}
         value={value}
-        disabled={disabled}
         onChange={e => onChange(Number(e.target.value))}
       />
     </div>

@@ -1,20 +1,31 @@
 import type { LucideIcon } from 'lucide-react';
-import { Eye, Route } from 'lucide-react';
+import { Crosshair, Eye, Route } from 'lucide-react';
 
 interface ViewPanelProps {
   showFlow: boolean;
   onShowFlow: (show: boolean) => void;
   showTraces: boolean;
   onShowTraces: (show: boolean) => void;
+  showAnchors: boolean;
+  onShowAnchors: (show: boolean) => void;
   status: string;
 }
 
-export function ViewPanel({ showFlow, onShowFlow, showTraces, onShowTraces, status }: ViewPanelProps) {
+export function ViewPanel({
+  showFlow,
+  onShowFlow,
+  showTraces,
+  onShowTraces,
+  showAnchors,
+  onShowAnchors,
+  status,
+}: ViewPanelProps) {
   return (
     <div className="absolute top-3.5 right-3.5 flex flex-col items-end gap-1.5 font-mono text-[11px]">
       <fieldset aria-label="View" className="m-0 flex min-w-0 gap-1.5 border-0 p-0">
         <ViewToggle active={showFlow} icon={Eye} label="Flow" onClick={() => onShowFlow(!showFlow)} />
         <ViewToggle active={showTraces} icon={Route} label="Traces" onClick={() => onShowTraces(!showTraces)} />
+        <ViewToggle active={showAnchors} icon={Crosshair} label="Targets" onClick={() => onShowAnchors(!showAnchors)} />
       </fieldset>
       {status && (
         <div
