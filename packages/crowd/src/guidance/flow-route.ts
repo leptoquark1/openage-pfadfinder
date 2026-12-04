@@ -15,6 +15,7 @@ import { integer, nonNegative, positive } from '../options.js';
 import { SnapshotError, type SnapshotReader, type SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
+import { aimAt, isOwnTarget, withinDistance } from './aim.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './types.js';
 
 export interface FlowRouteGuidanceOptions {
@@ -27,7 +28,7 @@ export interface FlowRouteGuidanceOptions {
    * sector borders; looking far ahead lets agents cut across it. Default 24.
    */
   readonly lookahead?: number;
-  /** Agents slow down linearly within this distance of their goal (cells). Default 1.5. */
+  /** Agents slow down linearly within this distance of their target (cells). Default 1.5. */
   readonly slowRadius?: number;
   /** Ticks before an unreachable goal is tried again (any cost change retries at once). Default 20. */
   readonly retryInterval?: number;
@@ -84,7 +85,10 @@ interface AgentGuide {
  *
  * The preferred velocity aims at the furthest cell up to `lookahead` cells
  * along the flow that is in straight sight (at least the next one), and
- * slows down near the goal.
+ * slows down near the agent's target. An agent whose target differs from
+ * the goal cell center heads straight for it once it is within `lookahead`
+ * cells and in straight sight, so agents with different targets still
+ * share the routes of their (group, goal).
  */
 export class FlowRouteGuidance implements GuidanceProvider {
   private readonly pathfinder: Pathfinder;
@@ -223,11 +227,22 @@ export class FlowRouteGuidance implements GuidanceProvider {
     const se = Math.floor(y);
     const maxSpeed = agents.maxSpeed(i);
 
+    const targetX = agents.targetX(i);
+    const targetY = agents.targetY(i);
+
     if (goalNe < 0 || goalSe < 0 || goalNe >= nav.width || goalSe >= nav.height || nav.isBlocked(goalNe, goalSe)) {
       return GuidanceStatus.UNREACHABLE;
     }
+    if (
+      isOwnTarget(targetX, targetY, goalNe, goalSe) &&
+      withinDistance(x, y, targetX, targetY, this.lookahead) &&
+      isLineWalkable(this.grid, ne, se, Math.floor(targetX), Math.floor(targetY))
+    ) {
+      aimAt(x, y, targetX, targetY, targetX, targetY, maxSpeed, this.slowRadius, out);
+      return GuidanceStatus.OK;
+    }
     if (ne === goalNe && se === goalSe) {
-      this.aim(x, y, goalNe, goalSe, goalNe, goalSe, maxSpeed, out);
+      aimAt(x, y, goalNe + 0.5, goalSe + 0.5, targetX, targetY, maxSpeed, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
     if (nav.isBlocked(ne, se)) {
@@ -259,7 +274,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
     }
     const aimNe = aimCell % width;
     const aimSe = (aimCell - aimNe) / width;
-    this.aim(x, y, aimNe, aimSe, goalNe, goalSe, maxSpeed, out);
+    aimAt(x, y, aimNe + 0.5, aimSe + 0.5, targetX, targetY, maxSpeed, this.slowRadius, out);
     return GuidanceStatus.OK;
   }
 
@@ -602,31 +617,6 @@ export class FlowRouteGuidance implements GuidanceProvider {
       aimSe = curSe;
     }
     return aimNe + aimSe * width;
-  }
-
-  /** Velocity towards the center of the aim cell, braking near the goal center. */
-  private aim(
-    x: number,
-    y: number,
-    aimNe: number,
-    aimSe: number,
-    goalNe: number,
-    goalSe: number,
-    maxSpeed: number,
-    out: Vec2,
-  ): void {
-    const dx = aimNe + 0.5 - x;
-    const dy = aimSe + 0.5 - y;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len < 1e-9) {
-      return;
-    }
-    const gx = goalNe + 0.5 - x;
-    const gy = goalSe + 0.5 - y;
-    const toGoal = Math.sqrt(gx * gx + gy * gy);
-    const speed = this.slowRadius > 0 ? maxSpeed * Math.min(1, toGoal / this.slowRadius) : maxSpeed;
-    out.x = (dx / len) * speed;
-    out.y = (dy / len) * speed;
   }
 
   private keyOf(group: number, ne: number, se: number, width: number, height: number): number {

@@ -27,6 +27,15 @@ export interface AgentView {
   /** Goal cell; only meaningful when `hasGoal(i)`. */
   goalNe(i: number): number;
   goalSe(i: number): number;
+  /**
+   * The point the agent heads for and arrives at; only meaningful when
+   * `hasGoal(i)`. The goal cell center unless a target assigner or
+   * `setGoal()` chose another point.
+   */
+  targetX(i: number): number;
+  targetY(i: number): number;
+  /** True while the target assigner has yet to choose the target (until the next `step()` or `plan()`). */
+  targetPending(i: number): boolean;
 }
 
 /**

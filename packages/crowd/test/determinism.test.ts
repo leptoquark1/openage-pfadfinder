@@ -51,7 +51,9 @@ describe('lockstep across engines', () => {
 
   it('keeps engine dependent math out of the sources', () => {
     const sourceDirectory = join(import.meta.dirname, '../src');
-    const forbidden = new RegExp(`(?<![\\w$])Math\\.(${ENGINE_DEPENDENT_MATH.join('|')})\\b`);
+    const forbidden = new RegExp(
+      `(?<![\\w$])Math\\.(${ENGINE_DEPENDENT_MATH.join('|')})\\b|[\\w)\\]]\\s*\\*\\*\\s*[\\w(]`,
+    );
     const offenders = readdirSync(sourceDirectory, { recursive: true, encoding: 'utf8' })
       .filter(file => file.endsWith('.ts') && !file.endsWith('strict-math.ts'))
       .filter(file => forbidden.test(readFileSync(join(sourceDirectory, file), 'utf8')));

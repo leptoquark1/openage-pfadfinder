@@ -48,6 +48,11 @@ export class AgentStore implements AgentView {
   refX = new Float64Array(16);
   refY = new Float64Array(16);
   stall = new Float64Array(16);
+  /** The point the agent heads for within its goal; the goal cell center unless an assigner chose another. */
+  tgtX = new Float64Array(16);
+  tgtY = new Float64Array(16);
+  /** 1 while the target assigner has yet to choose the target. */
+  tgtPending = new Uint8Array(16);
 
   private readonly indexById = new Map<AgentId, number>();
   private dead = 0;
@@ -76,6 +81,9 @@ export class AgentStore implements AgentView {
     this.refX[i] = x;
     this.refY[i] = y;
     this.stall[i] = 0;
+    this.tgtX[i] = x;
+    this.tgtY[i] = y;
+    this.tgtPending[i] = 0;
     this.indexById.set(id, i);
     this.maxRadius = Math.max(this.maxRadius, radius);
     return id;
@@ -121,6 +129,9 @@ export class AgentStore implements AgentView {
         this.refX[w] = this.refX[r]!;
         this.refY[w] = this.refY[r]!;
         this.stall[w] = this.stall[r]!;
+        this.tgtX[w] = this.tgtX[r]!;
+        this.tgtY[w] = this.tgtY[r]!;
+        this.tgtPending[w] = this.tgtPending[r]!;
         this.indexById.set(this.ids[w]!, w);
       }
       w++;
@@ -196,6 +207,18 @@ export class AgentStore implements AgentView {
     return this.goalY[i]!;
   }
 
+  targetX(i: number): number {
+    return this.tgtX[i]!;
+  }
+
+  targetY(i: number): number {
+    return this.tgtY[i]!;
+  }
+
+  targetPending(i: number): boolean {
+    return this.tgtPending[i] === 1;
+  }
+
   saveState(writer: SnapshotWriter): void {
     this.compact();
     const n = this.count;
@@ -212,6 +235,9 @@ export class AgentStore implements AgentView {
     writer.numbers(this.refX.subarray(0, n));
     writer.numbers(this.refY.subarray(0, n));
     writer.numbers(this.stall.subarray(0, n));
+    writer.numbers(this.tgtX.subarray(0, n));
+    writer.numbers(this.tgtY.subarray(0, n));
+    writer.byteArray(this.tgtPending.subarray(0, n));
   }
 
   loadState(reader: SnapshotReader): void {
@@ -233,6 +259,9 @@ export class AgentStore implements AgentView {
     this.refX.set(readExactly(reader.numbers(), n));
     this.refY.set(readExactly(reader.numbers(), n));
     this.stall.set(readExactly(reader.numbers(), n));
+    this.tgtX.set(readExactly(reader.numbers(), n));
+    this.tgtY.set(readExactly(reader.numbers(), n));
+    this.tgtPending.set(readExactly(reader.byteArray(), n));
     this.alive.fill(1, 0, n);
     for (let i = 0; i < n; i++) {
       this.indexById.set(this.ids[i]!, i);
@@ -272,6 +301,9 @@ export class AgentStore implements AgentView {
     this.refX = f64(this.refX);
     this.refY = f64(this.refY);
     this.stall = f64(this.stall);
+    this.tgtX = f64(this.tgtX);
+    this.tgtY = f64(this.tgtY);
+    this.tgtPending = u8(this.tgtPending);
   }
 }
 

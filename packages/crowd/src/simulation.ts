@@ -12,6 +12,8 @@ import { NeighborBuffer, SpatialHash } from './spatial-hash.js';
 import { SideRule } from './steering/side-rule.js';
 import { SocialForceSolver } from './solvers/social-force.js';
 import type { VelocitySolver } from './solvers/types.js';
+import { CellCenterTargets } from './targets/cell-center.js';
+import type { TargetAssigner, TargetRequest } from './targets/types.js';
 import type { PreferredVelocityModifier } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
 import { integer, nonNegative, positive } from './options.js';
@@ -28,6 +30,8 @@ export interface CrowdOptions {
   readonly preferredModifiers?: readonly PreferredVelocityModifier[];
   /** Chooses the velocity from the preferred one; default `new SocialForceSolver()`. */
   readonly solver?: VelocitySolver;
+  /** Chooses the point within the goal each agent heads for; default `new CellCenterTargets()`. */
+  readonly targets?: TargetAssigner;
   /** Positional overlap resolution; default `new OverlapResolver()`, `null` to turn it off. */
   readonly overlap?: OverlapResolver | null;
   /** Congestion feedback into the costs; off by default, e.g. `new DensityCostModel()`. */
@@ -41,7 +45,7 @@ export interface CrowdOptions {
    * diameter. Small buckets keep dense crowds cheap. Default 2.
    */
   readonly hashCellSize?: number;
-  /** An agent arrives when its center is this close to the goal cell's center (cells). Default 0.5. */
+  /** An agent arrives when its center is this close to its target (cells). Default 0.5. */
   readonly arrivalRadius?: number;
   /**
    * An agent also arrives when its body is within this gap of an arrived
@@ -65,7 +69,7 @@ export interface CrowdOptions {
 /**
  * A crowd on one grid of a pathfinder, advanced in fixed timesteps.
  *
- * Per tick: congestion observes and commits, the guidance prepares its
+ * Per tick: pending targets are assigned, congestion observes and commits, the guidance prepares its
  * routes, the modifiers and the solver prepare, then for every agent
  * (ascending id, all from the state at the start of the tick): preferred
  * velocity → modifiers (side rule) → velocity solver (by default the goal
@@ -87,6 +91,7 @@ export class CrowdSimulation {
   private readonly guidance: GuidanceProvider;
   private readonly modifiers: readonly PreferredVelocityModifier[];
   private readonly solver: VelocitySolver;
+  private readonly targets: TargetAssigner;
   private readonly overlap: OverlapResolver | null;
   private readonly congestion: CongestionModel | null;
   private readonly neighborRadius: number;
@@ -136,6 +141,7 @@ export class CrowdSimulation {
     this.guidance = options.guidance ?? new FlowRouteGuidance(pathfinder, gridId);
     this.modifiers = options.preferredModifiers ?? [new SideRule()];
     this.solver = options.solver ?? new SocialForceSolver();
+    this.targets = options.targets ?? new CellCenterTargets();
     this.overlap = options.overlap === undefined ? new OverlapResolver() : options.overlap;
     this.congestion = options.congestion ?? null;
     this.neighborRadius = neighborRadius;
@@ -213,6 +219,9 @@ export class CrowdSimulation {
     }
     if (params.goal) {
       assertGoal(params.goal);
+      if (params.target) {
+        this.assertTarget(params.target);
+      }
     }
     this.pos.x = params.position.x;
     this.pos.y = params.position.y;
@@ -230,7 +239,7 @@ export class CrowdSimulation {
     }
     this.hashDirty = true;
     if (params.goal) {
-      this.setGoal(id, params.goal);
+      this.setGoal(id, params.goal, params.target);
       if (params.arrived) {
         this.store.stateCode[this.store.indexOf(id)] = stateCode(AgentState.ARRIVED);
       }
@@ -249,17 +258,26 @@ export class CrowdSimulation {
     return true;
   }
 
-  /** Give an agent a goal cell, or none (`null` → `IDLE`). */
-  setGoal(id: AgentId, goal: TileDelta | null): void {
+  /**
+   * Give an agent a goal cell, or none (`null` → `IDLE`). The agent heads
+   * for `target`, a point on a passable cell, when given; otherwise the
+   * target assigner chooses one at the start of the next `step()` or
+   * `plan()`, together with every other agent that got the same goal.
+   */
+  setGoal(id: AgentId, goal: TileDelta | null, target?: Readonly<Vec2>): void {
     const i = this.indexOf(id);
     if (goal) {
       assertGoal(goal);
+      if (target) {
+        this.assertTarget(target);
+      }
     }
     const store = this.store;
     this.releaseComponents(id);
     store.refX[i] = store.px[i]!;
     store.refY[i] = store.py[i]!;
     store.stall[i] = 0;
+    store.tgtPending[i] = 0;
     if (!goal) {
       store.goalSet[i] = 0;
       store.stateCode[i] = stateCode(AgentState.IDLE);
@@ -268,7 +286,18 @@ export class CrowdSimulation {
     store.goalSet[i] = 1;
     store.goalX[i] = goal.ne;
     store.goalY[i] = goal.se;
+    store.tgtX[i] = target ? target.x : goal.ne + 0.5;
+    store.tgtY[i] = target ? target.y : goal.se + 0.5;
+    store.tgtPending[i] = target ? 0 : 1;
     store.stateCode[i] = stateCode(AgentState.MOVING);
+  }
+
+  /** The point an agent heads for within its goal: a copy, into `out` when given. */
+  getTarget(id: AgentId, out: Vec2 = { x: 0, y: 0 }): Vec2 {
+    const i = this.indexOf(id);
+    out.x = this.store.tgtX[i]!;
+    out.y = this.store.tgtY[i]!;
+    return out;
   }
 
   /**
@@ -377,6 +406,70 @@ export class CrowdSimulation {
       touched = ids;
     }
     this.guidance.invalidate(touched, Invalidation.UNSAFE);
+    this.reassignTargetsNear(changes);
+  }
+
+  /** Agents whose target lies within one cell of a changed cell get a new one from the assigner. */
+  private reassignTargetsNear(changes: readonly CostChange[]): void {
+    const store = this.store;
+    store.compact();
+    const changed = new Set<number>();
+    for (const { ne, se } of changes) {
+      changed.add(ne + se * this.nav.width);
+    }
+    for (let i = 0; i < store.count; i++) {
+      if (!store.goalSet[i]) {
+        continue;
+      }
+      const ne = Math.floor(store.tgtX[i]!);
+      const se = Math.floor(store.tgtY[i]!);
+      for (let dSe = -1; dSe <= 1 && !store.tgtPending[i]; dSe++) {
+        for (let dNe = -1; dNe <= 1; dNe++) {
+          if (changed.has(ne + dNe + (se + dSe) * this.nav.width)) {
+            store.tgtPending[i] = 1;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  /** Hand the pending targets to the assigner, one request per (group, goal), by lowest agent id. */
+  private assignPendingTargets(): void {
+    const store = this.store;
+    this.targets.prepare?.(this.ctx);
+    const batches: number[][] = [];
+    const batchByKey = new Map<string, number[]>();
+    for (let i = 0; i < store.count; i++) {
+      if (!store.tgtPending[i]) {
+        continue;
+      }
+      const key = `${store.grp[i]},${store.goalX[i]},${store.goalY[i]}`;
+      let batch = batchByKey.get(key);
+      if (!batch) {
+        batch = [];
+        batchByKey.set(key, batch);
+        batches.push(batch);
+      }
+      batch.push(i);
+    }
+    for (const agents of batches) {
+      const first = agents[0]!;
+      const request: TargetRequest = {
+        group: store.grp[first]!,
+        goalNe: store.goalX[first]!,
+        goalSe: store.goalY[first]!,
+        agents,
+        targetX: new Float64Array(agents.length),
+        targetY: new Float64Array(agents.length),
+      };
+      this.targets.assign(this.ctx, request);
+      agents.forEach((i, k) => {
+        store.tgtX[i] = request.targetX[k]!;
+        store.tgtY[i] = request.targetY[k]!;
+        store.tgtPending[i] = 0;
+      });
+    }
   }
 
   /**
@@ -391,6 +484,7 @@ export class CrowdSimulation {
     const store = this.store;
     store.compact();
     this.ensureHash();
+    this.assignPendingTargets();
     this.guidance.prepare(this.ctx);
     const arrived = stateCode(AgentState.ARRIVED);
     const unreachable = stateCode(AgentState.UNREACHABLE);
@@ -418,6 +512,7 @@ export class CrowdSimulation {
     const n = store.count;
     this.ensureScratch(n);
     this.ensureHash();
+    this.assignPendingTargets();
 
     if (this.congestion) {
       this.congestion.observe(this.ctx);
@@ -426,7 +521,7 @@ export class CrowdSimulation {
       this.guidance.invalidate(unsafe, Invalidation.UNSAFE);
     }
     this.guidance.prepare(this.ctx);
-    for (const component of this.components()) {
+    for (const component of [...this.modifiers, this.solver]) {
       component.prepare?.(this.ctx);
     }
 
@@ -567,6 +662,7 @@ export class CrowdSimulation {
       guidance: componentFingerprint(this.guidance),
       preferredModifiers: this.modifiers.map(componentFingerprint),
       solver: componentFingerprint(this.solver),
+      targets: componentFingerprint(this.targets),
       overlap: componentFingerprint(this.overlap),
       congestion: componentFingerprint(this.congestion),
     });
@@ -639,8 +735,8 @@ export class CrowdSimulation {
       }
       const x = store.px[i]!;
       const y = store.py[i]!;
-      const gx = store.goalX[i]! + 0.5 - x;
-      const gy = store.goalY[i]! + 0.5 - y;
+      const gx = store.tgtX[i]! - x;
+      const gy = store.tgtY[i]! - y;
       if (gx * gx + gy * gy <= this.arrivalRadius * this.arrivalRadius || this.touchesArrived(i)) {
         store.stateCode[i] = arrived;
         continue;
@@ -698,9 +794,9 @@ export class CrowdSimulation {
     return false;
   }
 
-  /** The top-level lifecycle components, in the order they prepare and save their state. */
+  /** The top-level lifecycle components, in the order they save their state. */
   private components(): readonly CrowdLifecycle[] {
-    return [...this.modifiers, this.solver];
+    return [this.targets, ...this.modifiers, this.solver];
   }
 
   private releaseComponents(agent: AgentId): void {
@@ -723,6 +819,15 @@ export class CrowdSimulation {
       this.nvx = new Float64Array(n * 2);
       this.nvy = new Float64Array(n * 2);
       this.status = new Uint8Array(n * 2);
+    }
+  }
+
+  private assertTarget(target: Readonly<Vec2>): void {
+    if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) {
+      throw new RangeError(`target must be finite, got (${target.x}, ${target.y})`);
+    }
+    if (this.nav.isBlocked(Math.floor(target.x), Math.floor(target.y))) {
+      throw new RangeError(`target (${target.x}, ${target.y}) must lie on a passable cell of the map`);
     }
   }
 
