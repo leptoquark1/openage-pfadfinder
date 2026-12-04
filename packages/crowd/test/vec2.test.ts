@@ -63,7 +63,6 @@ describe('vec2', () => {
   });
 
   it('turns right of the heading in the grid frame (se pointing down)', () => {
-    // walking east, right is south; walking south, right is west
     expect(perpRight(vec2(), vec2(1, 0))).toEqual({ x: -0, y: 1 });
     expect(perpRight(vec2(), vec2(0, 1))).toEqual({ x: -1, y: 0 });
     const a = vec2(2, 1);

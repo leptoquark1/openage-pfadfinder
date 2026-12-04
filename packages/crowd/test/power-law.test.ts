@@ -5,15 +5,14 @@ import { contextOf, minGap, openWorld, runUntil, simulation } from './helpers.ts
 
 describe('timeToCollision', () => {
   it('is the time until the discs touch', () => {
-    // 4 apart, closing at 2/s, touching at distance 1: 1.5 s
     expect(timeToCollision(-4, 0, 2, 0, 1)).toBeCloseTo(1.5);
   });
 
   it('is 0 when overlapping and Infinity without a collision', () => {
     expect(timeToCollision(0.5, 0, 1, 0, 1)).toBe(0);
-    expect(timeToCollision(-4, 0, -1, 0, 1)).toBe(Infinity); // moving apart
-    expect(timeToCollision(-4, 0, 0, 0, 1)).toBe(Infinity); // no relative motion
-    expect(timeToCollision(-4, 3, 1, 0, 1)).toBe(Infinity); // passing
+    expect(timeToCollision(-4, 0, -1, 0, 1)).toBe(Infinity);
+    expect(timeToCollision(-4, 0, 0, 0, 1)).toBe(Infinity);
+    expect(timeToCollision(-4, 3, 1, 0, 1)).toBe(Infinity);
   });
 });
 
@@ -27,7 +26,6 @@ describe('PowerLawAvoidance.pairForce', () => {
   });
 
   it('has a lateral component for an offset approach, away from the other', () => {
-    // the other agent is ahead and slightly to +y: dodge towards -y
     const f = law.pairForce(-3, -0.4, 2, 0, 0.8)!;
     expect(f.y).toBeLessThan(0);
   });
@@ -50,15 +48,14 @@ describe('PowerLawAvoidance.pairForce', () => {
   });
 
   it('gives no force without a predicted collision within the horizon', () => {
-    expect(law.pairForce(0.5, 0, 1, 0, 1)).toBeNull(); // overlapping
-    expect(law.pairForce(-4, 0, 1e-8, 0, 1)).toBeNull(); // no relative motion
-    expect(law.pairForce(-4, 0, -1, 0, 1)).toBeNull(); // moving apart
-    expect(law.pairForce(-4, 3, 1, 0, 1)).toBeNull(); // passing
-    expect(law.pairForce(-10, 0, 1, 0, 1)).toBeNull(); // τ = 9 s > horizon
+    expect(law.pairForce(0.5, 0, 1, 0, 1)).toBeNull();
+    expect(law.pairForce(-4, 0, 1e-8, 0, 1)).toBeNull();
+    expect(law.pairForce(-4, 0, -1, 0, 1)).toBeNull();
+    expect(law.pairForce(-4, 3, 1, 0, 1)).toBeNull();
+    expect(law.pairForce(-10, 0, 1, 0, 1)).toBeNull();
   });
 
   it('saturates below tauMin', () => {
-    // τ = 0.05 s and 0.02 s, both below 0.2 s; head-on, so the direction is v
     const a = law.pairForce(-1.05, 0, 1, 0, 1)!.x;
     const b = law.pairForce(-1.02, 0, 1, 0, 1)!.x;
     expect(a).toBeCloseTo(b);
@@ -109,7 +106,6 @@ describe('PowerLawAvoidance in the simulation', () => {
     expect(sim.getState(a)).toBe('ARRIVED');
     expect(sim.getState(b)).toBe('ARRIVED');
     expect(gap).toBeGreaterThan(0);
-    // started to dodge while still more than 2 cells apart
     expect(dodgeDistance).toBeGreaterThan(2);
   });
 
@@ -157,7 +153,6 @@ describe('PowerLawAvoidance in the simulation', () => {
     expect(sim.getState(fast)).toBe('ARRIVED');
     expect(sim.getPosition(slow).x).toBeLessThan(44);
     expect(gap).toBeGreaterThan(-0.05);
-    // out to one side and back in: at most a couple of turns, no zig-zag
     expect(flips).toBeLessThanOrEqual(3);
   });
 });

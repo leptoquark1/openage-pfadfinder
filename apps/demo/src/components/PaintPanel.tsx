@@ -99,7 +99,6 @@ function PaintGroup({
 }) {
   return (
     <div className="flex items-center">
-      {/* no visible title: the dividers separate the groups, the label names them for assistive tech */}
       <div role="radiogroup" aria-label={label} className="flex gap-1">
         {modes.map(m => {
           const button = (

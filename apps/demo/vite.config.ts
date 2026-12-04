@@ -13,7 +13,6 @@ export default defineConfig(({ command }) => ({
   base: '/openage-pfadfinder/',
   plugins: [react(), tailwindcss()],
   publicDir: 'public',
-  // The dev server uses the library's and the crowd plugin's sources, so edits there hot-reload without a rebuild.
   // Production builds keep using the published entry point in dist/.
   resolve: {
     alias:

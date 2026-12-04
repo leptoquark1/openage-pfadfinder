@@ -47,7 +47,6 @@ describe('FlowRouteGuidance', () => {
     }
     runUntil(sim, () => ids.every(id => sim.getState(id) === 'ARRIVED'), 1500);
     expect(ids.every(id => sim.getState(id) === 'ARRIVED')).toBe(true);
-    // ten agents starting in one sector follow the same fields
     expect(guidance.getPlanCount()).toBeLessThanOrEqual(3);
   });
 
@@ -84,30 +83,30 @@ describe('FlowRouteGuidance', () => {
     const { guidance, sim, ids, sector } = twoGroups();
     const field = sector.getCostField();
     const costs = field.getCosts().slice();
-    costs[7 + 7 * 8] = COST_MIN + 5; // costs only, passability unchanged
+    costs[7 + 7 * 8] = COST_MIN + 5;
     field.setCosts(costs);
     guidance.invalidate(new Set([sector.getId()]), Invalidation.STALE);
     sim.step();
-    expect(guidance.getPlanCount()).toBe(3); // one plan: the budget
+    expect(guidance.getPlanCount()).toBe(3);
     for (const id of ids) {
       expect(Math.hypot(sim.getVelocity(id).x, sim.getVelocity(id).y)).toBeGreaterThan(0.1);
     }
     sim.step();
-    expect(guidance.getPlanCount()).toBe(4); // the other one, a tick later
+    expect(guidance.getPlanCount()).toBe(4);
   });
 
   it('replans UNSAFE routes at once, outside the budget', () => {
     const { guidance, sim, ids } = twoGroups();
-    sim.applyTerrain([{ ne: 6, se: 6, cost: COST_IMPASSABLE }]); // in the start sector
+    sim.applyTerrain([{ ne: 6, se: 6, cost: COST_IMPASSABLE }]);
     sim.step();
-    expect(guidance.getPlanCount()).toBe(4); // both in the same tick
+    expect(guidance.getPlanCount()).toBe(4);
     runUntil(sim, () => ids.every(id => sim.getState(id) === 'ARRIVED'), 1500);
     expect(ids.every(id => sim.getState(id) === 'ARRIVED')).toBe(true);
   });
 
   it('treats a cost change nobody announced as UNSAFE', () => {
     const { world, guidance, sim } = twoGroups();
-    world.grid.updateCosts([{ ne: 6, se: 6, cost: COST_IMPASSABLE }]); // behind the guidance's back
+    world.grid.updateCosts([{ ne: 6, se: 6, cost: COST_IMPASSABLE }]);
     sim.step();
     expect(guidance.getPlanCount()).toBe(4);
   });
@@ -164,11 +163,11 @@ describe('FlowRouteGuidance', () => {
     for (let t = 0; t < 5; t++) {
       sim.step();
     }
-    expect(guidance.getPlanCount()).toBe(plans); // within the retry interval
+    expect(guidance.getPlanCount()).toBe(plans);
     for (let t = 0; t < 6; t++) {
       sim.step();
     }
-    expect(guidance.getPlanCount()).toBe(plans + 1); // retried once
+    expect(guidance.getPlanCount()).toBe(plans + 1);
     sim.applyTerrain([{ ne: 7, se: 8, cost: COST_MIN }]);
     runUntil(sim, () => sim.getState(id) === 'ARRIVED', 400);
     expect(sim.getState(id)).toBe('ARRIVED');
@@ -216,7 +215,6 @@ describe('FlowRouteGuidance', () => {
     const world = openWorld(32, 32);
     const guidance = new FlowRouteGuidance(world.pathfinder, 0);
     const sim = simulation(world, { guidance });
-    // group · cells would round both keys to the same number
     const big = 2 ** 40;
     const a = sim.addAgent({
       position: { x: 2.5, y: 2.5 },
@@ -239,8 +237,6 @@ describe('FlowRouteGuidance', () => {
   });
 
   it('cuts across the staircase of the transit sectors by looking far ahead', () => {
-    // corner to corner over seven sectors: the flow leads along the sector
-    // borders, as a staircase; the line of sight ahead straightens it
     const walk = (lookahead: number) => {
       const world = openWorld(40, 24);
       const guidance = new FlowRouteGuidance(world.pathfinder, 0, { lookahead });
@@ -278,7 +274,7 @@ describe('FlowRouteGuidance', () => {
     });
     guidance.configure({ lookahead: 6 });
     expect(guidance.options.lookahead).toBe(6);
-    expect(guidance.options.slowRadius).toBe(1.5); // kept
+    expect(guidance.options.slowRadius).toBe(1.5);
     for (const lookahead of [0, -1, 2.5, Number.NaN, Infinity]) {
       expect(() => guidance.configure({ lookahead, slowRadius: 3 })).toThrow(RangeError);
     }
@@ -301,12 +297,11 @@ describe('FlowRouteGuidance', () => {
     for (let t = 0; t < 20; t++) {
       sim.step();
     }
-    expect(sim.getVelocity(id).y).toBeGreaterThan(0.3); // heading diagonally, across the staircase
+    expect(sim.getVelocity(id).y).toBeGreaterThan(0.3);
     guidance.configure({ lookahead: 1 });
     for (let t = 0; t < 20; t++) {
       sim.step();
     }
-    // cell by cell: east, out of the start sector (what is left decays with ξ)
     expect(Math.abs(sim.getVelocity(id).y)).toBeLessThan(0.1);
   });
 });

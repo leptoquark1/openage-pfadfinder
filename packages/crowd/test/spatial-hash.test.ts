@@ -10,7 +10,6 @@ function randomStore(n: number, seed0: number, size: number): AgentStore {
     return seed / 2 ** 32;
   };
   for (let k = 0; k < n; k++) {
-    // snapped to a coarse grid, so equal distances (ties) occur
     store.add(Math.round(rnd() * size * 4) / 4, Math.round(rnd() * size * 4) / 4, 0.4, 1, Infinity, 0);
   }
   return store;

@@ -19,21 +19,20 @@ describe('walls', () => {
   const nav = new GridNavigation(worldFromRows(ROOM, 8).grid);
 
   it('pushes a circle out of an edge and slides along it', () => {
-    const pos = { x: 3.5, y: 1.2 }; // body reaches into the top wall (y < 1)
+    const pos = { x: 3.5, y: 1.2 };
     const vel = { x: 1, y: -1 };
     expect(resolveWalls(nav, pos, vel, 0.4)).toBe(true);
     expect(pos.y).toBeCloseTo(1.4);
     expect(pos.x).toBeCloseTo(3.5);
-    expect(vel).toEqual({ x: 1, y: 0 }); // the component into the wall is gone
+    expect(vel).toEqual({ x: 1, y: 0 });
   });
 
   it('pushes a circle out of a corner diagonally', () => {
-    // wall cell (7, 3); the circle touches its top-left corner (7, 3)
     const pos = { x: 6.85, y: 2.85 };
     resolveWalls(nav, pos, null, 0.4);
     const d = Math.hypot(pos.x - 7, pos.y - 3);
     expect(d).toBeCloseTo(0.4);
-    expect(pos.x - 6.85).toBeCloseTo(pos.y - 2.85); // along the diagonal
+    expect(pos.x - 6.85).toBeCloseTo(pos.y - 2.85);
   });
 
   it('leaves a free circle alone', () => {
@@ -43,7 +42,7 @@ describe('walls', () => {
   });
 
   it('handles a center exactly on a wall border', () => {
-    const pos = { x: 8, y: 3.5 }; // right border of the wall cell (7, 3)
+    const pos = { x: 8, y: 3.5 };
     resolveWalls(nav, pos, null, 0.4);
     expect(pos.x).toBeCloseTo(8.4);
   });
@@ -59,7 +58,6 @@ describe('walls', () => {
   });
 
   it('pushes a center out on the side it is nearest to, not in search order', () => {
-    // wall cell (7, 3): just inside its west and north sides
     const west = { x: 7.2, y: 3.5 };
     pushOut(nav, west);
     expect(west.x).toBeLessThan(7);
@@ -79,7 +77,7 @@ describe('walls', () => {
 
   it('does not tunnel through a wall one cell thick on a long move', () => {
     const pos = { x: 6.5, y: 3.5 };
-    moveWithWalls(nav, pos, null, 0.3, 3, 0); // would end at 9.5, behind the wall cell
+    moveWithWalls(nav, pos, null, 0.3, 3, 0);
     expect(pos.x).toBeLessThan(7);
   });
 });
@@ -145,9 +143,9 @@ describe('Separation', () => {
       sep.accumulate(ctx, 0, neighborsOf(0), out);
       return out.x;
     };
-    expect(push(1.5)).toBe(0); // gap 0.7 > range
+    expect(push(1.5)).toBe(0);
     expect(push(0.9)).toBeLessThan(0);
-    expect(push(0.6)).toBeLessThan(push(0.9)); // overlap: stronger, away from the other (-x)
+    expect(push(0.6)).toBeLessThan(push(0.9));
     expect(push(0.0001)).toBeGreaterThanOrEqual(-16);
   });
 
@@ -186,7 +184,6 @@ describe('OverlapResolver', () => {
   it('leaves no lasting overlap in a dense packing', () => {
     const sim = simulation(openWorld(16, 16));
     for (let k = 0; k < 30; k++) {
-      // all on almost the same spot, three exactly on it
       sim.addAgent({ position: { x: 8 + (k % 5) * 0.05, y: 8 + Math.floor(k / 10) * 0.05 }, radius: 0.4, maxSpeed: 1 });
     }
     for (let t = 0; t < 60; t++) {
@@ -206,14 +203,11 @@ describe('OverlapResolver', () => {
   });
 
   it('does not push an agent through a wall one cell thick', () => {
-    // a wall across the whole room at ne = 5: no way around it
     const world = worldFromRows(
       ['################', '#....#.........#', '#....#.........#', '#....#.........#', '################'],
       8,
     );
     const sim = simulation(world, { forces: [], preferredModifiers: [] });
-    // three neighbors on its west side push the front agent towards +ne,
-    // together by more than the distance to the wall
     const front = sim.addAgent({ position: { x: 4.55, y: 2.5 }, radius: 0.45, maxSpeed: 1 });
     for (const y of [2.45, 2.5, 2.55]) {
       sim.addAgent({ position: { x: 4.2, y }, radius: 0.45, maxSpeed: 1 });

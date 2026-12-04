@@ -140,7 +140,6 @@ export class PathGuidance implements GuidanceProvider {
   prepare(ctx: CrowdContext): void {
     this.tick = ctx.tick;
     this.dt = ctx.dt;
-    // budget used up last tick: the agents after the last one served go first
     this.cursor = this.budget <= 0 && this.lastServed >= 0 ? this.lastServed + 1 : 0;
     if (this.cursor >= ctx.agents.count) {
       this.cursor = 0;
@@ -188,7 +187,7 @@ export class PathGuidance implements GuidanceProvider {
       return GuidanceStatus.OK;
     }
     if (nav.isBlocked(ne, se)) {
-      return GuidanceStatus.OK; // inside a wall: the wall resolution pushes it out first
+      return GuidanceStatus.OK;
     }
     if (
       path.unreachableTick >= 0 &&
@@ -216,11 +215,10 @@ export class PathGuidance implements GuidanceProvider {
           return GuidanceStatus.UNREACHABLE;
         }
       } else if (!has || blocked) {
-        return GuidanceStatus.OK; // over budget: wait a tick
+        return GuidanceStatus.OK;
       }
     }
 
-    // reached the waypoint: on to the next one; skip ahead while in straight sight
     const wps = path.waypoints;
     let wp = wps[path.index]!;
     const waypointDx = wp.ne + 0.5 - x;
@@ -341,7 +339,7 @@ export class PathGuidance implements GuidanceProvider {
       return false;
     }
     path.waypoints = result.waypoints;
-    path.index = Math.min(1, result.waypoints.length - 1); // the first waypoint is the start cell
+    path.index = Math.min(1, result.waypoints.length - 1);
     this.collectSectors(path);
     path.unreachableTick = -1;
     return true;

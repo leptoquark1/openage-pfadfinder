@@ -92,7 +92,6 @@ export class DensityCostModel implements CongestionModel {
    * next commits, within the usual hysteresis and step limits.
    */
   configure(options: DensityCostOptions): void {
-    // validate everything first: an invalid option changes nothing
     const smoothingTime = nonNegative('smoothingTime', options.smoothingTime ?? this.smoothingTime);
     const freeDensity = nonNegative('freeDensity', options.freeDensity ?? this.freeDensity);
     const costPerDensity = nonNegative('costPerDensity', options.costPerDensity ?? this.costPerDensity);
@@ -186,14 +185,12 @@ export class DensityCostModel implements CongestionModel {
     const stale = new Set<SectorId>();
     const unsafe = new Set<SectorId>();
 
-    // external changes first, so no write builds on outdated base costs
     for (const [id, state] of this.sectors) {
       if (this.rebase(state)) {
         unsafe.add(id);
       }
     }
 
-    // sectors where a surcharge may be due or still held, ascending
     const candidates = new Set<SectorId>(this.sectors.keys());
     const { cells, count } = density.activeCells();
     for (let k = 0; k < count; k++) {
@@ -240,7 +237,6 @@ export class DensityCostModel implements CongestionModel {
       const sector = found.sector;
       const state = this.sectors.get(sector.getId());
       if (!before.has(sector)) {
-        // a field someone else wrote since our last write counts as changed
         const version = sector.getCostField().getVersion();
         before.set(sector, state && state.written !== version ? -1 : version);
       }

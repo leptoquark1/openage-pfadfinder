@@ -185,7 +185,6 @@ export class ObstacleRepulsion implements SteeringForce {
     const y = ctx.agents.y(i);
     const reach = ctx.agents.radius(i) + this.margin;
     for (const o of this.obstacles()) {
-      // the cells the planning tick stamps: every cell the box touches
       const x0 = Math.floor(o.x - o.half);
       const x1 = Math.floor(o.x + o.half) + 1;
       const y0 = Math.floor(o.y - o.half);
@@ -203,7 +202,6 @@ export class ObstacleRepulsion implements SteeringForce {
         }
         continue;
       }
-      // inside the covered cells: out through the nearest side
       const left = x - x0;
       const right = x1 - x;
       const top = y - y0;

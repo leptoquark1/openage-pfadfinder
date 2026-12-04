@@ -59,7 +59,6 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
     <section
       ref={panelRef}
       aria-label="Crowd settings"
-      // right edge, vertically centered, until dragged elsewhere
       className={`absolute flex max-h-[calc(100%-1.75rem)] w-64 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm scrollbar-subtle ${
         position ? '' : 'top-1/2 right-3.5 -translate-y-1/2'
       }`}

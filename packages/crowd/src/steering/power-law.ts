@@ -47,7 +47,6 @@ export class PowerLawAvoidance implements SteeringForce {
 
   /** Change options while the simulation runs; omitted ones keep their value. */
   configure(options: PowerLawOptions): void {
-    // validate everything first: an invalid option changes nothing
     const k = nonNegative('strength', options.strength ?? this.k);
     const tau0 = positive('tau0', options.tau0 ?? this.tau0);
     const horizon = nonNegative('horizon', options.horizon ?? this.horizon);
