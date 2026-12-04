@@ -39,4 +39,9 @@ export interface AgentParams {
   readonly velocity?: Readonly<Vec2>;
   /** Target cell; the agent starts `IDLE` without one. */
   readonly goal?: TileDelta;
+  /**
+   * Start `ARRIVED` at `goal` instead of `MOVING`, e.g. to carry an arrived
+   * agent over into a new simulation. Ignored without a goal.
+   */
+  readonly arrived?: boolean;
 }

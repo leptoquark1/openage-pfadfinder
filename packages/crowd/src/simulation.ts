@@ -236,6 +236,9 @@ export class CrowdSimulation {
     this.hashDirty = true;
     if (params.goal) {
       this.setGoal(id, params.goal);
+      if (params.arrived) {
+        this.store.stateCode[this.store.indexOf(id)] = stateCode(AgentState.ARRIVED);
+      }
     }
     return id;
   }

@@ -28,6 +28,7 @@ import {
   DEFAULT_CROWD_SETTINGS,
   MAX_CROWD_STEPS,
   needsNewCrowd,
+  switchNeedsNewCrowd,
   type ObstacleView,
 } from './crowd.js';
 import { PerfMeter } from './perf.js';
@@ -89,6 +90,7 @@ export interface WorldStats {
 
 /** Mob traces refreshed per planning tick, so a large crowd spreads over ticks. */
 const TRACES_PER_TICK = 12;
+const CROWD_REBUILD_DEBOUNCE_MS = 150;
 
 const MOB_SPEED_MIN = 70; // px/s
 const MOB_SPEED_MAX = 160; // px/s
@@ -170,6 +172,8 @@ export class World {
   private crowdSettings: CrowdSettings = DEFAULT_CROWD_SETTINGS;
   private planVersion = -1;
   private crowdAccumulator = 0;
+  private crowdRebuildDueMs: number | null = null;
+  private readonly agentPosition: Vec2 = { x: 0, y: 0 };
   private obstacleViews: ObstacleView[] = [];
   /** Merged flow cells of the routes in use, rebuilt on demand for the overlay. */
   private readonly flowOverlay: Map<SectorId, Uint8Array> = new Map();
@@ -281,8 +285,10 @@ export class World {
     if (!this.grid || !this.crowdParts) {
       return;
     }
-    if (needsNewCrowd(prev, next)) {
+    if (switchNeedsNewCrowd(prev, next)) {
       this.rebuildCrowd();
+    } else if (needsNewCrowd(prev, next) || this.crowdRebuildDueMs !== null) {
+      this.crowdRebuildDueMs = this.elapsedMs + CROWD_REBUILD_DEBOUNCE_MS;
     } else {
       applyCrowdSettings(this.crowdParts, next);
     }
@@ -1189,6 +1195,9 @@ export class World {
   step(dtMs: number, nowMs: number): void {
     const dt = this.paused ? 0 : (Math.min(dtMs, 50) / 1000) * this.timeScale;
     this.elapsedMs += dtMs;
+    if (this.crowdRebuildDueMs !== null && this.elapsedMs >= this.crowdRebuildDueMs) {
+      this.rebuildCrowd();
+    }
 
     this.perf.begin('Obstacles');
     this.moveObstacles(dt);
@@ -1747,7 +1756,7 @@ export class World {
     while (this.crowdAccumulator >= CROWD_TIMESTEP) {
       this.crowdAccumulator -= CROWD_TIMESTEP;
       for (const mob of this.mobs) {
-        crowd.setMaxSpeed(mob.agent, this.agentSpeed(mob));
+        crowd.setMaxSpeed(mob.agent, this.agentSpeed(crowd, mob));
       }
       crowd.step();
       for (const mob of this.mobs) {
@@ -1766,8 +1775,9 @@ export class World {
     this.refreshRoutes();
   }
 
-  private agentSpeed(mob: Mob): number {
-    const cell = this.cellAt(mob.x, mob.y);
+  private agentSpeed(crowd: CrowdSimulation, mob: Mob): number {
+    const position = crowd.getPosition(mob.agent, this.agentPosition);
+    const cell = this.cellAt(position.x * CELL_SIZE, position.y * CELL_SIZE);
     const cost = cell ? this.terrain[cell.ne + cell.se * this.cols]! : COST_MIN;
     return (mob.speed * terrainSpeedFactor(cost)) / CELL_SIZE;
   }
@@ -1806,27 +1816,32 @@ export class World {
     }
   }
 
-  private addAgent(mob: Mob, velocity?: Vec2): void {
+  private addAgent(mob: Mob, velocity?: Vec2, arrived = false): void {
     if (!this.crowd) {
       mob.agent = -1;
       return;
     }
+    const goal = this.goalFor(mob);
     mob.agent = this.crowd.addAgent({
       position: { x: mob.x / CELL_SIZE, y: mob.y / CELL_SIZE },
       radius: MOB_RADIUS / CELL_SIZE,
       maxSpeed: mob.speed / CELL_SIZE,
       group: Math.max(0, mob.group),
       ...(velocity ? { velocity } : {}),
+      ...(goal ? { goal: { ne: goal.ne, se: goal.se }, arrived } : {}),
     });
-    this.sendToTarget(mob);
     this.planVersion = -1;
   }
 
   private rebuildCrowd(): void {
     const velocities = new Map<Mob, Vec2>();
+    const arrivedMobs = new Set<Mob>();
     for (const mob of this.mobs) {
       if (this.crowd && mob.agent >= 0) {
         velocities.set(mob, this.crowd.getVelocity(mob.agent));
+        if (this.crowd.getState(mob.agent) === 'ARRIVED') {
+          arrivedMobs.add(mob);
+        }
       }
     }
     this.disposeCrowd();
@@ -1838,7 +1853,7 @@ export class World {
     for (const mob of this.mobs) {
       mob.route = null;
       mob.traceVersion = -1;
-      this.addAgent(mob, velocities.get(mob));
+      this.addAgent(mob, velocities.get(mob), arrivedMobs.has(mob));
     }
   }
 
@@ -1848,6 +1863,7 @@ export class World {
     this.guidance = null;
     this.crowdParts = null;
     this.crowdAccumulator = 0;
+    this.crowdRebuildDueMs = null;
     for (const mob of this.mobs) {
       mob.agent = -1;
       mob.route = null;

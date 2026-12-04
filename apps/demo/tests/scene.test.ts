@@ -1,3 +1,4 @@
+import { CrowdSimulation } from '@leptoquark1/openage-pfadfinder-crowd';
 import { describe, expect, it, vi } from 'vitest';
 import { CrowdScene, GROUP_RANGES, RESTART_DEBOUNCE_MS } from '../src/world/scene.js';
 import { CELL_SIZE } from '../src/world/world.js';
@@ -209,6 +210,28 @@ describe('CrowdScene', () => {
     run(s, 1, undefined, 6000);
     expect(s.getSimTime()).toBeGreaterThan(0.1);
     expect(s.getGroups().some(g => g.id === id)).toBe(false);
+  });
+
+  it('keeps the arrivals when a slider rebuilds the crowd, once the changes pause', { timeout: 60_000 }, () => {
+    const s = scene();
+    s.setSpeed(4);
+    s.start();
+    const arrivedPerGroup = () => s.getGroups().map(g => g.arrived);
+    run(s, 6000, () => arrivedPerGroup().some(arrived => arrived >= 5));
+    const before = arrivedPerGroup();
+    expect(before.some(arrived => arrived >= 5)).toBe(true);
+    const dispose = vi.spyOn(CrowdSimulation.prototype, 'dispose');
+    for (const neighborRadius of [3, 3.5, 5]) {
+      s.setCrowdSettings({ neighborRadius });
+      run(s, 2);
+    }
+    expect(dispose).not.toHaveBeenCalled();
+    run(s, 12, () => dispose.mock.calls.length > 0);
+    expect(dispose).toHaveBeenCalledTimes(1);
+    for (const [group, arrived] of arrivedPerGroup().entries()) {
+      expect(arrived).toBeGreaterThanOrEqual(before[group]!);
+    }
+    dispose.mockRestore();
   });
 
   it('changes a goal during the run at once', () => {
