@@ -1,5 +1,6 @@
 import type { CrowdContext, NeighborList } from '../context.js';
 import { nonNegative, positive } from '../options.js';
+import { nativeMath } from '../strict-math.js';
 import type { Vec2 } from '../vec2.js';
 import type { SteeringForce } from './types.js';
 
@@ -81,6 +82,7 @@ export class PowerLawAvoidance implements SteeringForce {
         vxi - agents.vx(j),
         vyi - agents.vy(j),
         ri + agents.radius(j),
+        ctx.math.exp,
       );
       if (f) {
         fx += f.x;
@@ -99,7 +101,14 @@ export class PowerLawAvoidance implements SteeringForce {
   private readonly scratch: Vec2 = { x: 0, y: 0 };
 
   /** Force on agent i from one neighbor, or null when there is none. Reuses one vector. */
-  pairForce(x: number, y: number, vx: number, vy: number, r: number): Vec2 | null {
+  pairForce(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    r: number,
+    exp: (x: number) => number = nativeMath.exp,
+  ): Vec2 | null {
     const c = x * x + y * y - r * r;
     if (c < 0) {
       return null;
@@ -119,7 +128,7 @@ export class PowerLawAvoidance implements SteeringForce {
       return null;
     }
     const t = Math.max(tau, this.tauMin);
-    const mag = ((this.k * Math.exp(-t / this.tau0)) / (a * t * t)) * (2 / t + 1 / this.tau0);
+    const mag = ((this.k * exp(-t / this.tau0)) / (a * t * t)) * (2 / t + 1 / this.tau0);
     this.scratch.x = -mag * (vx - (a * x - b * vx) / sd);
     this.scratch.y = -mag * (vy - (a * y - b * vy) / sd);
     return this.scratch;

@@ -1,6 +1,7 @@
 import type { CrowdContext, NeighborList } from '../context.js';
 import { nonNegative, positive } from '../options.js';
 import type { Vec2 } from '../vec2.js';
+import { strictCos } from '../strict-math.js';
 import { timeToCollision } from './ttc.js';
 import type { PreferredVelocityModifier } from './types.js';
 
@@ -63,7 +64,7 @@ export class SideRule implements PreferredVelocityModifier {
   };
   private side = 1;
   private strength = 1;
-  private cosAngle = Math.cos(Math.PI / 4);
+  private cosAngle = strictCos(Math.PI / 4);
   private horizon = 2;
   private inflate = 1.5;
   private lateral = 0.5;
@@ -91,7 +92,7 @@ export class SideRule implements PreferredVelocityModifier {
     nonNegative('overtakeBelow', next.overtakeBelow);
     this.side = next.side === 'right' ? 1 : -1;
     this.strength = next.strength;
-    this.cosAngle = Math.cos((next.angle * Math.PI) / 180);
+    this.cosAngle = strictCos((next.angle * Math.PI) / 180);
     this.horizon = next.horizon;
     this.inflate = next.inflate;
     this.lateral = next.lateral;

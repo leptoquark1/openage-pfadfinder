@@ -14,6 +14,7 @@ import { SideRule } from './steering/side-rule.js';
 import type { PreferredVelocityModifier, SteeringForce } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
 import { positive } from './options.js';
+import { nativeMath, strictMath } from './strict-math.js';
 import type { Vec2 } from './vec2.js';
 
 export interface CrowdOptions {
@@ -58,6 +59,7 @@ export interface CrowdOptions {
   readonly stuckDistance?: number;
   /** ... within this time (seconds). Default 2. */
   readonly stuckTime?: number;
+  readonly math?: 'native' | 'strict';
 }
 
 /**
@@ -70,9 +72,9 @@ export interface CrowdOptions {
  * acceleration clamp → velocity and speed clamp. Then all agents move
  * against the walls, overlaps are resolved and states updated.
  *
- * Deterministic for identical inputs, timestep, call order and JavaScript
- * engine. Bit-identical lockstep across engines is not guaranteed
- * (`Math.exp`, `Math.cos` are not correctly rounded everywhere).
+ * Deterministic for identical inputs, timestep and call order. With
+ * `math: 'strict'` also bit-identical across JavaScript engines; with
+ * `'native'` only on the same engine.
  *
  * Lengths are in cells, times in seconds; cell (ne, se) covers
  * `[ne, ne + 1) × [se, se + 1)`.
@@ -121,6 +123,9 @@ export class CrowdSimulation {
     if (!(options.timestep > 0) || !Number.isFinite(options.timestep)) {
       throw new RangeError(`timestep must be a positive number, got ${options.timestep}`);
     }
+    if (options.math !== undefined && options.math !== 'native' && options.math !== 'strict') {
+      throw new RangeError(`math must be 'native' or 'strict', got ${options.math}`);
+    }
     this.timestep = options.timestep;
     this.grid = grid;
     this.nav = new GridNavigation(grid);
@@ -147,6 +152,7 @@ export class CrowdSimulation {
       neighbors: this.hash,
       navigation: this.nav,
       density: this.congestion?.field,
+      math: options.math === 'strict' ? strictMath : nativeMath,
     };
   }
 
@@ -323,7 +329,9 @@ export class CrowdSimulation {
     for (const j of this.hash.within(x, y, radius, this.found)) {
       if (j !== i) {
         ids.push(store.ids[j]!);
-        distances.push(Math.hypot(store.px[j]! - x, store.py[j]! - y));
+        const dx = store.px[j]! - x;
+        const dy = store.py[j]! - y;
+        distances.push(Math.sqrt(dx * dx + dy * dy));
       }
     }
     for (let k = 0; k < ids.length; k++) {

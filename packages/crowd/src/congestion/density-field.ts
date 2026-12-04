@@ -1,4 +1,5 @@
 import type { DensityFieldView } from '../context.js';
+import { strictExp } from '../strict-math.js';
 
 /** Densities below this count as zero and leave the active set. */
 const EPSILON = 1e-4;
@@ -33,12 +34,12 @@ export class DensityField implements DensityFieldView {
     this.obs = new Float64Array(width * height);
     this.inList = new Uint8Array(width * height);
     this.active = new Int32Array(64);
-    this.alpha = smoothingTime > 0 ? 1 - Math.exp(-dt / smoothingTime) : 1;
+    this.alpha = smoothingTime > 0 ? 1 - strictExp(-dt / smoothingTime) : 1;
   }
 
   /** Change the time constant `T` of the smoothing. */
   setSmoothing(dt: number, smoothingTime: number): void {
-    this.alpha = smoothingTime > 0 ? 1 - Math.exp(-dt / smoothingTime) : 1;
+    this.alpha = smoothingTime > 0 ? 1 - strictExp(-dt / smoothingTime) : 1;
   }
 
   at(ne: number, se: number): number {

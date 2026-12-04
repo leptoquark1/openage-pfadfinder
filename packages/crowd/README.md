@@ -79,6 +79,7 @@ The side rule acts on the *preferred* velocity, before avoidance, so avoidance a
 | `relaxationTime` (ξ) | 0.5 s | How fast the velocity follows the preferred one |
 | `arrivalRadius` / `arrivalChainGap` | 0.5 / 0.2 | Arrival at the goal / next to arrived agents (0: off) |
 | `stuckDistance` / `stuckTime` | 0.5 / 2 s | `STUCK` detection |
+| `math` | `'native'` | `'strict'`: bit-identical lockstep across JavaScript engines (see [Determinism](#determinism)) |
 | **`FlowRouteGuidance`** | | |
 | `maxPlansPerTick` | 8 | Route plans per tick (UNSAFE replans do not count) |
 | `lookahead` | 24 | Cells followed ahead along the flow; agents aim at the furthest one in straight sight. Transit-sector flow fields lead along the sector borders as a staircase, a long look-ahead cuts across it (1: cell by cell) |
@@ -124,7 +125,16 @@ A change in a sector no route passes does not reroute anything.
 
 ## Determinism
 
-Deterministic for identical inputs, timestep, call order and JavaScript engine: agents are processed in ascending id, neighbors by (distance, id), overlap pairs in a fixed order, nothing is random, and route planning tie-breaks by portal edge order. `stateHash()` hashes ids, positions, velocities and states for regression tests and replay checks. **Bit-identical lockstep across engines or platforms is not guaranteed**: `Math.exp` and `Math.cos` are not correctly rounded everywhere.
+Deterministic for identical inputs, timestep and call order: agents are processed in ascending id, neighbors by (distance, id), overlap pairs in a fixed order, nothing is random, and route planning tie-breaks by portal edge order. `stateHash()` hashes ids, positions, velocities and states for regression tests and replay checks.
+
+**Lockstep across engines.** ECMAScript defines `+ − × ÷` and `Math.sqrt` exactly, but leaves the accuracy of `Math.exp`, `Math.cos`, `Math.sin` and other transcendental functions to the engine. With `math: 'native'` (default) runs are therefore bit-identical only on the same engine. With `math: 'strict'` every built-in strategy computes these functions from exact operations (`strictExp`, `strictCos`, `strictSin`), so V8, SpiderMonkey and JavaScriptCore produce the same `stateHash()`. The cost is within measurement noise (about 1 % with 10,000 agents).
+
+Custom strategies keep lockstep when they follow these rules:
+
+- Use `ctx.math` (or `strictMath`) instead of `Math.exp`, `Math.cos`, `Math.sin`, `Math.pow`, `Math.hypot` and similar functions; `Math.sqrt`, `Math.floor`, `Math.min` and `Math.max` are exact.
+- No `Math.random`, no clock, no locale: derive randomness from a seeded generator keyed by tick and agent id.
+- Never let the iteration order of a `Map` or `Set` decide a result; sort by agent id instead, and break ties by id.
+- Read agents only through the `CrowdContext` of the tick, never through state already changed in the same tick.
 
 ## Extending
 
@@ -165,7 +175,7 @@ new CrowdSimulation(pathfinder, 0, { timestep: 1 / 20, forces: [new PowerLawAvoi
 | `SteeringForce` | Adds an acceleration; reads the state at the start of the tick |
 | `CongestionModel` | `attach`, `observe`, `commit` (returns `stale` / `unsafe` sectors), optional `applyTerrain`, `dispose` |
 
-Extension points see a narrow, read-only `CrowdContext`: `agents` (by dense index, valid within one tick), `neighbors`, `navigation` (costs, passability, sectors), `density` and the tick. Providers that need the pathfinder take it in their constructor.
+Extension points see a narrow, read-only `CrowdContext`: `agents` (by dense index, valid within one tick), `neighbors`, `navigation` (costs, passability, sectors), `density`, `math` (the engine's or the strict functions, see [Determinism](#determinism)) and the tick. Providers that need the pathfinder take it in their constructor.
 
 A Continuum Crowds guidance (Treuille et al. 2006) would implement `GuidanceProvider` on the same `DensityField` and replace `FlowRouteGuidance` and `DensityCostModel` together; nothing outside the guidance touches flow fields.
 
