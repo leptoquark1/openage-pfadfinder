@@ -191,7 +191,7 @@ export function runCorridorScenario(
   for (let t = 0; t < ticks; t++) {
     sim.step();
     for (const id of ids) {
-      if (sim.getState(id) === 'ARRIVED') {
+      if (sim.hasArrived(id)) {
         const p = sim.getPosition(id);
         sim.setGoal(id, { ne: p.x < 16 ? 29 : 2, se: Math.floor(p.y) });
       }

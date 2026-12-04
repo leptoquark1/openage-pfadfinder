@@ -1,4 +1,4 @@
-export const SNAPSHOT_FORMAT_VERSION = 3;
+export const SNAPSHOT_FORMAT_VERSION = 4;
 const SNAPSHOT_MAGIC = 0x43525744;
 
 export class SnapshotWriter {

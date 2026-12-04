@@ -36,6 +36,9 @@ export interface AgentView {
   targetY(i: number): number;
   /** True while the target assigner has yet to choose the target (until the next `step()` or `plan()`). */
   targetPending(i: number): boolean;
+  /** Where the agent stood when it last turned `ARRIVED` or `IDLE`; arrival behaviors return it there. */
+  homeX(i: number): number;
+  homeY(i: number): number;
 }
 
 /**

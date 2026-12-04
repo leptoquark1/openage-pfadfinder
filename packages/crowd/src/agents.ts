@@ -8,6 +8,7 @@ const STATES: readonly AgentState[] = [
   AgentState.ARRIVED,
   AgentState.UNREACHABLE,
   AgentState.STUCK,
+  AgentState.YIELDING,
 ];
 const STATE_CODE: Readonly<Record<AgentState, number>> = {
   IDLE: 0,
@@ -15,6 +16,7 @@ const STATE_CODE: Readonly<Record<AgentState, number>> = {
   ARRIVED: 2,
   UNREACHABLE: 3,
   STUCK: 4,
+  YIELDING: 5,
 };
 
 /** Numeric code of a state, as stored in `AgentStore.stateCode`. */
@@ -53,6 +55,9 @@ export class AgentStore implements AgentView {
   tgtY = new Float64Array(16);
   /** 1 while the target assigner has yet to choose the target. */
   tgtPending = new Uint8Array(16);
+  /** Where the agent stood when it last turned `ARRIVED` or `IDLE`. */
+  homeXs = new Float64Array(16);
+  homeYs = new Float64Array(16);
 
   private readonly indexById = new Map<AgentId, number>();
   private dead = 0;
@@ -84,6 +89,8 @@ export class AgentStore implements AgentView {
     this.tgtX[i] = x;
     this.tgtY[i] = y;
     this.tgtPending[i] = 0;
+    this.homeXs[i] = x;
+    this.homeYs[i] = y;
     this.indexById.set(id, i);
     this.maxRadius = Math.max(this.maxRadius, radius);
     return id;
@@ -132,6 +139,8 @@ export class AgentStore implements AgentView {
         this.tgtX[w] = this.tgtX[r]!;
         this.tgtY[w] = this.tgtY[r]!;
         this.tgtPending[w] = this.tgtPending[r]!;
+        this.homeXs[w] = this.homeXs[r]!;
+        this.homeYs[w] = this.homeYs[r]!;
         this.indexById.set(this.ids[w]!, w);
       }
       w++;
@@ -219,6 +228,20 @@ export class AgentStore implements AgentView {
     return this.tgtPending[i] === 1;
   }
 
+  homeX(i: number): number {
+    return this.homeXs[i]!;
+  }
+
+  homeY(i: number): number {
+    return this.homeYs[i]!;
+  }
+
+  /** Make the agent's current position its home. */
+  settle(i: number): void {
+    this.homeXs[i] = this.px[i]!;
+    this.homeYs[i] = this.py[i]!;
+  }
+
   saveState(writer: SnapshotWriter): void {
     this.compact();
     const n = this.count;
@@ -238,6 +261,8 @@ export class AgentStore implements AgentView {
     writer.numbers(this.tgtX.subarray(0, n));
     writer.numbers(this.tgtY.subarray(0, n));
     writer.byteArray(this.tgtPending.subarray(0, n));
+    writer.numbers(this.homeXs.subarray(0, n));
+    writer.numbers(this.homeYs.subarray(0, n));
   }
 
   loadState(reader: SnapshotReader): void {
@@ -262,6 +287,8 @@ export class AgentStore implements AgentView {
     this.tgtX.set(readExactly(reader.numbers(), n));
     this.tgtY.set(readExactly(reader.numbers(), n));
     this.tgtPending.set(readExactly(reader.byteArray(), n));
+    this.homeXs.set(readExactly(reader.numbers(), n));
+    this.homeYs.set(readExactly(reader.numbers(), n));
     this.alive.fill(1, 0, n);
     for (let i = 0; i < n; i++) {
       this.indexById.set(this.ids[i]!, i);
@@ -304,6 +331,8 @@ export class AgentStore implements AgentView {
     this.tgtX = f64(this.tgtX);
     this.tgtY = f64(this.tgtY);
     this.tgtPending = u8(this.tgtPending);
+    this.homeXs = f64(this.homeXs);
+    this.homeYs = f64(this.homeYs);
   }
 }
 

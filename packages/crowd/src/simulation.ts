@@ -12,6 +12,8 @@ import { NeighborBuffer, SpatialHash } from './spatial-hash.js';
 import { SideRule } from './steering/side-rule.js';
 import { SocialForceSolver } from './solvers/social-force.js';
 import type { VelocitySolver } from './solvers/types.js';
+import { HoldPosition } from './arrival/hold-position.js';
+import type { ArrivalAction, ArrivalBehavior } from './arrival/types.js';
 import { CellCenterTargets } from './targets/cell-center.js';
 import type { TargetAssigner, TargetRequest } from './targets/types.js';
 import type { PreferredVelocityModifier } from './steering/types.js';
@@ -32,6 +34,8 @@ export interface CrowdOptions {
   readonly solver?: VelocitySolver;
   /** Chooses the point within the goal each agent heads for; default `new CellCenterTargets()`. */
   readonly targets?: TargetAssigner;
+  /** Preferred velocity of agents at rest (`ARRIVED`, `IDLE`, `YIELDING`); default `new HoldPosition()`. */
+  readonly arrival?: ArrivalBehavior;
   /** Positional overlap resolution; default `new OverlapResolver()`, `null` to turn it off. */
   readonly overlap?: OverlapResolver | null;
   /** Congestion feedback into the costs; off by default, e.g. `new DensityCostModel()`. */
@@ -92,6 +96,7 @@ export class CrowdSimulation {
   private readonly modifiers: readonly PreferredVelocityModifier[];
   private readonly solver: VelocitySolver;
   private readonly targets: TargetAssigner;
+  private readonly arrival: ArrivalBehavior;
   private readonly overlap: OverlapResolver | null;
   private readonly congestion: CongestionModel | null;
   private readonly neighborRadius: number;
@@ -142,6 +147,7 @@ export class CrowdSimulation {
     this.modifiers = options.preferredModifiers ?? [new SideRule()];
     this.solver = options.solver ?? new SocialForceSolver();
     this.targets = options.targets ?? new CellCenterTargets();
+    this.arrival = options.arrival ?? new HoldPosition();
     this.overlap = options.overlap === undefined ? new OverlapResolver() : options.overlap;
     this.congestion = options.congestion ?? null;
     this.neighborRadius = neighborRadius;
@@ -281,6 +287,7 @@ export class CrowdSimulation {
     if (!goal) {
       store.goalSet[i] = 0;
       store.stateCode[i] = stateCode(AgentState.IDLE);
+      store.settle(i);
       return;
     }
     store.goalSet[i] = 1;
@@ -327,6 +334,7 @@ export class CrowdSimulation {
     this.store.refX[i] = this.pos.x;
     this.store.refY[i] = this.pos.y;
     this.store.stall[i] = 0;
+    this.store.settle(i);
     this.hashDirty = true;
   }
 
@@ -348,6 +356,21 @@ export class CrowdSimulation {
 
   getState(id: AgentId): AgentState {
     return this.store.state(this.indexOf(id));
+  }
+
+  /** True when the agent reached its goal: `ARRIVED`, or `YIELDING` with a goal. */
+  hasArrived(id: AgentId): boolean {
+    const i = this.indexOf(id);
+    const state = this.store.state(i);
+    return state === AgentState.ARRIVED || (state === AgentState.YIELDING && this.store.goalSet[i] === 1);
+  }
+
+  /** Where an agent returns to after stepping aside: a copy, into `out` when given. */
+  getHome(id: AgentId, out: Vec2 = { x: 0, y: 0 }): Vec2 {
+    const i = this.indexOf(id);
+    out.x = this.store.homeXs[i]!;
+    out.y = this.store.homeYs[i]!;
+    return out;
   }
 
   hasAgent(id: AgentId): boolean {
@@ -486,10 +509,9 @@ export class CrowdSimulation {
     this.ensureHash();
     this.assignPendingTargets();
     this.guidance.prepare(this.ctx);
-    const arrived = stateCode(AgentState.ARRIVED);
     const unreachable = stateCode(AgentState.UNREACHABLE);
     for (let i = 0; i < store.count; i++) {
-      if (!store.goalSet[i] || store.stateCode[i] === arrived) {
+      if (!this.isGuided(i)) {
         continue;
       }
       const status = this.guidance.preferredVelocity(this.ctx, i, this.pref);
@@ -521,22 +543,23 @@ export class CrowdSimulation {
       this.guidance.invalidate(unsafe, Invalidation.UNSAFE);
     }
     this.guidance.prepare(this.ctx);
-    for (const component of [...this.modifiers, this.solver]) {
+    for (const component of [...this.modifiers, this.solver, this.arrival]) {
       component.prepare?.(this.ctx);
     }
 
-    const arrivedCode = stateCode(AgentState.ARRIVED);
     for (let i = 0; i < n; i++) {
       const neighbors = this.hash.nearest(i, this.neighborRadius, this.maxNeighbors, this.neighbors);
       const pref = this.pref;
       pref.x = 0;
       pref.y = 0;
-      let status: number = STATUS_NONE;
-      if (store.goalSet[i] && store.stateCode[i] !== arrivedCode) {
+      let status: number;
+      if (this.isGuided(i)) {
         status =
           this.guidance.preferredVelocity(this.ctx, i, pref) === GuidanceStatus.UNREACHABLE
             ? STATUS_UNREACHABLE
             : STATUS_OK;
+      } else {
+        status = ARRIVAL_STATUS[this.arrival.preferredVelocity(this.ctx, i, neighbors, pref)];
       }
       for (const modifier of this.modifiers) {
         modifier.apply(this.ctx, i, neighbors, pref);
@@ -663,6 +686,7 @@ export class CrowdSimulation {
       preferredModifiers: this.modifiers.map(componentFingerprint),
       solver: componentFingerprint(this.solver),
       targets: componentFingerprint(this.targets),
+      arrival: componentFingerprint(this.arrival),
       overlap: componentFingerprint(this.overlap),
       congestion: componentFingerprint(this.congestion),
     });
@@ -722,15 +746,17 @@ export class CrowdSimulation {
     this.hash.build(this.store);
   }
 
+  /** True when the guidance steers the agent: it has a goal and is not at rest there. */
+  private isGuided(i: number): boolean {
+    const state = this.store.stateCode[i];
+    return this.store.goalSet[i] === 1 && state !== ARRIVED_CODE && state !== YIELDING_CODE;
+  }
+
   private updateStates(dt: number): void {
     const store = this.store;
-    const arrived = stateCode(AgentState.ARRIVED);
     for (let i = 0; i < store.count; i++) {
-      if (!store.goalSet[i]) {
-        store.stateCode[i] = stateCode(AgentState.IDLE);
-        continue;
-      }
-      if (store.stateCode[i] === arrived) {
+      if (!this.isGuided(i)) {
+        this.updateRestingState(i, store.goalSet[i] ? ARRIVED_CODE : IDLE_CODE);
         continue;
       }
       const x = store.px[i]!;
@@ -738,7 +764,8 @@ export class CrowdSimulation {
       const gx = store.tgtX[i]! - x;
       const gy = store.tgtY[i]! - y;
       if (gx * gx + gy * gy <= this.arrivalRadius * this.arrivalRadius || this.touchesArrived(i)) {
-        store.stateCode[i] = arrived;
+        store.stateCode[i] = ARRIVED_CODE;
+        store.settle(i);
         continue;
       }
       if (this.status[i] === STATUS_UNREACHABLE) {
@@ -762,13 +789,26 @@ export class CrowdSimulation {
     }
   }
 
-  /** True when agent i's body is within the chain gap of an arrived agent with its group and goal. */
+  /** State of an agent at rest after the arrival behavior's action: `rest` (`ARRIVED` or `IDLE`) or `YIELDING`. */
+  private updateRestingState(i: number, rest: number): void {
+    const store = this.store;
+    const action = this.status[i];
+    if (action === STATUS_YIELD) {
+      store.stateCode[i] = YIELDING_CODE;
+      return;
+    }
+    if (action === STATUS_SETTLE) {
+      store.settle(i);
+    }
+    store.stateCode[i] = rest;
+  }
+
+  /** True when agent i's body is within the chain gap of an agent of its group resting at the same goal. */
   private touchesArrived(i: number): boolean {
     if (this.chainGap <= 0) {
       return false;
     }
     const store = this.store;
-    const arrived = stateCode(AgentState.ARRIVED);
     const ri = store.rad[i]!;
     const reach = ri + store.maxRadius + this.chainGap;
     const n = this.hash.gather(store.px[i]!, store.py[i]!, reach);
@@ -777,7 +817,7 @@ export class CrowdSimulation {
       const j = cand[c]!;
       if (
         j === i ||
-        store.stateCode[j] !== arrived ||
+        (store.stateCode[j] !== ARRIVED_CODE && store.stateCode[j] !== YIELDING_CODE) ||
         store.grp[j] !== store.grp[i] ||
         store.goalX[j] !== store.goalX[i] ||
         store.goalY[j] !== store.goalY[i]
@@ -796,7 +836,7 @@ export class CrowdSimulation {
 
   /** The top-level lifecycle components, in the order they save their state. */
   private components(): readonly CrowdLifecycle[] {
-    return [this.targets, ...this.modifiers, this.solver];
+    return [this.targets, ...this.modifiers, this.solver, this.arrival];
   }
 
   private releaseComponents(agent: AgentId): void {
@@ -853,9 +893,19 @@ interface MutableContext extends CrowdContext {
   neighbors: NeighborQuery;
 }
 
-const STATUS_NONE = 0;
 const STATUS_OK = 1;
 const STATUS_UNREACHABLE = 2;
+const STATUS_HOLD = 3;
+const STATUS_YIELD = 4;
+const STATUS_SETTLE = 5;
+const ARRIVAL_STATUS: Readonly<Record<ArrivalAction, number>> = {
+  hold: STATUS_HOLD,
+  yield: STATUS_YIELD,
+  settle: STATUS_SETTLE,
+};
+const IDLE_CODE = stateCode(AgentState.IDLE);
+const ARRIVED_CODE = stateCode(AgentState.ARRIVED);
+const YIELDING_CODE = stateCode(AgentState.YIELDING);
 
 const FLOAT64_BITS = new DataView(new ArrayBuffer(8));
 

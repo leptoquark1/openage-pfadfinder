@@ -13,6 +13,9 @@ export type AgentId = number;
  * - `UNREACHABLE`: the guidance has no route to the goal.
  * - `STUCK`: has a route, but made too little progress over the last window
  *   (held back by other agents or walls); it keeps trying.
+ * - `YIELDING`: arrived or idle, but stepping aside for another agent or
+ *   returning to its home position (see `ArrivalBehavior`). Use
+ *   `CrowdSimulation.hasArrived()` to ask whether an agent reached its goal.
  */
 export const AgentState = {
   IDLE: 'IDLE',
@@ -20,6 +23,7 @@ export const AgentState = {
   ARRIVED: 'ARRIVED',
   UNREACHABLE: 'UNREACHABLE',
   STUCK: 'STUCK',
+  YIELDING: 'YIELDING',
 } as const;
 export type AgentState = (typeof AgentState)[keyof typeof AgentState];
 
