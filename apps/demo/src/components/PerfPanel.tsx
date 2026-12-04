@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { COLORS } from '../theme.js';
+import type { DeterminismReport } from '../world/determinism-check.js';
 import { EMPTY_SNAPSHOT, type PerfEntry, type PerfSnapshot } from '../world/perf.js';
 import type { World } from '../world/world.js';
 import { CollapseHeader } from './CollapseHeader.js';
@@ -64,10 +65,14 @@ export function PerfPanel({ world }: PerfPanelProps) {
 
 function PerfContent({ world }: PerfPanelProps) {
   const [snapshot, setSnapshot] = useState<PerfSnapshot>(EMPTY_SNAPSHOT);
+  const [determinism, setDeterminism] = useState<DeterminismReport | null>(() => world.getDeterminismReport());
 
   useEffect(() => {
     const perf = world.getPerf();
-    const id = setInterval(() => setSnapshot(perf.snapshot()), REFRESH_MS);
+    const id = setInterval(() => {
+      setSnapshot(perf.snapshot());
+      setDeterminism(world.getDeterminismReport());
+    }, REFRESH_MS);
     return () => clearInterval(id);
   }, [world]);
 
@@ -105,6 +110,44 @@ function PerfContent({ world }: PerfPanelProps) {
           </div>
         ))}
       </div>
+
+      <DeterminismCheckRow
+        report={determinism}
+        onStart={() => {
+          world.startDeterminismCheck();
+          setDeterminism(world.getDeterminismReport());
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Runs a shadow crowd restored from a snapshot next to the real one; both
+ * the differing agents and the largest position deviation must stay 0.
+ */
+function DeterminismCheckRow({ report, onStart }: { report: DeterminismReport | null; onStart: () => void }) {
+  const clean = report !== null && report.differingAgents === 0 && report.maxDeviation === 0;
+  return (
+    <div className="mt-2 flex flex-col gap-1 border-t border-border pt-1.5">
+      <button
+        type="button"
+        disabled={report?.status === 'running'}
+        onClick={onStart}
+        className="rounded-md border border-border px-1 py-1 text-[11px] text-muted hover:text-fg disabled:opacity-50"
+      >
+        Determinism check
+      </button>
+      {report && (
+        <div className="flex flex-col text-[10px]" style={{ color: clean ? COLORS.perfGood : COLORS.perfBad }}>
+          <span>
+            {report.status === 'ended' ? 'ended by a rebuild' : report.status} · tick {report.ticks}/{report.totalTicks}
+          </span>
+          <span>
+            differing agents {report.differingAgents} · max deviation {report.maxDeviation} cells
+          </span>
+        </div>
+      )}
     </div>
   );
 }

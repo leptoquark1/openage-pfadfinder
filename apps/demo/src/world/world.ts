@@ -23,14 +23,15 @@ import {
   CROWD_TIMESTEP,
   type Crowd,
   type CrowdSettings,
-  clampCrowdSettings,
+  type CrowdSettingsPatch,
   createCrowd,
   DEFAULT_CROWD_SETTINGS,
   MAX_CROWD_STEPS,
   needsNewCrowd,
-  switchNeedsNewCrowd,
+  patchCrowdSettings,
   type ObstacleView,
 } from './crowd.js';
+import { DeterminismCheck, type DeterminismReport } from './determinism-check.js';
 import { PerfMeter } from './perf.js';
 import { type TerrainId, terrainById } from './terrain.js';
 
@@ -93,7 +94,9 @@ export interface WorldStats {
 
 /** Mob traces refreshed per planning tick, so a large crowd spreads over ticks. */
 const TRACES_PER_TICK = 12;
-const CROWD_REBUILD_DEBOUNCE_MS = 150;
+
+/** Ticks a determinism check runs: ten seconds of the crowd, since it doubles the simulation cost. */
+const DETERMINISM_CHECK_TICKS = 600;
 
 const MOB_SPEED_MIN = 70; // px/s
 const MOB_SPEED_MAX = 160; // px/s
@@ -189,6 +192,8 @@ export class World {
 
   /** The mobs as a crowd on the current grid; rebuilt with the grid, null before the first build. */
   private crowd: CrowdSimulation | null = null;
+  private determinismCheck: DeterminismCheck | null = null;
+  private lastDeterminismReport: DeterminismReport | null = null;
   /** The crowd's guidance: it knows the route every agent follows. */
   private guidance: FlowRouteGuidance | PathGuidance | null = null;
   /** The crowd's strategy instances, changed live by `setCrowdSettings()`. */
@@ -198,10 +203,8 @@ export class World {
   private planVersion = -1;
   /** Frame time not yet turned into fixed crowd steps (seconds). */
   private crowdAccumulator = 0;
-  /** `elapsedMs` at which changed settings build a new crowd, null for none. */
-  private crowdRebuildDueMs: number | null = null;
   private readonly agentPosition: Vec2 = { x: 0, y: 0 };
-  /** Moving obstacles in cells, as the crowd's obstacle force reads them. */
+  /** Moving obstacles in cells, as the crowd's obstacle modifier reads them. */
   private obstacleViews: ObstacleView[] = [];
   /** Merged flow cells of the routes in use, rebuilt on demand for the overlay. */
   private readonly flowOverlay: Map<SectorId, Uint8Array> = new Map();
@@ -302,33 +305,74 @@ export class World {
     return this.perf;
   }
 
-  /** How the crowd behaves: side rule, guidance, avoidance, planning, congestion. */
+  /** The running crowd simulation and its strategy instances, null before the first grid. */
+  getCrowdParts(): Crowd | null {
+    return this.crowdParts;
+  }
+
+  /** How the crowd behaves: one implementation per axis and the options of every implementation. */
   getCrowdSettings(): CrowdSettings {
     return this.crowdSettings;
   }
 
   /**
-   * Change crowd settings; numbers are clamped into their slider ranges.
-   * Strengths, distances and intervals change the running strategies live.
-   * Turning the side rule on or off, another guidance, congestion on or off
-   * or changed simulation values build a new crowd, the values once the slider paused for
-   * `CROWD_REBUILD_DEBOUNCE_MS`; the mobs keep their positions, velocities and arrivals.
-   * Turning congestion off restores the costs.
+   * Change crowd settings; numbers are clamped into their ranges. Options
+   * change the running instances live. Another implementation on an axis,
+   * the side rule on or off, congestion on or off or another math mode
+   * build a new crowd; the mobs keep their positions, velocities and
+   * arrivals. Turning congestion off restores the costs.
    */
-  setCrowdSettings(settings: Partial<CrowdSettings>): void {
+  setCrowdSettings(patch: CrowdSettingsPatch): void {
     const prev = this.crowdSettings;
-    const next = clampCrowdSettings({ ...prev, ...settings });
+    const next = patchCrowdSettings(prev, patch);
     this.crowdSettings = next;
     if (!this.grid || !this.crowdParts) {
       return;
     }
-    if (switchNeedsNewCrowd(prev, next)) {
+    if (needsNewCrowd(prev, next)) {
       this.rebuildCrowd();
-    } else if (needsNewCrowd(prev, next) || this.crowdRebuildDueMs !== null) {
-      this.crowdRebuildDueMs = this.elapsedMs + CROWD_REBUILD_DEBOUNCE_MS;
     } else {
       applyCrowdSettings(this.crowdParts, next);
+      if (this.determinismCheck) {
+        applyCrowdSettings(this.determinismCheck.shadow, next);
+      }
     }
+  }
+
+  /**
+   * Restore a snapshot of the crowd into a shadow crowd on a pathfinder of
+   * its own and run both side by side for `ticks`, with the same inputs;
+   * `getDeterminismReport()` tells how far they drifted apart. A grid or
+   * crowd rebuild ends the check. False without a crowd.
+   */
+  startDeterminismCheck(ticks = DETERMINISM_CHECK_TICKS): boolean {
+    if (!this.grid || !this.crowdParts) {
+      return false;
+    }
+    this.stopDeterminismCheck();
+    const pathfinder = new Pathfinder();
+    const grid = buildGrid(this.dynamicCost.slice(), { width: this.cols, height: this.rows }, SECTOR_SIZE);
+    pathfinder.addGrid(grid);
+    const snapshot = this.crowdParts.simulation.snapshot();
+    const shadow = createCrowd(pathfinder, grid.getId(), this.crowdSettings, () => this.obstacleViews, snapshot);
+    this.determinismCheck = new DeterminismCheck(this.crowdParts.simulation, shadow, ticks);
+    this.crowd = this.determinismCheck.crowd;
+    return true;
+  }
+
+  /** The running determinism check, else the last one, null before the first. */
+  getDeterminismReport(): DeterminismReport | null {
+    return this.determinismCheck?.report() ?? this.lastDeterminismReport;
+  }
+
+  private stopDeterminismCheck(): void {
+    if (!this.determinismCheck) {
+      return;
+    }
+    this.determinismCheck.stop();
+    this.lastDeterminismReport = this.determinismCheck.report();
+    this.determinismCheck = null;
+    this.crowd = this.crowdParts?.simulation ?? null;
   }
 
   getStats(): WorldStats {
@@ -1234,9 +1278,6 @@ export class World {
   step(dtMs: number, nowMs: number): void {
     const dt = this.paused ? 0 : (Math.min(dtMs, 50) / 1000) * this.timeScale;
     this.elapsedMs += dtMs;
-    if (this.crowdRebuildDueMs !== null && this.elapsedMs >= this.crowdRebuildDueMs) {
-      this.rebuildCrowd();
-    }
 
     this.perf.begin('Obstacles');
     this.moveObstacles(dt);
@@ -1455,7 +1496,7 @@ export class World {
   }
 
   private plan(nowMs: number): void {
-    if (nowMs - this.lastPlanMs < this.crowdSettings.replanInterval) {
+    if (nowMs - this.lastPlanMs < this.crowdSettings.planningInterval) {
       return;
     }
     this.lastPlanMs = nowMs;
@@ -1723,7 +1764,8 @@ export class World {
     }
     const route = mob.route;
     if (!route) {
-      mob.trace = trace;
+      const approach = this.straightApproach(mob, start);
+      mob.trace = approach ? [start, approach] : trace;
       mob.blocked = mob.agent >= 0 && this.crowd?.getState(mob.agent) === 'UNREACHABLE';
       return;
     }
@@ -1808,6 +1850,7 @@ export class World {
         crowd.setMaxSpeed(mob.agent, this.agentSpeed(crowd, mob));
       }
       crowd.step();
+      this.determinismCheck?.afterStep();
       for (const mob of this.mobs) {
         if (crowd.hasArrived(mob.agent)) {
           this.onArrived(mob);
@@ -1822,6 +1865,22 @@ export class World {
       mob.y = p.y * CELL_SIZE;
     }
     this.refreshRoutes();
+    if (this.determinismCheck?.done) {
+      this.stopDeterminismCheck();
+    }
+  }
+
+  /**
+   * The cell of the agent's own target while it heads straight for it
+   * without a route, as on the final approach to a slot; null otherwise.
+   */
+  private straightApproach(mob: Mob, start: Waypoint): Waypoint | null {
+    if (!this.crowd || mob.agent < 0 || this.crowd.getState(mob.agent) !== 'MOVING') {
+      return null;
+    }
+    const target = this.crowd.getTarget(mob.agent);
+    const cell = { ne: Math.floor(target.x), se: Math.floor(target.y) };
+    return cell.ne === start.ne && cell.se === start.se ? null : cell;
   }
 
   /** Top speed of a mob's agent in cells/s: its own speed, slowed by the terrain under the agent. */
@@ -1852,8 +1911,20 @@ export class World {
     return this.crowd !== null && mob.agent >= 0 && this.crowd.hasArrived(mob.agent);
   }
 
+  /** Target and home of a mob's agent in px; no target without a goal, null before the crowd exists. */
+  agentAnchors(mob: Mob): { readonly target: Vec2 | null; readonly home: Vec2 } | null {
+    const crowd = this.crowd;
+    if (!crowd || mob.agent < 0) {
+      return null;
+    }
+    const toPx = (p: Vec2) => ({ x: p.x * CELL_SIZE, y: p.y * CELL_SIZE });
+    const agents = crowd.agents;
+    const hasGoal = agents.hasGoal(agents.indexOf(mob.agent));
+    return { target: hasGoal ? toPx(crowd.getTarget(mob.agent)) : null, home: toPx(crowd.getHome(mob.agent)) };
+  }
+
   /** Crowd state of a mob's agent, null before the crowd exists. */
-  protected agentState(mob: Mob): string | null {
+  agentState(mob: Mob): string | null {
     return this.crowd && mob.agent >= 0 ? this.crowd.getState(mob.agent) : null;
   }
 
@@ -1925,12 +1996,12 @@ export class World {
 
   /** Drop the crowd; congestion surcharges are taken off the grid again. */
   private disposeCrowd(): void {
+    this.stopDeterminismCheck();
     this.crowd?.dispose();
     this.crowd = null;
     this.guidance = null;
     this.crowdParts = null;
     this.crowdAccumulator = 0;
-    this.crowdRebuildDueMs = null;
     for (const mob of this.mobs) {
       mob.agent = -1;
       mob.route = null;

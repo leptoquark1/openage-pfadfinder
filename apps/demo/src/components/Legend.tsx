@@ -12,6 +12,7 @@ const ACTIONS: { label: string; icon: LucideIcon }[] = [
 const ITEMS: { color: string; label: string; dashed?: boolean; collapse?: boolean }[] = [
   { color: COLORS.target, label: 'Target' },
   { color: COLORS.mob, label: 'Mob' },
+  { color: COLORS.yielding, label: 'Mob stepping aside' },
   { color: COLORS.obstacle, label: 'Obstacle' },
   { color: COLORS.obstacleMoving, label: 'Moving Obstacle' },
   { color: COLORS.obstacleMoving, label: 'Patrol Obstacle', dashed: true, collapse: true },

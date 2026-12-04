@@ -31,6 +31,7 @@ export const COLORS = {
   sector: '#242A30',
   target: '#F5A623',
   mob: '#4FD1C5',
+  yielding: '#A78BFA',
   obstacle: '#FB7185',
   obstacleMoving: '#FDBA74',
   flow: '#2A3138',
