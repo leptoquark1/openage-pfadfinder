@@ -1,6 +1,7 @@
 import { COST_IMPASSABLE, COST_MAX, type Grid, type Sector, type SectorId } from '@leptoquark1/openage-pfadfinder';
 import type { CrowdContext, DensityFieldView, NavigationView } from '../context.js';
 import { nonNegative, positive } from '../options.js';
+import { SnapshotError, type SnapshotReader, type SnapshotWriter } from '../snapshot.js';
 import { DensityField } from './density-field.js';
 import { type CongestionCommit, type CongestionModel, type CostChange, EMPTY_COMMIT } from './types.js';
 
@@ -278,6 +279,46 @@ export class DensityCostModel implements CongestionModel {
     }
     this.sectors.clear();
     this.density?.clear();
+  }
+
+  saveState(writer: SnapshotWriter): void {
+    this.density!.saveState(writer);
+    writer.number(this.sectors.size);
+    for (const [id, state] of this.sectors) {
+      writer.numbers([id, state.sector.getCostField().getVersion() - state.written, state.lastWriteTick]);
+      writer.byteArray(state.base);
+      writer.byteArray(state.surcharge);
+    }
+  }
+
+  loadState(reader: SnapshotReader): void {
+    this.density!.loadState(reader);
+    this.sectors.clear();
+    for (let n = reader.number(); n > 0; n--) {
+      const [id, versionOffset, lastWriteTick] = reader.numbers();
+      const sector = this.grid!.getSector(id!);
+      if (!sector) {
+        throw new SnapshotError(`no sector ${id} in the grid of the snapshot`);
+      }
+      const base = reader.byteArray();
+      const surcharge = reader.byteArray();
+      const costField = sector.getCostField();
+      const current = costField.getCosts();
+      if (base.length !== current.length || surcharge.length !== current.length) {
+        throw new SnapshotError(`sector ${id} differs in size from the snapshot`);
+      }
+      if (base.some((cost, c) => (cost === COST_IMPASSABLE) !== (current[c] === COST_IMPASSABLE))) {
+        throw new SnapshotError(`walls of sector ${id} differ from the snapshot`);
+      }
+      costField.setCosts(base.map((cost, c) => compose(cost, surcharge[c]!)));
+      this.sectors.set(id!, {
+        sector,
+        base,
+        surcharge,
+        written: costField.getVersion() - versionOffset!,
+        lastWriteTick: lastWriteTick!,
+      });
+    }
   }
 
   /** Re-base cells someone else changed; true when there were any. */

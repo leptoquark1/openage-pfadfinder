@@ -41,6 +41,7 @@ export { DensityField } from './congestion/density-field.js';
 // --- Helpers ---
 export { moveWithWalls, pushOut, resolveWalls } from './collision/walls.js';
 export { GridNavigation } from './navigation.js';
+export { SNAPSHOT_FORMAT_VERSION, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
 export { nativeMath, strictCos, strictExp, strictMath, strictSin } from './strict-math.js';
 export { timeToCollision } from './steering/ttc.js';
 export type { Vec2 } from './vec2.js';

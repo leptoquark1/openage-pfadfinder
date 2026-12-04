@@ -14,6 +14,7 @@ import { SideRule } from './steering/side-rule.js';
 import type { PreferredVelocityModifier, SteeringForce } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
 import { positive } from './options.js';
+import { optionsFingerprint, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
 import { nativeMath, strictMath } from './strict-math.js';
 import type { Vec2 } from './vec2.js';
 
@@ -475,6 +476,97 @@ export class CrowdSimulation {
     this.hash.build(store);
     this.hashDirty = false;
     this.updateStates(dt);
+  }
+
+  snapshot(): Uint8Array {
+    this.assertUsable();
+    const guidance = this.guidance;
+    const congestion = this.congestion;
+    if (!guidance.saveState || !guidance.loadState) {
+      throw new SnapshotError('the guidance cannot save its state');
+    }
+    if (congestion && (!congestion.saveState || !congestion.loadState)) {
+      throw new SnapshotError('the congestion model cannot save its state');
+    }
+    const writer = new SnapshotWriter();
+    writer.string(this.configurationFingerprint());
+    writer.numbers([this.nav.width, this.nav.height, this.nav.sectorSize]);
+    writer.number(this.tickCount);
+    writer.number(this.hashCellSize);
+    this.store.saveState(writer);
+    congestion?.saveState?.(writer);
+    writer.number(this.gridCostHash());
+    guidance.saveState(writer);
+    for (const component of [...this.modifiers, ...this.forces]) {
+      component.saveState?.(writer);
+    }
+    return writer.finish();
+  }
+
+  static restore(pathfinder: Pathfinder, gridId: GridId, options: CrowdOptions, snapshot: Uint8Array): CrowdSimulation {
+    const simulation = new CrowdSimulation(pathfinder, gridId, options);
+    simulation.loadSnapshot(snapshot);
+    return simulation;
+  }
+
+  private loadSnapshot(snapshot: Uint8Array): void {
+    const guidance = this.guidance;
+    const congestion = this.congestion;
+    if (!guidance.loadState) {
+      throw new SnapshotError('the guidance cannot load a state');
+    }
+    if (congestion && !congestion.loadState) {
+      throw new SnapshotError('the congestion model cannot load a state');
+    }
+    const reader = new SnapshotReader(snapshot);
+    reader.expect('configuration', this.configurationFingerprint(), reader.string());
+    const [width, height, sectorSize] = reader.numbers();
+    reader.expect('map width', this.nav.width, width!);
+    reader.expect('map height', this.nav.height, height!);
+    reader.expect('sector size', this.nav.sectorSize, sectorSize!);
+    this.tickCount = reader.number();
+    this.ctx.tick = this.tickCount;
+    this.hashCellSize = positive('hashCellSize', reader.number());
+    this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
+    this.ctx.neighbors = this.hash;
+    this.store.loadState(reader);
+    congestion?.loadState?.(reader);
+    reader.expect('terrain', this.gridCostHash(), reader.number());
+    guidance.loadState(reader);
+    for (const component of [...this.modifiers, ...this.forces]) {
+      component.loadState?.(reader);
+    }
+    reader.assertEnd();
+    this.hashDirty = true;
+  }
+
+  private configurationFingerprint(): string {
+    return JSON.stringify({
+      timestep: this.timestep,
+      math: this.ctx.math === strictMath ? 'strict' : 'native',
+      neighborRadius: this.neighborRadius,
+      maxNeighbors: this.maxNeighbors,
+      relaxationTime: this.relaxation,
+      arrivalRadius: this.arrivalRadius,
+      arrivalChainGap: this.chainGap,
+      stuckDistance: this.stuckDistance,
+      stuckTime: this.stuckTime,
+      guidance: optionsFingerprint(this.guidance),
+      preferredModifiers: this.modifiers.map(optionsFingerprint),
+      forces: this.forces.map(optionsFingerprint),
+      overlap: this.overlap && optionsFingerprint(this.overlap),
+      congestion: this.congestion && optionsFingerprint(this.congestion),
+    });
+  }
+
+  private gridCostHash(): number {
+    let h = 0x811c9dc5;
+    for (let se = 0; se < this.nav.height; se++) {
+      for (let ne = 0; ne < this.nav.width; ne++) {
+        h = Math.imul(h ^ this.nav.cost(ne, se), 0x01000193);
+      }
+    }
+    return h >>> 0;
   }
 
   /**

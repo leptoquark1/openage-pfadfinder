@@ -136,6 +136,23 @@ Custom strategies keep lockstep when they follow these rules:
 - Never let the iteration order of a `Map` or `Set` decide a result; sort by agent id instead, and break ties by id.
 - Read agents only through the `CrowdContext` of the tick, never through state already changed in the same tick.
 
+## Snapshots
+
+`snapshot()` serializes the complete state into a `Uint8Array`. `CrowdSimulation.restore()` builds a simulation from it that continues bit-identically:
+
+```typescript
+const bytes = crowd.snapshot();
+const copy = CrowdSimulation.restore(pathfinder, gridId, { timestep: 1 / 20, congestion: new DensityCostModel() }, bytes);
+```
+
+- **Contents**: Agents with ids, goals, states and progress tracking, plus the tick and the neighbor grid layout. Routes are saved with their flow fields, budgets and invalidations, and congestion with its density field and surcharges.
+- **Why not `addAgent()`**: A copy rebuilt from positions and velocities loses this state and diverges. Agents get other ids, `ARRIVED` and `STUCK` start over, and stale routes are planned again on today's costs.
+- **Numbers**: Values are written as little-endian float64, so every bit survives, including `-0`.
+- **Restore target**: Pass the same options with fresh component instances, and a pathfinder with the same terrain. The congestion model writes its surcharges back onto the grid.
+- **Mismatches**: Other options, another map size or other terrain throw a `SnapshotError` instead of diverging silently.
+- **Lockstep**: Together with `math: 'strict'`, a snapshot continues bit-identically on another JavaScript engine or in another process.
+- **Custom components**: Guidance providers and congestion models need `saveState(writer)` and `loadState(reader)` for snapshots; without them `snapshot()` throws. Modifiers and forces with state of their own implement the same pair. Their options are compared when they expose an `options` getter.
+
 ## Extending
 
 Every strategy is an interface; pass your own in the options.

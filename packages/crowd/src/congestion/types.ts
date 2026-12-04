@@ -1,6 +1,7 @@
 import type { Grid, SectorId } from '@leptoquark1/openage-pfadfinder';
 import type { CrowdContext, DensityFieldView } from '../context.js';
 import type { NavigationView } from '../context.js';
+import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
 
 /** Sectors whose cost fields a congestion model changed, by how routes through them are affected. */
 export interface CongestionCommit {
@@ -38,6 +39,8 @@ export interface CongestionModel {
   applyTerrain?(changes: readonly CostChange[]): ReadonlySet<SectorId>;
   /** Remove every surcharge again, restoring the current base costs. */
   dispose(): void;
+  saveState?(writer: SnapshotWriter): void;
+  loadState?(reader: SnapshotReader): void;
 }
 
 export const EMPTY_COMMIT: CongestionCommit = { stale: new Set(), unsafe: new Set() };
