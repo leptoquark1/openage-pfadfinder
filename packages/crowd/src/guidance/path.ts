@@ -8,7 +8,7 @@ import {
   type Waypoint,
 } from '@leptoquark1/openage-pfadfinder';
 import type { CrowdContext } from '../context.js';
-import { nonNegative, positive } from '../options.js';
+import { integer, nonNegative, positive } from '../options.js';
 import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
@@ -97,8 +97,10 @@ export class PathGuidance implements GuidanceProvider {
 
   /** Change options while the simulation runs; omitted ones keep their value. */
   configure(options: PathGuidanceOptions): void {
-    // validate everything first: an invalid option changes nothing
-    const maxPlansPerTick = nonNegative('maxPlansPerTick', options.maxPlansPerTick ?? this.maxPlansPerTick);
+    const maxPlansPerTick = integer(
+      'maxPlansPerTick',
+      positive('maxPlansPerTick', options.maxPlansPerTick ?? this.maxPlansPerTick),
+    );
     const replanInterval = nonNegative('replanInterval', options.replanInterval ?? this.replanInterval);
     const waypointRadius = positive('waypointRadius', options.waypointRadius ?? this.waypointRadius);
     const slowRadius = nonNegative('slowRadius', options.slowRadius ?? this.slowRadius);

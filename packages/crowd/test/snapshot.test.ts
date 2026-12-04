@@ -155,6 +155,34 @@ describe('snapshot and restore', () => {
     ).toThrow(SnapshotError);
   });
 
+  it('leaves the costs of the grid unchanged when a restore fails', () => {
+    const optionsFor = CONFIGURATIONS['flow routes with congestion']!;
+    const snapshot = runOriginal(optionsFor, TERRAIN_CHANGE_TICK + 10).sim.snapshot();
+    const costsOf = (world: World) => world.grid.getSectors().map(sector => [...sector.getCostField().getCosts()]);
+    const worldWithTerrain = (terrainChanged: boolean) => {
+      const world = corridorWorld();
+      if (terrainChanged) {
+        world.grid.updateCosts(TERRAIN_CHANGE);
+      }
+      return world;
+    };
+
+    const restorable = worldWithTerrain(true);
+    const baseCosts = costsOf(restorable);
+    CrowdSimulation.restore(restorable.pathfinder, 0, optionsFor(restorable), snapshot);
+    expect(costsOf(restorable)).not.toEqual(baseCosts);
+
+    for (const [bytes, terrainChanged] of [
+      [snapshot, false],
+      [new Uint8Array([...snapshot, 0]), true],
+    ] as const) {
+      const world = worldWithTerrain(terrainChanged);
+      const before = costsOf(world);
+      expect(() => CrowdSimulation.restore(world.pathfinder, 0, optionsFor(world), bytes)).toThrow(SnapshotError);
+      expect(costsOf(world)).toEqual(before);
+    }
+  });
+
   it('rejects broken snapshots', () => {
     const { sim } = runOriginal(CONFIGURATIONS['flow routes']!, 50);
     const snapshot = sim.snapshot();

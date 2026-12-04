@@ -11,7 +11,7 @@ import {
   type TileDelta,
 } from '@leptoquark1/openage-pfadfinder';
 import type { CrowdContext } from '../context.js';
-import { nonNegative, positive } from '../options.js';
+import { integer, nonNegative, positive } from '../options.js';
 import { SnapshotError, type SnapshotReader, type SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
@@ -124,15 +124,14 @@ export class FlowRouteGuidance implements GuidanceProvider {
 
   /** Change options while the simulation runs; omitted ones keep their value. */
   configure(options: FlowRouteGuidanceOptions): void {
-    // validate everything first: an invalid option changes nothing
-    const maxPlansPerTick = nonNegative('maxPlansPerTick', options.maxPlansPerTick ?? this.maxPlansPerTick);
-    const lookahead = positive('lookahead', options.lookahead ?? this.lookahead);
-    if (!Number.isInteger(lookahead)) {
-      throw new RangeError(`lookahead must be an integer, got ${lookahead}`);
-    }
+    const maxPlansPerTick = integer(
+      'maxPlansPerTick',
+      positive('maxPlansPerTick', options.maxPlansPerTick ?? this.maxPlansPerTick),
+    );
+    const lookahead = integer('lookahead', positive('lookahead', options.lookahead ?? this.lookahead));
     const slowRadius = nonNegative('slowRadius', options.slowRadius ?? this.slowRadius);
     const retryInterval = nonNegative('retryInterval', options.retryInterval ?? this.retryInterval);
-    const routeTtl = nonNegative('routeTtl', options.routeTtl ?? this.routeTtl);
+    const routeTtl = positive('routeTtl', options.routeTtl ?? this.routeTtl);
     if (lookahead !== this.lookahead) {
       for (const list of this.routes.values()) {
         for (const rec of list) {
