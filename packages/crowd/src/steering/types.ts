@@ -1,4 +1,5 @@
 import type { CrowdContext, NeighborList } from '../context.js';
+import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
 import type { Vec2 } from '../vec2.js';
 
 /**
@@ -7,6 +8,8 @@ import type { Vec2 } from '../vec2.js';
  */
 export interface PreferredVelocityModifier {
   apply(ctx: CrowdContext, agent: number, neighbors: NeighborList, preferred: Vec2): void;
+  saveState?(writer: SnapshotWriter): void;
+  loadState?(reader: SnapshotReader): void;
 }
 
 /**
@@ -17,4 +20,6 @@ export interface PreferredVelocityModifier {
  */
 export interface SteeringForce {
   accumulate(ctx: CrowdContext, agent: number, neighbors: NeighborList, outAccel: Vec2): void;
+  saveState?(writer: SnapshotWriter): void;
+  loadState?(reader: SnapshotReader): void;
 }

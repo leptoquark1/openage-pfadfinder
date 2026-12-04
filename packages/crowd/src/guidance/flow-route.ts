@@ -1,6 +1,8 @@
 import {
   type CostField,
-  type FlowRoute,
+  FlowField,
+  FlowRoute,
+  type FlowStep,
   type Grid,
   type GridId,
   isLineWalkable,
@@ -9,7 +11,8 @@ import {
   type TileDelta,
 } from '@leptoquark1/openage-pfadfinder';
 import type { CrowdContext } from '../context.js';
-import { nonNegative, positive } from '../options.js';
+import { integer, nonNegative, positive } from '../options.js';
+import { SnapshotError, type SnapshotReader, type SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './types.js';
@@ -65,7 +68,9 @@ interface AgentGuide {
  * planned on. A changed version is `STALE` when the sector was invalidated as
  * `STALE` at exactly that version (a congestion surcharge, passability
  * unchanged); anything else — an `UNSAFE` invalidation or a change nobody
- * announced — makes the route `UNSAFE`. Stale routes stay in use until the
+ * announced — makes the route `UNSAFE`. A `STALE` invalidation stands for
+ * exactly one write: when the version moved further since the previous
+ * invalidation, the writes in between count as unannounced. Stale routes stay in use until the
  * budget replans them; unsafe ones are dropped and their agents replan at
  * once, outside the budget.
  *
@@ -106,14 +111,14 @@ export class FlowRouteGuidance implements GuidanceProvider {
 
   /** Change options while the simulation runs; omitted ones keep their value. */
   configure(options: FlowRouteGuidanceOptions): void {
-    const maxPlansPerTick = nonNegative('maxPlansPerTick', options.maxPlansPerTick ?? this.maxPlansPerTick);
-    const lookahead = positive('lookahead', options.lookahead ?? this.lookahead);
-    if (!Number.isInteger(lookahead)) {
-      throw new RangeError(`lookahead must be an integer, got ${lookahead}`);
-    }
+    const maxPlansPerTick = integer(
+      'maxPlansPerTick',
+      positive('maxPlansPerTick', options.maxPlansPerTick ?? this.maxPlansPerTick),
+    );
+    const lookahead = integer('lookahead', positive('lookahead', options.lookahead ?? this.lookahead));
     const slowRadius = nonNegative('slowRadius', options.slowRadius ?? this.slowRadius);
     const retryInterval = nonNegative('retryInterval', options.retryInterval ?? this.retryInterval);
-    const routeTtl = nonNegative('routeTtl', options.routeTtl ?? this.routeTtl);
+    const routeTtl = positive('routeTtl', options.routeTtl ?? this.routeTtl);
     if (lookahead !== this.lookahead) {
       for (const list of this.routes.values()) {
         for (const rec of list) {
@@ -257,9 +262,19 @@ export class FlowRouteGuidance implements GuidanceProvider {
         this.unsafeAt.set(id, version);
         this.staleAt.delete(id);
       } else {
+        if (this.lastInvalidatedVersion(id) !== version - 1) {
+          this.unsafeAt.set(id, version - 1);
+        }
         this.staleAt.set(id, version);
       }
     }
+  }
+
+  private lastInvalidatedVersion(id: SectorId): number {
+    return Math.max(
+      this.staleAt.get(id) ?? Number.NEGATIVE_INFINITY,
+      this.unsafeAt.get(id) ?? Number.NEGATIVE_INFINITY,
+    );
   }
 
   release(agent: AgentId): void {
@@ -272,6 +287,157 @@ export class FlowRouteGuidance implements GuidanceProvider {
     this.groupSlots.clear();
     this.staleAt.clear();
     this.unsafeAt.clear();
+  }
+
+  saveState(writer: SnapshotWriter): void {
+    writer.number(this.epoch);
+    writer.number(this.budget);
+    writer.number(this.tick);
+    writer.number(this.plans);
+    writer.numbers([...this.groupSlots].flat());
+    this.saveVersionMap(writer, this.staleAt);
+    this.saveVersionMap(writer, this.unsafeAt);
+
+    const records = new Map<RouteRecord, number>();
+    const collect = (rec: RouteRecord | null) => {
+      if (rec && !records.has(rec)) {
+        records.set(rec, records.size);
+      }
+    };
+    for (const list of this.routes.values()) {
+      list.forEach(collect);
+    }
+    for (const guide of this.guides.values()) {
+      collect(guide.route);
+    }
+    const fieldIndexByContent = new Map<string, number>();
+    const fieldIndex = new Map<FlowField, number>();
+    const uniqueFields: FlowField[] = [];
+    for (const rec of records.keys()) {
+      for (const { flowField } of rec.route.getSteps()) {
+        const content = flowField.getCells().join();
+        let index = fieldIndexByContent.get(content);
+        if (index === undefined) {
+          index = uniqueFields.push(flowField) - 1;
+          fieldIndexByContent.set(content, index);
+        }
+        fieldIndex.set(flowField, index);
+      }
+    }
+
+    writer.number(uniqueFields.length);
+    for (const field of uniqueFields) {
+      writer.number(field.getSize());
+      writer.byteArray(field.getCells());
+    }
+    writer.number(records.size);
+    for (const rec of records.keys()) {
+      const target = rec.route.getTarget();
+      writer.number(target.ne);
+      writer.number(target.se);
+      writer.numbers(rec.route.getSteps().flatMap(step => [step.sector.getId(), fieldIndex.get(step.flowField)!]));
+      writer.numbers(rec.sectorIds);
+      writer.numbers(rec.costFields.map((costField, k) => costField.getVersion() - rec.versions[k]!));
+      writer.number(rec.status);
+      writer.number(rec.lastUsed);
+    }
+    writer.number(this.routes.size);
+    for (const [key, list] of this.routes) {
+      writer.number(key);
+      writer.numbers(list.map(rec => records.get(rec)!));
+    }
+    writer.number(this.guides.size);
+    for (const [agent, guide] of this.guides) {
+      writer.numbers([
+        agent,
+        guide.key,
+        guide.route ? records.get(guide.route)! : -1,
+        guide.unreachableTick,
+        guide.unreachableEpoch,
+      ]);
+    }
+  }
+
+  loadState(reader: SnapshotReader): void {
+    this.dispose();
+    this.epoch = reader.number();
+    this.budget = reader.number();
+    this.tick = reader.number();
+    this.plans = reader.number();
+    const slots = reader.numbers();
+    for (let k = 0; k < slots.length; k += 2) {
+      this.groupSlots.set(slots[k]!, slots[k + 1]!);
+    }
+    this.loadVersionMap(reader, this.staleAt);
+    this.loadVersionMap(reader, this.unsafeAt);
+
+    const fields: FlowField[] = [];
+    for (let n = reader.number(); n > 0; n--) {
+      const field = new FlowField(reader.number());
+      const cells = reader.byteArray();
+      if (cells.length !== field.getCells().length) {
+        throw new SnapshotError('flow field size differs from the snapshot');
+      }
+      field.getCells().set(cells);
+      fields.push(field);
+    }
+    const records: RouteRecord[] = [];
+    for (let n = reader.number(); n > 0; n--) {
+      const target = { ne: reader.number(), se: reader.number() };
+      const stepData = reader.numbers();
+      const steps: FlowStep[] = [];
+      for (let k = 0; k < stepData.length; k += 2) {
+        steps.push({ sector: this.sectorOf(stepData[k]!), flowField: fields[stepData[k + 1]!]! });
+      }
+      const sectorIds = [...reader.numbers()];
+      const costFields = sectorIds.map(id => this.sectorOf(id).getCostField());
+      const offsets = reader.numbers();
+      records.push({
+        route: new FlowRoute(this.grid, steps, target),
+        costFields,
+        sectorIds,
+        versions: costFields.map((costField, k) => costField.getVersion() - offsets[k]!),
+        status: reader.number(),
+        lastUsed: reader.number(),
+        aims: new Map(),
+      });
+    }
+    for (let n = reader.number(); n > 0; n--) {
+      const key = reader.number();
+      this.routes.set(
+        key,
+        [...reader.numbers()].map(index => records[index]!),
+      );
+    }
+    for (let n = reader.number(); n > 0; n--) {
+      const [agent, key, route, unreachableTick, unreachableEpoch] = reader.numbers();
+      this.guides.set(agent!, {
+        key: key!,
+        route: route! >= 0 ? records[route!]! : null,
+        unreachableTick: unreachableTick!,
+        unreachableEpoch: unreachableEpoch!,
+      });
+    }
+  }
+
+  private saveVersionMap(writer: SnapshotWriter, versions: ReadonlyMap<SectorId, number>): void {
+    writer.numbers([...versions].flatMap(([id, version]) => [id, this.versionOf(id)! - version]));
+  }
+
+  private loadVersionMap(reader: SnapshotReader, versions: Map<SectorId, number>): void {
+    const pairs = reader.numbers();
+    for (let k = 0; k < pairs.length; k += 2) {
+      const id = pairs[k]!;
+      versions.set(id, this.sectorOf(id).getCostField().getVersion() - pairs[k + 1]!);
+    }
+  }
+
+  private sectorOf(id: SectorId) {
+    const sector = this.grid.getSector(id);
+    if (!sector) {
+      throw new SnapshotError(`no sector ${id} in the grid of the snapshot`);
+    }
+    return sector;
   }
 
   private routeFor(
@@ -360,7 +526,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
         continue;
       }
       const id = rec.sectorIds[k]!;
-      if ((this.unsafeAt.get(id) ?? -1) > planned || this.staleAt.get(id) !== current) {
+      if ((this.unsafeAt.get(id) ?? Number.NEGATIVE_INFINITY) > planned || this.staleAt.get(id) !== current) {
         return UNSAFE;
       }
       status = STALE;

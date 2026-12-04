@@ -1,4 +1,4 @@
-import type { Grid, GridId, Pathfinder, Sector, SectorId, TileDelta } from '@leptoquark1/openage-pfadfinder';
+import type { CostField, Grid, GridId, Pathfinder, Sector, SectorId, TileDelta } from '@leptoquark1/openage-pfadfinder';
 import { AgentStore, stateCode } from './agents.js';
 import { OverlapResolver } from './collision/overlap.js';
 import { moveWithWalls, resolveWalls } from './collision/walls.js';
@@ -13,7 +13,9 @@ import { Separation } from './steering/separation.js';
 import { SideRule } from './steering/side-rule.js';
 import type { PreferredVelocityModifier, SteeringForce } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
-import { positive } from './options.js';
+import { integer, nonNegative, positive } from './options.js';
+import { optionsFingerprint, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
+import { nativeMath, strictMath } from './strict-math.js';
 import type { Vec2 } from './vec2.js';
 
 export interface CrowdOptions {
@@ -58,6 +60,7 @@ export interface CrowdOptions {
   readonly stuckDistance?: number;
   /** ... within this time (seconds). Default 2. */
   readonly stuckTime?: number;
+  readonly math?: 'native' | 'strict';
 }
 
 /**
@@ -70,9 +73,9 @@ export interface CrowdOptions {
  * acceleration clamp → velocity and speed clamp. Then all agents move
  * against the walls, overlaps are resolved and states updated.
  *
- * Deterministic for identical inputs, timestep, call order and JavaScript
- * engine. Bit-identical lockstep across engines is not guaranteed
- * (`Math.exp`, `Math.cos` are not correctly rounded everywhere).
+ * Deterministic for identical inputs, timestep and call order. With
+ * `math: 'strict'` also bit-identical across JavaScript engines; with
+ * `'native'` only on the same engine.
  *
  * Lengths are in cells, times in seconds; cell (ne, se) covers
  * `[ne, ne + 1) × [se, se + 1)`.
@@ -120,6 +123,17 @@ export class CrowdSimulation {
     if (!(options.timestep > 0) || !Number.isFinite(options.timestep)) {
       throw new RangeError(`timestep must be a positive number, got ${options.timestep}`);
     }
+    if (options.math !== undefined && options.math !== 'native' && options.math !== 'strict') {
+      throw new RangeError(`math must be 'native' or 'strict', got ${options.math}`);
+    }
+    const neighborRadius = positive('neighborRadius', options.neighborRadius ?? 4);
+    const maxNeighbors = integer('maxNeighbors', positive('maxNeighbors', options.maxNeighbors ?? 10));
+    const relaxationTime = positive('relaxationTime', options.relaxationTime ?? 0.5);
+    const arrivalRadius = nonNegative('arrivalRadius', options.arrivalRadius ?? 0.5);
+    const arrivalChainGap = nonNegative('arrivalChainGap', options.arrivalChainGap ?? 0.2);
+    const stuckDistance = nonNegative('stuckDistance', options.stuckDistance ?? 0.5);
+    const stuckTime = positive('stuckTime', options.stuckTime ?? 2);
+    const hashCellSize = positive('hashCellSize', options.hashCellSize ?? 2);
     this.timestep = options.timestep;
     this.grid = grid;
     this.nav = new GridNavigation(grid);
@@ -128,15 +142,15 @@ export class CrowdSimulation {
     this.forces = options.forces ?? [new PowerLawAvoidance(), new Separation()];
     this.overlap = options.overlap === undefined ? new OverlapResolver() : options.overlap;
     this.congestion = options.congestion ?? null;
-    this.neighborRadius = options.neighborRadius ?? 4;
-    this.maxNeighbors = options.maxNeighbors ?? 10;
-    this.relaxation = options.relaxationTime ?? 0.5;
-    this.arrivalRadius = options.arrivalRadius ?? 0.5;
-    this.chainGap = options.arrivalChainGap ?? 0.2;
-    this.stuckDistance = options.stuckDistance ?? 0.5;
-    this.stuckTime = options.stuckTime ?? 2;
+    this.neighborRadius = neighborRadius;
+    this.maxNeighbors = maxNeighbors;
+    this.relaxation = relaxationTime;
+    this.arrivalRadius = arrivalRadius;
+    this.chainGap = arrivalChainGap;
+    this.stuckDistance = stuckDistance;
+    this.stuckTime = stuckTime;
 
-    this.hashCellSize = positive('hashCellSize', options.hashCellSize ?? 2);
+    this.hashCellSize = hashCellSize;
     this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
     this.congestion?.attach(grid, this.nav, this.timestep);
     this.ctx = {
@@ -146,6 +160,7 @@ export class CrowdSimulation {
       neighbors: this.hash,
       navigation: this.nav,
       density: this.congestion?.field,
+      math: options.math === 'strict' ? strictMath : nativeMath,
     };
   }
 
@@ -269,10 +284,14 @@ export class CrowdSimulation {
     this.store.speed[this.indexOf(id)] = maxSpeed;
   }
 
-  /** Move an agent instantly; like `addAgent`, out of walls. Keeps its velocity. */
+  /**
+   * Move an agent instantly; like `addAgent`, out of walls. Keeps its
+   * velocity and goal; the guidance plans again from the new position.
+   */
   teleport(id: AgentId, position: Readonly<Vec2>): void {
     const i = this.indexOf(id);
     assertFinite(position);
+    this.guidance.release(id);
     this.pos.x = position.x;
     this.pos.y = position.y;
     resolveWalls(this.nav, this.pos, null, this.store.rad[i]!);
@@ -320,7 +339,9 @@ export class CrowdSimulation {
     for (const j of this.hash.within(x, y, radius, this.found)) {
       if (j !== i) {
         ids.push(store.ids[j]!);
-        distances.push(Math.hypot(store.px[j]! - x, store.py[j]! - y));
+        const dx = store.px[j]! - x;
+        const dy = store.py[j]! - y;
+        distances.push(Math.sqrt(dx * dx + dy * dy));
       }
     }
     for (let k = 0; k < ids.length; k++) {
@@ -462,6 +483,111 @@ export class CrowdSimulation {
     this.updateStates(dt);
   }
 
+  snapshot(): Uint8Array {
+    this.assertUsable();
+    const guidance = this.guidance;
+    const congestion = this.congestion;
+    if (!guidance.saveState || !guidance.loadState) {
+      throw new SnapshotError('the guidance cannot save its state');
+    }
+    if (congestion && (!congestion.saveState || !congestion.loadState)) {
+      throw new SnapshotError('the congestion model cannot save its state');
+    }
+    const writer = new SnapshotWriter();
+    writer.string(this.configurationFingerprint());
+    writer.numbers([this.nav.width, this.nav.height, this.nav.sectorSize]);
+    writer.number(this.tickCount);
+    writer.number(this.hashCellSize);
+    this.store.saveState(writer);
+    congestion?.saveState?.(writer);
+    writer.number(this.gridCostHash());
+    guidance.saveState(writer);
+    for (const component of [...this.modifiers, ...this.forces]) {
+      component.saveState?.(writer);
+    }
+    return writer.finish();
+  }
+
+  static restore(pathfinder: Pathfinder, gridId: GridId, options: CrowdOptions, snapshot: Uint8Array): CrowdSimulation {
+    const simulation = new CrowdSimulation(pathfinder, gridId, options);
+    const sectorCostsBeforeRestore = simulation.captureSectorCosts();
+    try {
+      simulation.loadSnapshot(snapshot);
+    } catch (error) {
+      simulation.dispose();
+      restoreSectorCosts(sectorCostsBeforeRestore);
+      throw error;
+    }
+    return simulation;
+  }
+
+  private captureSectorCosts(): SectorCosts[] {
+    return this.grid.getSectors().map(sector => {
+      const costField = sector.getCostField();
+      return { costField, version: costField.getVersion(), costs: costField.getCosts().slice() };
+    });
+  }
+
+  private loadSnapshot(snapshot: Uint8Array): void {
+    const guidance = this.guidance;
+    const congestion = this.congestion;
+    if (!guidance.loadState) {
+      throw new SnapshotError('the guidance cannot load a state');
+    }
+    if (congestion && !congestion.loadState) {
+      throw new SnapshotError('the congestion model cannot load a state');
+    }
+    const reader = new SnapshotReader(snapshot);
+    reader.expect('configuration', this.configurationFingerprint(), reader.string());
+    const [width, height, sectorSize] = reader.numbers();
+    reader.expect('map width', this.nav.width, width!);
+    reader.expect('map height', this.nav.height, height!);
+    reader.expect('sector size', this.nav.sectorSize, sectorSize!);
+    this.tickCount = reader.number();
+    this.ctx.tick = this.tickCount;
+    this.hashCellSize = positive('hashCellSize', reader.number());
+    this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
+    this.ctx.neighbors = this.hash;
+    this.store.loadState(reader);
+    congestion?.loadState?.(reader);
+    reader.expect('terrain', this.gridCostHash(), reader.number());
+    guidance.loadState(reader);
+    for (const component of [...this.modifiers, ...this.forces]) {
+      component.loadState?.(reader);
+    }
+    reader.assertEnd();
+    this.hashDirty = true;
+  }
+
+  private configurationFingerprint(): string {
+    return JSON.stringify({
+      timestep: this.timestep,
+      math: this.ctx.math === strictMath ? 'strict' : 'native',
+      neighborRadius: this.neighborRadius,
+      maxNeighbors: this.maxNeighbors,
+      relaxationTime: this.relaxation,
+      arrivalRadius: this.arrivalRadius,
+      arrivalChainGap: this.chainGap,
+      stuckDistance: this.stuckDistance,
+      stuckTime: this.stuckTime,
+      guidance: optionsFingerprint(this.guidance),
+      preferredModifiers: this.modifiers.map(optionsFingerprint),
+      forces: this.forces.map(optionsFingerprint),
+      overlap: this.overlap && optionsFingerprint(this.overlap),
+      congestion: this.congestion && optionsFingerprint(this.congestion),
+    });
+  }
+
+  private gridCostHash(): number {
+    let h = 0x811c9dc5;
+    for (let se = 0; se < this.nav.height; se++) {
+      for (let ne = 0; ne < this.nav.width; ne++) {
+        h = Math.imul(h ^ this.nav.cost(ne, se), 0x01000193);
+      }
+    }
+    return h >>> 0;
+  }
+
   /**
    * FNV-1a hash over ids, positions, velocities and states: equal states
    * hash equal, for regression tests and replay checks.
@@ -478,9 +604,9 @@ export class CrowdSimulation {
     };
     for (let i = 0; i < store.count; i++) {
       for (const v of [store.ids[i]!, store.px[i]!, store.py[i]!, store.pvx[i]!, store.pvy[i]!]) {
-        F64[0] = v;
-        mix(U32[0]!);
-        mix(U32[1]!);
+        FLOAT64_BITS.setFloat64(0, v, true);
+        mix(FLOAT64_BITS.getUint32(0, true));
+        mix(FLOAT64_BITS.getUint32(4, true));
       }
       mix(store.stateCode[i]!);
     }
@@ -616,8 +742,21 @@ const STATUS_NONE = 0;
 const STATUS_OK = 1;
 const STATUS_UNREACHABLE = 2;
 
-const F64 = new Float64Array(1);
-const U32 = new Uint32Array(F64.buffer);
+const FLOAT64_BITS = new DataView(new ArrayBuffer(8));
+
+interface SectorCosts {
+  readonly costField: CostField;
+  readonly version: number;
+  readonly costs: Uint8Array;
+}
+
+function restoreSectorCosts(sectorCosts: readonly SectorCosts[]): void {
+  for (const { costField, version, costs } of sectorCosts) {
+    if (costField.getVersion() !== version) {
+      costField.setCosts(costs);
+    }
+  }
+}
 
 function clamp(v: Vec2, max: number): void {
   if (max === Infinity) {

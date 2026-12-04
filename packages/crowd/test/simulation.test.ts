@@ -22,6 +22,18 @@ describe('CrowdSimulation', () => {
     for (const hashCellSize of [0, -1, Number.NaN, Infinity]) {
       expect(() => simulation(world, { hashCellSize })).toThrow(RangeError);
     }
+    for (const invalid of [
+      { neighborRadius: 0 },
+      { maxNeighbors: 0 },
+      { maxNeighbors: 10.5 },
+      { relaxationTime: 0 },
+      { arrivalRadius: -1 },
+      { arrivalChainGap: Number.NaN },
+      { stuckDistance: -0.5 },
+      { stuckTime: 0 },
+    ]) {
+      expect(() => simulation(world, invalid)).toThrow(RangeError);
+    }
   });
 
   it('changes nothing when an agent or a goal is rejected', () => {

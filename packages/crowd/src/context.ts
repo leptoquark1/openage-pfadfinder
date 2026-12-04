@@ -68,6 +68,12 @@ export interface DensityFieldView {
   at(ne: number, se: number): number;
 }
 
+export interface CrowdMath {
+  exp(x: number): number;
+  cos(x: number): number;
+  sin(x: number): number;
+}
+
 /** Everything an extension point may read during a tick. */
 export interface CrowdContext {
   /** Number of the running tick, from 1. */
@@ -79,4 +85,5 @@ export interface CrowdContext {
   readonly navigation: NavigationView;
   /** Present when the congestion model provides a density field. */
   readonly density: DensityFieldView | undefined;
+  readonly math: CrowdMath;
 }

@@ -3,6 +3,7 @@ import { AgentStore } from '../src/agents.ts';
 import type { CrowdContext } from '../src/context.ts';
 import { type CrowdOptions, CrowdSimulation } from '../src/simulation.ts';
 import { NeighborBuffer } from '../src/spatial-hash.ts';
+import { nativeMath } from '../src/strict-math.ts';
 
 export interface World {
   readonly costs: Uint8Array;
@@ -121,6 +122,7 @@ export function contextOf(bodies: readonly Body[]): {
     neighbors: { within: (_x, _y, _r, out) => out },
     navigation: nav,
     density: undefined,
+    math: nativeMath,
   };
   const neighborsOf = (i: number) => {
     const buf = new NeighborBuffer();

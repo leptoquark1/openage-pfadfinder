@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OverlapResolver } from '../src/collision/overlap.ts';
 import { moveWithWalls, pushOut, resolveWalls } from '../src/collision/walls.ts';
 import { GridNavigation } from '../src/navigation.ts';
 import { fallbackDirection } from '../src/steering/fallback.ts';
@@ -172,6 +173,14 @@ describe('Separation', () => {
 });
 
 describe('OverlapResolver', () => {
+  it('validates its options', () => {
+    expect(new OverlapResolver().options).toEqual({ iterations: 4, stiffness: 1 });
+    expect(new OverlapResolver({ iterations: 0 }).options.iterations).toBe(0);
+    for (const invalid of [{ iterations: -1 }, { iterations: 2.5 }, { stiffness: 0 }, { stiffness: 1.5 }]) {
+      expect(() => new OverlapResolver(invalid)).toThrow(RangeError);
+    }
+  });
+
   it('leaves no lasting overlap in a dense packing', () => {
     const sim = simulation(openWorld(16, 16));
     for (let k = 0; k < 30; k++) {
