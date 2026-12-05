@@ -1,8 +1,22 @@
 # API Reference
 
-Everything is imported from the package entry point `@leptoquark1/openage-pfadfinder`: all pathfinding classes, fields, graph types and helpers, plus the types/enums used in requests & results, constants, bit ops, coordinate and cost-map helpers.
+Everything is imported from the package entry point `@leptoquark1/openage-pfadfinder`: all pathfinding classes, fields, graph types and helpers, plus the types/enums used in requests & results, constants, bit ops, coordinate and cost-map helpers. The crowd plugin `@leptoquark1/openage-pfadfinder-crowd` follows in [Crowd plugin](#crowd-plugin).
 
 Coordinates are `{ ne, se }` tile deltas (`ne` = east/west axis, `se` = south/north axis), matching openage. Cells are indexed row-major: `idx = ne + se * size`.
+
+## Contents
+
+1. [Quick start](#quick-start)
+2. [`Pathfinder`](#pathfinder)
+3. [Routing: `FlowRoute`, `FlowStep`](#routing-flowroute-flowstep)
+4. [Portal graph](#portal-graph)
+5. [Graph: `Grid`, `Sector`, `Portal`](#graph-grid-sector-portal)
+6. [Core fields: `CostField`, `IntegrationField`, `FlowField`, `Integrator`](#core-fields-costfield-integrationfield-flowfield-integrator)
+7. [Field cache](#field-cache)
+8. [Path results](#path-results)
+9. [Internal utilities (exported for reuse)](#internal-utilities-exported-for-reuse)
+10. [Shared types, constants and helpers](#shared-types-constants-and-helpers)
+11. [Crowd plugin](#crowd-plugin)
 
 ## Quick start
 
@@ -466,3 +480,235 @@ reachableFrom(costs: Uint8Array, size: Size2s, start: TileDelta): Uint8Array;
 // reachable, null when nothing is reachable. Ties go to the cell closer to `from`. O(width × height).
 nearestReachable(costs: Uint8Array, size: Size2s, from: TileDelta, target: TileDelta): TileDelta | null;
 ```
+
+## Crowd plugin
+
+Everything below is imported from `@leptoquark1/openage-pfadfinder-crowd`. Concepts, defaults and the tick order are in [CROWD.md](CROWD.md); this section lists the signatures. Lengths are in cells, times in seconds, velocities in cells/s. Cell `(ne, se)` covers `[ne, ne + 1) × [se, se + 1)`.
+
+### `CrowdSimulation`
+
+A crowd on one grid of a pathfinder, advanced in fixed timesteps.
+
+| Member | Signature | Description |
+| ------ | --------- | ----------- |
+| `constructor` | `(pathfinder: Pathfinder, gridId: GridId, options: CrowdOptions)` | Throws `RangeError` for an unknown grid, an invalid `timestep`, `math` or tuning option. |
+| `restore` (static) | `(pathfinder, gridId, options: CrowdOptions, snapshot: Uint8Array): CrowdSimulation` | Build a simulation that continues a snapshot bit-identically. Throws `SnapshotError` on mismatching options, map size or terrain and restores the grid costs. |
+| `timestep` | `readonly number` | The fixed timestep. |
+| `tick` | `get number` | Ticks run so far. |
+| `agentCount` | `get number` | Number of agents. |
+| `agents` | `get AgentView` | Read-only view by dense index (ascending id). |
+| `navigation` | `get NavigationView` | The map as the simulation sees it. |
+| `density` | `get DensityFieldView \| undefined` | Density of the congestion model, if it has one. |
+| `options` | `get Required<CrowdTuning>` | Current values of `configure()`. |
+| `configure` | `(options: CrowdTuning): void` | Change tuning options while running; an invalid one throws and changes nothing. |
+| `addAgent` | `(params: AgentParams): AgentId` | Add an agent; a position in a wall moves to the nearest free cell. Ids are never reused. |
+| `removeAgent` | `(id): boolean` | False if the agent does not exist. |
+| `hasAgent` | `(id): boolean` | |
+| `setGoal` | `(id, goal: TileDelta \| null, target?: Readonly<Vec2>): void` | `null` turns the agent `IDLE`. Without `target`, the target assigner chooses one at the next `step()` or `plan()`. |
+| `setMaxSpeed` | `(id, maxSpeed: number): void` | Takes effect on the next tick. |
+| `teleport` | `(id, position: Readonly<Vec2>): void` | Move instantly, out of walls; keeps velocity and goal and replans. |
+| `getPosition` / `getVelocity` / `getTarget` / `getHome` | `(id, out?: Vec2): Vec2` | Copies, into `out` when given. |
+| `getState` | `(id): AgentState` | |
+| `hasArrived` | `(id): boolean` | `ARRIVED`, or `YIELDING` with a goal. |
+| `forEachNeighbor` | `(id, radius, cb: (neighbor: AgentId, distance: number) => void): void` | Other agents within `radius`, ascending id; the callback may change the crowd. |
+| `applyTerrain` | `(changes: readonly CostChange[]): void` | Change terrain costs; use it instead of `Grid.updateCosts()` while congestion holds surcharges. Routes through changed sectors are replanned at once. |
+| `plan` | `(): void` | Plan routes for every agent with a goal without moving or advancing the tick. |
+| `step` | `(): void` | Advance by one `timestep`. |
+| `snapshot` | `(): Uint8Array` | Complete state; throws `SnapshotError` when the guidance or congestion model cannot save state. |
+| `stateHash` | `(): number` | FNV-1a hash over ids, positions, velocities and states. |
+| `dispose` | `(): void` | Remove every agent, route and surcharge; the simulation is unusable afterwards. |
+
+### `CrowdOptions`, `CrowdTuning`, `crowdPresets`
+
+| Option | Type | Default | Description |
+| ------ | ---- | ------- | ----------- |
+| `timestep` | `number` | required | Seconds per `step()`. |
+| `guidance` | `GuidanceProvider` | `FlowRouteGuidance` | Global guidance. |
+| `preferredModifiers` | `readonly PreferredVelocityModifier[]` | `[new SideRule()]` | Applied in order. |
+| `solver` | `VelocitySolver` | `new SocialForceSolver()` | |
+| `targets` | `TargetAssigner` | `new CellCenterTargets()` | |
+| `arrival` | `ArrivalBehavior` | `new HoldPosition()` | Agents at rest. |
+| `overlap` | `OverlapResolver \| null` | `new OverlapResolver()` | `null` turns it off. |
+| `congestion` | `CongestionModel \| null` | off | e.g. `new DensityCostModel()`. |
+| `neighborRadius` | `number` | 4 | Neighbor search distance. |
+| `maxNeighbors` | `number` | 10 | Nearest neighbors per agent. |
+| `hashCellSize` | `number` | 2 | Neighbor grid bucket size; grows to the largest body diameter. |
+| `arrivalRadius` | `number` | 0.5 | Arrival distance to the target. |
+| `arrivalChainGap` | `number` | 0.2 | Arrival next to an arrived agent of the same group and goal; 0 turns it off. |
+| `stuckDistance` | `number` | 0.5 | Less progress than this … |
+| `stuckTime` | `number` | 2 | … within this time counts as `STUCK`. |
+| `math` | `'native' \| 'strict'` | `'native'` | `'strict'` is bit-identical across engines. |
+
+`CrowdTuning` picks `neighborRadius`, `maxNeighbors`, `arrivalRadius`, `arrivalChainGap`, `stuckDistance` and `stuckTime`, the options `configure()` changes.
+
+`crowdPresets.socialForce()` and `crowdPresets.orca()` return `Partial<CrowdOptions>` with fresh instances: `{ timestep, ...crowdPresets.orca(), neighborRadius: 7 }`.
+
+### Agents: `AgentId`, `AgentParams`, `AgentState`
+
+```typescript
+type AgentId = number;
+
+interface AgentParams {
+  readonly position: Readonly<Vec2>;
+  readonly radius: number;
+  readonly maxSpeed: number;
+  readonly maxAccel?: number;          // unbounded when omitted
+  readonly group?: number;             // one group with the same goal shares one route
+  readonly velocity?: Readonly<Vec2>;
+  readonly goal?: TileDelta;           // IDLE without one
+  readonly target?: Readonly<Vec2>;    // as in setGoal()
+  readonly arrived?: boolean;          // start ARRIVED at goal
+}
+```
+
+| `AgentState` | Meaning |
+| ------------ | ------- |
+| `IDLE` | No goal. |
+| `MOVING` | On its way. |
+| `ARRIVED` | Within the arrival radius of its target. |
+| `UNREACHABLE` | The guidance has no route. |
+| `STUCK` | Has a route but makes too little progress; keeps trying. |
+| `YIELDING` | At rest, but stepping aside or returning home. |
+
+### Context: `CrowdContext` and views
+
+Extension points read a `CrowdContext` with `tick`, `dt`, `agents`, `neighbors`, `navigation`, `density` and `math`.
+
+| Interface | Members |
+| --------- | ------- |
+| `AgentView` | `count`, `indexOf(id)`, `id(i)`, `x/y/vx/vy(i)`, `radius(i)`, `maxSpeed(i)`, `maxAccel(i)`, `group(i)`, `state(i)`, `hasGoal(i)`, `goalNe/goalSe(i)`, `targetX/targetY(i)`, `targetPending(i)`, `homeX/homeY(i)`. Indices are valid within one tick. |
+| `NeighborList` | `count`, `index: Int32Array`, `distSq: Float64Array`; nearest first, buffers reused per agent. |
+| `NeighborQuery` | `within(x, y, radius, out: number[]): number[]`, indices ascending. |
+| `NavigationView` | `width`, `height`, `sectorSize`, `isBlocked(ne, se)`, `cost(ne, se)`, `sectorAt(ne, se)`. |
+| `DensityFieldView` | `width`, `height`, `at(ne, se)` in agents per cell. |
+| `CrowdMath` | `exp`, `cos`, `sin`. |
+
+### Extension points
+
+```typescript
+interface CrowdLifecycle {
+  prepare?(ctx: CrowdContext): void;
+  release?(agent: AgentId): void;
+  dispose?(): void;
+  saveState?(writer: SnapshotWriter): void;
+  loadState?(reader: SnapshotReader): void;
+}
+
+interface GuidanceProvider {
+  prepare(ctx: CrowdContext): void;
+  preferredVelocity(ctx: CrowdContext, i: number, out: Vec2): GuidanceStatus; // 'OK' | 'UNREACHABLE'
+  invalidate(sectors: ReadonlySet<SectorId>, level: Invalidation): void;      // 'STALE' | 'UNSAFE'
+  release(agent: AgentId): void;
+  dispose(): void;
+  saveState?(writer: SnapshotWriter): void;
+  loadState?(reader: SnapshotReader): void;
+}
+
+interface PreferredVelocityModifier extends CrowdLifecycle {
+  apply(ctx: CrowdContext, agent: number, neighbors: NeighborList, preferred: Vec2): void;
+}
+
+interface VelocitySolver extends CrowdLifecycle {
+  solve(ctx: CrowdContext, agent: number, neighbors: NeighborList, preferred: Readonly<Vec2>, out: Vec2): void;
+}
+
+interface SteeringForce extends CrowdLifecycle {
+  accumulate(ctx: CrowdContext, agent: number, neighbors: NeighborList, outAccel: Vec2): void; // add, never overwrite
+}
+
+interface TargetAssigner extends CrowdLifecycle {
+  assign(ctx: CrowdContext, request: TargetRequest): void;
+}
+
+interface TargetRequest {
+  readonly group: number;
+  readonly goalNe: number;
+  readonly goalSe: number;
+  readonly agents: readonly number[];  // ascending id
+  readonly targetX: Float64Array;      // out, parallel to agents
+  readonly targetY: Float64Array;
+}
+
+type ArrivalAction = 'hold' | 'yield' | 'settle';
+
+interface ArrivalBehavior extends CrowdLifecycle {
+  preferredVelocity(ctx: CrowdContext, agent: number, neighbors: NeighborList, out: Vec2): ArrivalAction;
+}
+
+interface CongestionModel {
+  attach(grid: Grid, navigation: NavigationView, dt: number): void;
+  observe(ctx: CrowdContext): void;
+  commit(ctx: CrowdContext): CongestionCommit; // { stale, unsafe: ReadonlySet<SectorId> }
+  readonly field: DensityFieldView | undefined;
+  applyTerrain?(changes: readonly CostChange[]): ReadonlySet<SectorId>;
+  dispose(): void;
+  saveState?(writer: SnapshotWriter): void;
+  loadState?(reader: SnapshotReader): void;
+}
+
+interface CostChange { readonly ne: number; readonly se: number; readonly cost: number }
+```
+
+### Built-in strategies
+
+Every built-in strategy takes its options in the constructor, changes them live with `configure(options)` (omitted ones keep their value, invalid ones throw) and returns them with the `options` getter. Defaults are in [CROWD.md](CROWD.md#defaults).
+
+| Class | Implements | Constructor | Options | Extra members |
+| ----- | ---------- | ----------- | ------- | ------------- |
+| `FlowRouteGuidance` | `GuidanceProvider` | `(pathfinder, gridId, options?)` | `maxPlansPerTick`, `lookahead`, `slowRadius`, `retryInterval`, `routeTtl` | `getRoute(agent): FlowRoute \| null`, `getRouteCount()`, `getPlanCount()` |
+| `PathGuidance` | `GuidanceProvider` | `(pathfinder, gridId, options?)` | `maxPlansPerTick`, `replanInterval`, `waypointRadius`, `slowRadius`, `retryInterval` | `getPath(agent): readonly Waypoint[] \| null`, `getPlanCount()` |
+| `SocialForceSolver` | `VelocitySolver` | `(options? & { forces? })` | `relaxationTime` | `forces` default `[new PowerLawAvoidance(), new Separation()]` |
+| `OrcaSolver` | `VelocitySolver` | `(options?)` | `timeHorizon` | |
+| `SideRule` | `PreferredVelocityModifier` | `(options?)` | `side`, `strength`, `angle`, `horizon`, `inflate`, `lateral`, `overtake`, `overtakeBelow` | |
+| `PowerLawAvoidance` | `SteeringForce` | `(options?)` | `strength`, `tau0`, `horizon`, `tauMin`, `maxForce` | |
+| `Separation` | `SteeringForce` | `(options?)` | `range`, `strength` | |
+| `CellCenterTargets` | `TargetAssigner` | `()` | — | |
+| `SlotTargets` | `TargetAssigner` | `(options?)` | `spacing`, `searchRadius` | |
+| `HoldPosition` | `ArrivalBehavior` | `()` | — | |
+| `StepAsideReturnHome` | `ArrivalBehavior` | `(options?)` | `horizon`, `inflate`, `lookRadius`, `sideStepSpeed`, `returnDelay`, `homeTolerance`, `giveUpTime` | |
+| `OverlapResolver` | — | `(options?)` | `iterations`, `stiffness` | |
+| `DensityCostModel` | `CongestionModel` | `(options?)` | `smoothingTime`, `freeDensity`, `costPerDensity`, `maxSurcharge`, `riseThreshold`, `fallThreshold`, `maxStep`, `commitInterval`, `dwellTime` | `surchargeAt(ne, se)`, `baseCostAt(ne, se)` |
+
+The options types follow the class names: `FlowRouteGuidanceOptions`, `PathGuidanceOptions`, `SocialForceSolverOptions` (plus `SocialForceSolverParts`), `OrcaSolverOptions`, `SideRuleOptions`, `PowerLawOptions`, `SeparationOptions`, `SlotTargetsOptions`, `StepAsideReturnHomeOptions`, `OverlapResolverOptions`, `DensityCostOptions`.
+
+### Crowd utilities
+
+```typescript
+// NavigationView over a grid, reading the live cost arrays.
+class GridNavigation implements NavigationView {
+  constructor(grid: Grid);
+  sectorObjectAt(ne: number, se: number): Sector | undefined;
+  allSectors(): readonly (Sector | undefined)[];
+}
+
+// Exponentially smoothed density in agents per cell.
+class DensityField implements DensityFieldView {
+  constructor(width: number, height: number, dt: number, smoothingTime: number);
+  setSmoothing(dt: number, smoothingTime: number): void;
+  splat(x: number, y: number, weight?: number): void;
+  update(): void;
+  activeCells(): { readonly cells: Int32Array; readonly count: number };
+  total(): number;
+  clear(): void;
+}
+
+// Walls: move a circle in sub-steps with sliding, push it out of blocked cells, move a point into the nearest free cell.
+moveWithWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, radius: number, dx: number, dy: number): void;
+resolveWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, radius: number): boolean;
+pushOut(nav: NavigationView, pos: Vec2): boolean;
+
+// Time until two discs touch; Infinity when never, 0 when overlapping.
+timeToCollision(x: number, y: number, vx: number, vy: number, r: number): number;
+
+// Math: engine functions or bit-identical ones.
+nativeMath: CrowdMath; strictMath: CrowdMath;
+strictExp(x: number): number; strictSin(x: number): number; strictCos(x: number): number;
+
+// Snapshots: binary state for custom components.
+SNAPSHOT_FORMAT_VERSION: number;
+class SnapshotWriter { number(v); boolean(v); string(v); numbers(v: ArrayLike<number>); byteArray(v: Uint8Array); finish(): Uint8Array }
+class SnapshotReader { constructor(snapshot: Uint8Array); number(); boolean(); string(); numbers(): Float64Array; byteArray(): Uint8Array; expect(what, actual, expected); assertEnd() }
+class SnapshotError extends Error {}
+```
+
+`Vec2` is `{ x, y }` with `x` along `ne` and `y` along `se`. The helpers write into `out` and return it, so `out` may be an input: `vec2`, `set`, `copy`, `add`, `sub`, `scale`, `addScaled`, `normalize`, `clampLength`, `perpRight`. `dot`, `cross`, `length`, `lengthSq` and `distanceSq` return numbers; `VEC2_EPSILON_SQ` is the zero threshold of `normalize()`.

@@ -5,6 +5,13 @@ Versioning and releases of `@leptoquark1/openage-pfadfinder` and
 [Changesets](https://github.com/changesets/changesets). Each package has its own
 version and `CHANGELOG.md`.
 
+## Contents
+
+1. [Rule: the version only changes for package changes](#rule-the-version-only-changes-for-package-changes)
+2. [CI](#ci)
+3. [Release flow](#release-flow)
+4. [Troubleshooting](#troubleshooting)
+
 ## Rule: the version only changes for package changes
 
 The library lives in `packages/pfadfinder/`, the crowd plugin in `packages/crowd/`.
