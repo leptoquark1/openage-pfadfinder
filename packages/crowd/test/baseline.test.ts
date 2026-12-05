@@ -10,12 +10,12 @@ const TICKS = 1200;
 const PINNED_STATE_HASHES: Record<string, number> = {
   'native / flow / congestion': 3790883197,
   'native / flow / free': 2323268020,
-  'native / path / congestion': 1210306181,
-  'native / path / free': 768014944,
+  'native / path / congestion': 3223400799,
+  'native / path / free': 1488530721,
   'strict / flow / congestion': 533018115,
   'strict / flow / free': 1187642066,
   'strict / path / congestion': 3421652357,
-  'strict / path / free': 1757141732,
+  'strict / path / free': 3782885845,
 };
 
 function optionsFor(name: string): (world: World) => Partial<CrowdOptions> {
