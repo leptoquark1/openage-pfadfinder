@@ -59,7 +59,7 @@
     "prepublishOnly": "pnpm -w run check"
   },
   "peerDependencies": {
-    "@leptoquark1/openage-pfadfinder": "^2.0.0"
+    "@leptoquark1/openage-pfadfinder": "^2.2.0"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "0.18.5",

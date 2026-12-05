@@ -8,7 +8,6 @@ import {
   type Pathfinder,
   type SectorId,
   type TileDelta,
-  xyToIndex,
 } from '@leptoquark1/openage-pfadfinder';
 import { isSweepClear } from '../collision/walls.js';
 import type { CrowdContext, NavigationView } from '../context.js';
@@ -36,17 +35,6 @@ export interface FlowRouteGuidanceOptions {
   /** Routes no agent used for this many ticks are dropped. Default 200. */
   readonly routeTtl?: number;
 }
-
-const FLOW_DELTAS: readonly (readonly [number, number])[] = [
-  [0, -1],
-  [1, -1],
-  [1, 0],
-  [1, 1],
-  [0, 1],
-  [-1, 1],
-  [-1, 0],
-  [-1, -1],
-];
 
 const FRESH = 0;
 const STALE = 1;
@@ -595,7 +583,8 @@ export class FlowRouteGuidance implements GuidanceProvider {
     const next = route.next(ne, se)!;
     const jumpsToGoal = Math.abs(next.ne - ne) > 1 || Math.abs(next.se - se) > 1;
     if (jumpsToGoal && !isSweepClear(nav, x, y, next.ne + 0.5, next.se + 0.5, radius)) {
-      return this.flowStepOf(route, ne, se, nav.width);
+      const step = route.nextAlongFlow(ne, se)!;
+      return step.ne + step.se * nav.width;
     }
     let aimNe = next.ne;
     let aimSe = next.se;
@@ -637,14 +626,6 @@ export class FlowRouteGuidance implements GuidanceProvider {
       aimSe = curSe;
     }
     return aimNe + aimSe * nav.width;
-  }
-
-  private flowStepOf(route: FlowRoute, ne: number, se: number, width: number): number {
-    const { sector, flowField } = route.getSteps().at(-1)!;
-    const size = this.grid.getSectorSize();
-    const origin = sector.getPosition();
-    const [dNe, dSe] = FLOW_DELTAS[flowField.getDir(xyToIndex(ne - origin.x * size, se - origin.y * size, size))]!;
-    return ne + dNe + (se + dSe) * width;
   }
 
   private keyOf(group: number, ne: number, se: number, width: number, height: number): number {
