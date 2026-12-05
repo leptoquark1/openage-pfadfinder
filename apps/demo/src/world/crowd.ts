@@ -188,7 +188,10 @@ export const CROWD_PARAMETERS: { readonly [G in OptionGroup]: ParameterGroup<G> 
   },
   orca: {
     title: 'ORCA',
-    parameters: [number('timeHorizon', 'Time horizon', 's', 0.25, 10, 0.25)],
+    parameters: [
+      number('timeHorizon', 'Time horizon', 's', 0.25, 10, 0.25),
+      number('obstacleTimeHorizon', 'Obstacle time horizon', 's', 0, 2, 0.05),
+    ],
   },
   slots: {
     title: 'Slots',
@@ -307,7 +310,7 @@ const ORCA_RTS: CrowdSettings = {
   options: {
     ...LIBRARY_OPTIONS,
     simulation: { ...LIBRARY_OPTIONS.simulation, neighborRadius: 6, arrivalChainGap: 0 },
-    orca: { timeHorizon: 1 },
+    orca: { ...LIBRARY_OPTIONS.orca, timeHorizon: 1 },
     slots: { spacing: 0.5, searchRadius: 6 },
     stepAside: { ...LIBRARY_OPTIONS.stepAside, horizon: 1, lookRadius: 4 },
   },

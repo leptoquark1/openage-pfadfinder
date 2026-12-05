@@ -7,6 +7,7 @@ import {
   type SectorId,
   type Waypoint,
 } from '@leptoquark1/openage-pfadfinder';
+import { isSweepClear } from '../collision/walls.js';
 import type { CrowdContext } from '../context.js';
 import { integer, nonNegative, positive } from '../options.js';
 import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
@@ -48,7 +49,8 @@ interface AgentPath {
  * classic RTS games do.
  *
  * The agent heads for the center of its current waypoint, skips ahead while
- * the straight line to the next one is clear, and plans again when the line
+ * its body can sweep straight to the next one (see `isSweepClear`), and
+ * plans again when the line
  * to its waypoint is blocked (outside the budget), when a STALE
  * invalidation came in, or every `replanInterval` (both within the budget).
  * UNSAFE invalidations need no extra handling: a path that became blocked is
@@ -176,11 +178,12 @@ export class PathGuidance implements GuidanceProvider {
     const ne = Math.floor(x);
     const se = Math.floor(y);
     const maxSpeed = agents.maxSpeed(i);
+    const radius = agents.radius(i);
 
     if (goalNe < 0 || goalSe < 0 || goalNe >= nav.width || goalSe >= nav.height || nav.isBlocked(goalNe, goalSe)) {
       return GuidanceStatus.UNREACHABLE;
     }
-    if (isOwnTarget(targetX, targetY, goalNe, goalSe) && isLineWalkable(this.grid, ne, se, destNe, destSe)) {
+    if (isOwnTarget(targetX, targetY, goalNe, goalSe) && isSweepClear(nav, x, y, targetX, targetY, radius)) {
       aimAt(x, y, targetX, targetY, targetX, targetY, maxSpeed, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
@@ -232,7 +235,8 @@ export class PathGuidance implements GuidanceProvider {
       path.index++;
       wp = wps[path.index]!;
     }
-    if (path.index < wps.length - 1 && this.lineClear(ne, se, wps[path.index + 1]!)) {
+    const after = wps[path.index + 1];
+    if (after && isSweepClear(nav, x, y, after.ne + 0.5, after.se + 0.5, radius)) {
       path.index++;
       wp = wps[path.index]!;
     }

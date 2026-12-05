@@ -1,11 +1,13 @@
-import type { CrowdContext, NeighborList } from '../context.js';
-import { positive } from '../options.js';
+import type { CrowdContext, NavigationView, NeighborList } from '../context.js';
+import { nonNegative, positive } from '../options.js';
 import type { Vec2 } from '../vec2.js';
 import type { VelocitySolver } from './types.js';
 
 export interface OrcaSolverOptions {
   /** Collisions with other agents are avoided for this long (seconds); larger values react earlier and more cautiously. Default 2. */
   readonly timeHorizon?: number;
+  /** Collisions with blocked cells are avoided for this long (seconds); walls nearer than `radius + obstacleTimeHorizon · maxSpeed` constrain the velocity; 0 turns the obstacle lines off. Default 0. */
+  readonly obstacleTimeHorizon?: number;
 }
 
 const RVO_EPSILON = 0.00001;
@@ -40,13 +42,19 @@ export class OrcaLines {
 
 /**
  * Optimal Reciprocal Collision Avoidance (van den Berg, Guy, Lin and
- * Manocha, Robotics Research, 2011), ported from RVO2 without obstacles.
+ * Manocha, Robotics Research, 2011), ported from RVO2.
  *
  * Every neighbor contributes a half-plane of velocities that stay
  * collision-free for `timeHorizon`, each agent taking half the
- * responsibility. A linear program picks the velocity closest to the
- * preferred one within the top speed; when the half-planes leave no room,
- * a second program picks the velocity that violates them least.
+ * responsibility. With an `obstacleTimeHorizon` above 0, every blocked cell
+ * within reach contributes a half-plane that limits the speed towards its
+ * nearest point, so the agent reaches it no sooner than after
+ * `obstacleTimeHorizon`; the agent takes the full responsibility, and these
+ * half-planes always hold. They keep agents off corners but jam crowds in
+ * narrow passages, so they are off by default. A linear program picks
+ * the velocity closest to the preferred one within the top speed; when the
+ * half-planes leave no room, a second program picks the velocity that
+ * violates the neighbors' half-planes least.
  *
  * With neighbors, the preferred velocity turns slightly to the agent's right, so two
  * agents meeting exactly head-on pass each other instead of braking in
@@ -59,6 +67,7 @@ export class OrcaLines {
  */
 export class OrcaSolver implements VelocitySolver {
   private timeHorizon = 2;
+  private obstacleTimeHorizon = 0;
   private readonly lines = new OrcaLines();
   private readonly projected = new OrcaLines();
 
@@ -69,11 +78,15 @@ export class OrcaSolver implements VelocitySolver {
   /** Change options while the simulation runs; omitted ones keep their value. */
   configure(options: OrcaSolverOptions): void {
     this.timeHorizon = positive('timeHorizon', options.timeHorizon ?? this.timeHorizon);
+    this.obstacleTimeHorizon = nonNegative(
+      'obstacleTimeHorizon',
+      options.obstacleTimeHorizon ?? this.obstacleTimeHorizon,
+    );
   }
 
   /** Current options. */
   get options(): Required<OrcaSolverOptions> {
-    return { timeHorizon: this.timeHorizon };
+    return { timeHorizon: this.timeHorizon, obstacleTimeHorizon: this.obstacleTimeHorizon };
   }
 
   solve(ctx: CrowdContext, i: number, neighbors: NeighborList, preferred: Readonly<Vec2>, out: Vec2): void {
@@ -83,10 +96,15 @@ export class OrcaSolver implements VelocitySolver {
     const vx = agents.vx(i);
     const vy = agents.vy(i);
     const radius = agents.radius(i);
+    const maxSpeed = agents.maxSpeed(i);
     const invTimeHorizon = 1 / this.timeHorizon;
     const invTimeStep = 1 / ctx.dt;
     const lines = this.lines;
     lines.clear();
+    if (this.obstacleTimeHorizon > 0) {
+      pushObstacleLines(ctx.navigation, x, y, radius, maxSpeed, this.obstacleTimeHorizon, lines);
+    }
+    const obstacleCount = lines.count;
     for (let n = 0; n < neighbors.count; n++) {
       const j = neighbors.index[n]!;
       const relX = agents.x(j) - x;
@@ -142,13 +160,49 @@ export class OrcaSolver implements VelocitySolver {
       }
       lines.push(vx + 0.5 * uX, vy + 0.5 * uY, directionX, directionY);
     }
-    const maxSpeed = agents.maxSpeed(i);
-    const turn = lines.count > 0 ? SYMMETRY_BREAKING_TURN : 0;
+    const turn = lines.count > obstacleCount ? SYMMETRY_BREAKING_TURN : 0;
     const optX = preferred.x - turn * preferred.y;
     const optY = preferred.y + turn * preferred.x;
     const failedLine = linearProgram2(lines, maxSpeed, optX, optY, false, out);
     if (failedLine < lines.count) {
-      linearProgram3(lines, failedLine, maxSpeed, out, this.projected);
+      linearProgram3(lines, obstacleCount, failedLine, maxSpeed, out, this.projected);
+    }
+  }
+}
+
+function pushObstacleLines(
+  nav: NavigationView,
+  x: number,
+  y: number,
+  radius: number,
+  maxSpeed: number,
+  obstacleTimeHorizon: number,
+  lines: OrcaLines,
+): void {
+  const range = radius + obstacleTimeHorizon * maxSpeed;
+  const rangeSq = range * range;
+  const se1 = Math.floor(y + range);
+  const ne1 = Math.floor(x + range);
+  for (let se = Math.floor(y - range); se <= se1; se++) {
+    for (let ne = Math.floor(x - range); ne <= ne1; ne++) {
+      if (!nav.isBlocked(ne, se)) {
+        continue;
+      }
+      const awayX = x - Math.max(ne, Math.min(x, ne + 1));
+      const awayY = y - Math.max(se, Math.min(y, se + 1));
+      const distSq = awayX * awayX + awayY * awayY;
+      const cornerInsideWall =
+        awayX !== 0 &&
+        awayY !== 0 &&
+        (nav.isBlocked(ne + Math.sign(awayX), se) || nav.isBlocked(ne, se + Math.sign(awayY)));
+      if (distSq === 0 || distSq > rangeSq || cornerInsideWall) {
+        continue;
+      }
+      const dist = Math.sqrt(distSq);
+      const normalX = awayX / dist;
+      const normalY = awayY / dist;
+      const approachSpeed = Math.max(0, dist - radius) / obstacleTimeHorizon;
+      lines.push(-normalX * approachSpeed, -normalY * approachSpeed, normalY, -normalX);
     }
   }
 }
@@ -243,6 +297,7 @@ export function linearProgram2(
 
 export function linearProgram3(
   lines: OrcaLines,
+  obstacleCount: number,
   beginLine: number,
   radius: number,
   result: Vec2,
@@ -258,7 +313,10 @@ export function linearProgram3(
     const pointX = lines.pointX[k]!;
     const pointY = lines.pointY[k]!;
     projected.clear();
-    for (let j = 0; j < k; j++) {
+    for (let j = 0; j < obstacleCount; j++) {
+      projected.push(lines.pointX[j]!, lines.pointY[j]!, lines.directionX[j]!, lines.directionY[j]!);
+    }
+    for (let j = obstacleCount; j < k; j++) {
       const otherDirectionX = lines.directionX[j]!;
       const otherDirectionY = lines.directionY[j]!;
       const otherPointX = lines.pointX[j]!;

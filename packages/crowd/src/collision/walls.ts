@@ -4,6 +4,7 @@ import type { Vec2 } from '../vec2.js';
 const PASSES = 3;
 const PUSH_OUT_LIMIT = 4096;
 const PUSH_OUT_INSET = 1e-3;
+const SWEEP_TOLERANCE = 1e-6;
 
 /**
  * Move a circle by (dx, dy) against the blocked cells, in sub-steps of at
@@ -176,6 +177,107 @@ export function pushOut(nav: NavigationView, pos: Vec2): boolean {
   pos.x = clamp(pos.x, bestNe + PUSH_OUT_INSET, bestNe + 1 - PUSH_OUT_INSET);
   pos.y = clamp(pos.y, bestSe + PUSH_OUT_INSET, bestSe + 1 - PUSH_OUT_INSET);
   return true;
+}
+
+/**
+ * True when a circle of `radius` moving straight from (fromX, fromY) to
+ * (toX, toY) passes every blocked cell at a distance of at least `radius`.
+ * Only cells the circle approaches and then leaves behind count: a cell it
+ * still approaches at the destination stops the body there instead of
+ * catching it on the way, and a cell it already moves away from at the start
+ * no longer holds it back.
+ */
+export function isSweepClear(
+  nav: NavigationView,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+  radius: number,
+): boolean {
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const reach = Math.max(0, radius - SWEEP_TOLERANCE);
+  const se0 = Math.floor(Math.min(fromY, toY) - radius);
+  const se1 = Math.floor(Math.max(fromY, toY) + radius);
+  for (let se = se0; se <= se1; se++) {
+    let enter = 0;
+    let exit = 1;
+    if (dy !== 0) {
+      const a = (se - radius - fromY) / dy;
+      const b = (se + 1 + radius - fromY) / dy;
+      enter = Math.max(0, Math.min(a, b));
+      exit = Math.min(1, Math.max(a, b));
+    }
+    if (enter > exit) {
+      continue;
+    }
+    const enterX = fromX + enter * dx;
+    const exitX = fromX + exit * dx;
+    const ne0 = Math.floor(Math.min(enterX, exitX) - radius);
+    const ne1 = Math.floor(Math.max(enterX, exitX) + radius);
+    for (let ne = ne0; ne <= ne1; ne++) {
+      if (nav.isBlocked(ne, se) && passesCellWithin(fromX, fromY, dx, dy, ne, se, reach)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function passesCellWithin(
+  x: number,
+  y: number,
+  dx: number,
+  dy: number,
+  ne: number,
+  se: number,
+  reach: number,
+): boolean {
+  const startClosesIn = dx * (x - clamp(x, ne, ne + 1)) + dy * (y - clamp(y, se, se + 1)) < 0;
+  const toX = x + dx;
+  const toY = y + dy;
+  const endMovesAway = dx * (toX - clamp(toX, ne, ne + 1)) + dy * (toY - clamp(toY, se, se + 1)) > 0;
+  if (!startClosesIn || !endMovesAway) {
+    return false;
+  }
+  if (crossesCell(x, y, dx, dy, ne, se)) {
+    return true;
+  }
+  const reachSq = reach * reach;
+  return (
+    cornerDistanceSq(ne, se, x, y, dx, dy) < reachSq ||
+    cornerDistanceSq(ne + 1, se, x, y, dx, dy) < reachSq ||
+    cornerDistanceSq(ne, se + 1, x, y, dx, dy) < reachSq ||
+    cornerDistanceSq(ne + 1, se + 1, x, y, dx, dy) < reachSq
+  );
+}
+
+function crossesCell(x: number, y: number, dx: number, dy: number, ne: number, se: number): boolean {
+  const enter = Math.max(0, slabEnter(x, dx, ne), slabEnter(y, dy, se));
+  const exit = Math.min(1, slabExit(x, dx, ne), slabExit(y, dy, se));
+  return enter <= exit;
+}
+
+function slabEnter(from: number, delta: number, lo: number): number {
+  if (delta === 0) {
+    return from >= lo && from <= lo + 1 ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
+  }
+  return Math.min((lo - from) / delta, (lo + 1 - from) / delta);
+}
+
+function slabExit(from: number, delta: number, lo: number): number {
+  if (delta === 0) {
+    return from >= lo && from <= lo + 1 ? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY;
+  }
+  return Math.max((lo - from) / delta, (lo + 1 - from) / delta);
+}
+
+function cornerDistanceSq(cornerX: number, cornerY: number, x: number, y: number, dx: number, dy: number): number {
+  const t = clamp(((cornerX - x) * dx + (cornerY - y) * dy) / (dx * dx + dy * dy), 0, 1);
+  const ox = x + t * dx - cornerX;
+  const oy = y + t * dy - cornerY;
+  return ox * ox + oy * oy;
 }
 
 const NEIGHBORS: readonly (readonly [number, number])[] = [

@@ -48,7 +48,7 @@ export type { DensityCostOptions } from './congestion/density-cost.js';
 export { DensityCostModel } from './congestion/density-cost.js';
 export { DensityField } from './congestion/density-field.js';
 
-export { moveWithWalls, pushOut, resolveWalls } from './collision/walls.js';
+export { isSweepClear, moveWithWalls, pushOut, resolveWalls } from './collision/walls.js';
 export { GridNavigation } from './navigation.js';
 export { SNAPSHOT_FORMAT_VERSION, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
 export { nativeMath, strictCos, strictExp, strictMath, strictSin } from './strict-math.js';
