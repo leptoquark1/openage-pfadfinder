@@ -59,7 +59,7 @@ interface RouteRecord {
   readonly versions: readonly number[];
   status: number;
   lastUsed: number;
-  readonly aims: Map<number, number>;
+  readonly aimsByRadius: Map<number, Map<number, number>>;
 }
 
 interface AgentGuide {
@@ -145,7 +145,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
     if (lookahead !== this.lookahead) {
       for (const list of this.routes.values()) {
         for (const rec of list) {
-          rec.aims.clear();
+          rec.aimsByRadius.clear();
         }
       }
     }
@@ -272,10 +272,15 @@ export class FlowRouteGuidance implements GuidanceProvider {
 
     const width = nav.width;
     const cell = ne + se * width;
-    let aimCell = rec.aims.get(cell);
+    let aims = rec.aimsByRadius.get(radius);
+    if (!aims) {
+      aims = new Map();
+      rec.aimsByRadius.set(radius, aims);
+    }
+    let aimCell = aims.get(cell);
     if (aimCell === undefined) {
-      aimCell = this.aimAlong(nav, rec.route, ne + 0.5, se + 0.5, 0, goalNe, goalSe);
-      rec.aims.set(cell, aimCell);
+      aimCell = this.aimAlong(nav, rec.route, ne + 0.5, se + 0.5, radius, goalNe, goalSe);
+      aims.set(cell, aimCell);
     }
     if (!isSweepClear(nav, x, y, (aimCell % width) + 0.5, Math.floor(aimCell / width) + 0.5, radius)) {
       aimCell = this.aimAlong(nav, rec.route, x, y, radius, goalNe, goalSe);
@@ -437,7 +442,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
         versions: costFields.map((costField, k) => costField.getVersion() - offsets[k]!),
         status: reader.number(),
         lastUsed: reader.number(),
-        aims: new Map(),
+        aimsByRadius: new Map(),
       });
     }
     for (let n = reader.number(); n > 0; n--) {
@@ -544,7 +549,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
       versions: costFields.map(cf => cf.getVersion()),
       status: FRESH,
       lastUsed: this.tick,
-      aims: new Map(),
+      aimsByRadius: new Map(),
     };
     const list = this.routes.get(key);
     if (list) {

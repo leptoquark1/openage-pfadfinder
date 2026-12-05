@@ -8,12 +8,12 @@ import { runCorridorScenario, type World } from './helpers.ts';
 const TICKS = 1200;
 
 const PINNED_STATE_HASHES: Record<string, number> = {
-  'native / flow / congestion': 3790883197,
-  'native / flow / free': 2323268020,
+  'native / flow / congestion': 895686426,
+  'native / flow / free': 3783761879,
   'native / path / congestion': 3223400799,
   'native / path / free': 1488530721,
-  'strict / flow / congestion': 533018115,
-  'strict / flow / free': 1187642066,
+  'strict / flow / congestion': 3243361458,
+  'strict / flow / free': 4083553090,
   'strict / path / congestion': 3421652357,
   'strict / path / free': 3782885845,
 };
