@@ -2,34 +2,44 @@
 
 # openage Pfadfinder
 
-[![npm](https://img.shields.io/npm/v/@leptoquark1/openage-pfadfinder)](https://www.npmjs.com/package/@leptoquark1/openage-pfadfinder)
-[![GitHub license](https://img.shields.io/github/license/leptoquark1/openage-pfadfinder)](https://github.com/leptoquark1/@leptoquark1/openage-pfadfinder)
+[![npm](https://img.shields.io/npm/v/@leptoquark1/openage-pfadfinder?label=pfadfinder)](https://www.npmjs.com/package/@leptoquark1/openage-pfadfinder)
+[![npm](https://img.shields.io/npm/v/@leptoquark1/openage-pfadfinder-crowd?label=crowd)](https://www.npmjs.com/package/@leptoquark1/openage-pfadfinder-crowd)
+[![GitHub license](https://img.shields.io/github/license/leptoquark1/openage-pfadfinder)](https://github.com/leptoquark1/openage-pfadfinder)
 [![npm](https://img.shields.io/badge/Interactive-Demo-blue?logo=htmx)](https://leptoquark1.github.io/openage-pfadfinder/)
 
 > TypeScript port of the Pathfinding Subsystem
 
-A dependency-free, native ESM TypeScript library implementing two-stage hierarchical flow-field
-pathfinding — a port of the [openage](https://github.com/SFTtech/openage) pathfinding system based on
-_Crowd Pathfinding and Steering Using Flow Field Tiles_ by Elijah Emerson.
+Dependency-free, native ESM TypeScript packages:
 
-<small>Learn more about the underlying Pathfinding in [openage Documentation](https://github.com/SFTtech/openage/tree/master/doc/code/pathfinding) or use the interactive Guide in the interactive Demo.</small>
+| Package | Purpose |
+| --- | --- |
+| `@leptoquark1/openage-pfadfinder` | Two-stage hierarchical flow-field pathfinding, a port of the [openage](https://github.com/SFTtech/openage) pathfinding system based on _Crowd Pathfinding and Steering Using Flow Field Tiles_ by Elijah Emerson |
+| `@leptoquark1/openage-pfadfinder-crowd` | Crowd simulation on top of the pathfinder: collision avoidance, arrival in formation and congestion costs, deterministic for lockstep games |
+
+Architecture, algorithms, performance and the project structure are described in [docs/README.md](https://github.com/leptoquark1/openage-pfadfinder/blob/main/docs/README.md).
 
 ### [→ Try the interactive Demo](https://leptoquark1.github.io/openage-pfadfinder/)
 
 ## Installation
 
+The pathfinder works on its own; the crowd package needs the pathfinder as a peer dependency.
+
 ```bash
+# Pathfinding only
 pnpm add @leptoquark1/openage-pfadfinder
-npm install @leptoquark1/openage-pfadfinder
-yarn add @leptoquark1/openage-pfadfinder
+
+# Pathfinding and crowd simulation
+pnpm add @leptoquark1/openage-pfadfinder @leptoquark1/openage-pfadfinder-crowd
 ```
 
-The package is ESM-only and ships TypeScript declarations.
+`npm install` and `yarn add` take the same package names. Both packages are ESM-only and ship TypeScript declarations.
 
 ## Usage
 
+### Pathfinder
+
 ```typescript
-import { Pathfinder, Grid, Sector, CostField, COST_MIN, COST_IMPASSABLE } from '@leptoquark1/openage-pfadfinder';
+import { Pathfinder, Grid, Sector, CostField, COST_MIN } from '@leptoquark1/openage-pfadfinder';
 
 // Create a 4×4 grid with 10×10 sectors
 const grid = new Grid(0, { width: 4, height: 4 }, 10);
@@ -63,91 +73,40 @@ console.log(path.result); // PathResult.FOUND (0)
 console.log(path.waypoints); // [{ ne: 2, se: 3 }, { ne: 12, se: 10 }, ...]
 ```
 
-For the full API reference — every class, field and helper with signatures — see [docs/API.md](docs/API.md).
+Every class, field and helper with its signature is listed in the [API reference](https://github.com/leptoquark1/openage-pfadfinder/blob/main/docs/API.md).
 
-## Architecture
+### Crowd simulation
 
-Two-stage hierarchical pathfinding:
+The crowd moves many units along the pathfinder's routes on the same grid.
 
-1. **High-Level (Portal A\*)** — A* search on the portal graph to find which sectors to traverse
-2. **Low-Level (Flow Fields)** — Per-sector cost → integration → flow field pipeline
+```typescript
+import { CrowdSimulation, crowdPresets } from '@leptoquark1/openage-pfadfinder-crowd';
 
-```text
-PathRequest → Grid → identify start/target sectors
-  → Portal A* (high-level path through sectors)
-  → Flow-Field integration per sector (low-level directions)
-  → Waypoint extraction
-  → Path returned
+// One crowd on grid 0 of the pathfinder above, advanced in fixed steps of 1/20 s
+const crowd = new CrowdSimulation(pathfinder, 0, { timestep: 1 / 20, ...crowdPresets.orca() });
+
+const unit = crowd.addAgent({ position: { x: 2.5, y: 3.5 }, radius: 0.4, maxSpeed: 2, goal: { ne: 35, se: 28 } });
+
+// Each frame: step, then read the agent back
+crowd.step();
+console.log(crowd.getPosition(unit), crowd.getState(unit), crowd.hasArrived(unit));
 ```
 
-### Core Concepts
-
-| Component            | Description                                                                                   |
-| -------------------- | --------------------------------------------------------------------------------------------- |
-| **CostField**        | Per-cell movement cost (Uint8Array, 1–254 passable, 255 impassable)                           |
-| **IntegrationField** | Accumulated cost from target via wavefront + LOS (Uint16Array + Uint8Array flags)             |
-| **FlowField**        | Per-cell movement direction toward lowest-cost neighbor (Uint8Array, 4-bit dir + 4-bit flags) |
-| **Sector**           | Square grid subdivision with its own CostField + Portals                                      |
-| **Portal**           | Bidirectional gateway between adjacent sectors                                                |
-| **Grid**             | Collection of sectors, manages portal graph                                                   |
-| **Integrator**       | Orchestrates field computation with caching                                                   |
-| **Pathfinder**       | Main interface — `getPath()` coordinates both stages                                          |
-
-### Algorithms
-
-- **LOS Integration** — Wavefront with Bresenham line-of-sight shadowcasting
-- **Cost Integration** — Dijkstra-like wavefront expansion (4-connected)
-- **Flow Field Build** — Gradient descent on integration costs (8-connected)
-- **Portal A\*** — A* on the portal graph with Euclidean heuristic
-- **Field Caching** — Integration/flow fields cached per portal-sector pair
-
-## Performance
-
-All fields use Typed Arrays (`Uint8Array`/`Uint16Array`) matching the C++ `uint8_t`/`uint16_t` data
-layout. The BinaryHeap provides O(log n) priority queue operations for A*.
-
-| Aspect            | C++ openage         | TypeScript             |
-| ----------------- | ------------------- | ---------------------- |
-| Cost Field        | `vector<uint8_t>`   | `Uint8Array`           |
-| Integration Cost  | `uint16_t`          | `Uint16Array`          |
-| Integration Flags | `uint8_t`           | `Uint8Array`           |
-| Flow Field        | `uint8_t` (4+4 bit) | `Uint8Array` (4+4 bit) |
-| Priority Queue    | PairingHeap         | BinaryHeap             |
-
-## Project structure
-
-```text
-packages/pfadfinder/                  Published library (@leptoquark1/openage-pfadfinder)
-  src/index.ts                        Public package entry point (subpath ".")
-  src/lib/core/                       Cost/integration/flow fields, integrator
-  src/lib/graph/                      Grid, Sector, Portal
-  src/lib/internal/                   BinaryHeap, Bresenham line
-  src/lib/pathfinding/                Pathfinder, portal graph A*, field cache, routing
-  src/shared/                         Constants, bit ops, coordinates, cost-map helpers, types
-  test/                               Vitest test suite
-packages/crowd/                       Crowd simulation plugin (@leptoquark1/openage-pfadfinder-crowd): steering, avoidance, lanes, congestion
-apps/demo/                            Interactive playground (React + Vite, deployed to GitHub Pages)
-docs/                                 API reference, release and benchmark documentation
-.github/workflows/                    CI and release automation
-.changeset/                           Changesets configuration
-```
+Strategies, options, determinism and snapshots are documented in the
+[crowd documentation](https://github.com/leptoquark1/openage-pfadfinder/blob/main/docs/CROWD.md).
 
 ## Development
 
-Requires Node.js `>=20`.
+Requires Node.js `>=20`. The workspace builds, lints and tests both packages and the demo together.
 
 ```bash
 pnpm install
-pnpm build       # library dist/, also needed by the demo's typecheck and tests
+pnpm build       # dist/ of both packages, also needed by the demo's typecheck and tests
 pnpm lint
 pnpm typecheck
 pnpm test
 pnpm test:coverage
 pnpm test:perf   # timing-sensitive demo benchmarks (excluded from `pnpm test`)
-pnpm benchmark   # updateCosts single vs. batched, Markdown table (`--json` for JSON, `--pretty` for a terminal table)
-pnpm benchmark latest         # compare the latest release ("Then") with this build ("Now")
-pnpm benchmark <other-build>  # compare another build ("Then") with this one ("Now")
-pnpm benchmark --docs         # also write the results to docs/BENCHMARK.md
 pnpm check:package
 ```
 
@@ -157,29 +116,32 @@ Run everything that CI runs:
 pnpm check
 ```
 
+### Benchmarks
+
+| Package | Command | Measures |
+| --- | --- | --- |
+| Pathfinder | `pnpm benchmark` | `updateCosts` single vs. batched, as a Markdown table (`--json` for JSON, `--pretty` for a terminal table) |
+| Pathfinder | `pnpm benchmark latest` / `pnpm benchmark <other-build>` | The latest release or another build ("Then") against this build ("Now") |
+| Crowd | `pnpm benchmark:crowd` | Time per `step()` for 100 to 10,000 agents, spread and jammed, with the default and the ORCA strategy |
+
+Both commands take `--docs` to write their results to [docs/BENCHMARK.md](https://github.com/leptoquark1/openage-pfadfinder/blob/main/docs/BENCHMARK.md).
+
 ### Demo
 
-An interactive playground showing the flow-field pathfinding in action: targets, roaming mobs, moving obstacles and a live
-performance panel.
+An interactive playground: roaming mobs and moving obstacles on the pathfinder's flow fields, a crowd scene with groups
+and switchable crowd strategies, and a live performance panel.
 
-Running the demo requires a built library:
+Running the demo requires built packages:
 
 ```bash
 pnpm build
-```
-
-Run demo with:
-
-```bash
 pnpm --filter @leptoquark1/openage-pfadfinder-demo dev
 ```
 
-Watch both with:
+Watch the packages and the demo together with:
 
 ```bash
 pnpm -r --parallel dev
 ```
 
-## License
-
-[GPL-3.0-or-later](LICENSE) (same as openage)
+Releasing both packages is described in [docs/RELEASING.md](https://github.com/leptoquark1/openage-pfadfinder/blob/main/docs/RELEASING.md).
