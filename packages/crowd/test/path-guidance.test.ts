@@ -102,6 +102,30 @@ describe('PathGuidance', () => {
     expect(ids.every(id => sim.getState(id) === 'ARRIVED')).toBe(true);
   });
 
+  it('skips only to waypoints it does not find blocked right after', () => {
+    const world = worldFromRows(
+      [
+        '################',
+        '#..............#',
+        '#..............#',
+        '#....#.........#',
+        '#..............#',
+        '#..............#',
+        '#..............#',
+        '#..............#',
+        '#..............#',
+        '################',
+      ],
+      8,
+    );
+    const guidance = new PathGuidance(world.pathfinder, 0, { replanInterval: 0 });
+    const sim = simulation(world, { guidance });
+    const id = sim.addAgent({ position: { x: 1.5, y: 2.3 }, radius: 0.35, maxSpeed: 2, goal: { ne: 12, se: 8 } });
+    runUntil(sim, () => sim.getState(id) === 'ARRIVED', 600);
+    expect(sim.getState(id)).toBe('ARRIVED');
+    expect(guidance.getPlanCount()).toBe(1);
+  });
+
   it('reports unreachable goals and retries them', () => {
     const world = openWorld(16, 16);
     world.grid.updateCosts(Array.from({ length: 16 }, (_, se) => ({ ne: 7, se, cost: COST_IMPASSABLE })));

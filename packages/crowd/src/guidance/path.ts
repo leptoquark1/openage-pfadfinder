@@ -236,7 +236,7 @@ export class PathGuidance implements GuidanceProvider {
       wp = wps[path.index]!;
     }
     const after = wps[path.index + 1];
-    if (after && isSweepClear(nav, x, y, after.ne + 0.5, after.se + 0.5, radius)) {
+    if (after && this.lineClear(ne, se, after) && isSweepClear(nav, x, y, after.ne + 0.5, after.se + 0.5, radius)) {
       path.index++;
       wp = wps[path.index]!;
     }
