@@ -179,14 +179,6 @@ export function pushOut(nav: NavigationView, pos: Vec2): boolean {
   return true;
 }
 
-/**
- * True when a circle of `radius` moving straight from (fromX, fromY) to
- * (toX, toY) passes every blocked cell at a distance of at least `radius`.
- * Only cells the circle approaches and then leaves behind count: a cell it
- * still approaches at the destination stops the body there instead of
- * catching it on the way, and a cell it already moves away from at the start
- * no longer holds it back.
- */
 export function isSweepClear(
   nav: NavigationView,
   fromX: number,

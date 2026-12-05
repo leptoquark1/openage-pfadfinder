@@ -6,7 +6,6 @@ import type { VelocitySolver } from './types.js';
 export interface OrcaSolverOptions {
   /** Collisions with other agents are avoided for this long (seconds); larger values react earlier and more cautiously. Default 2. */
   readonly timeHorizon?: number;
-  /** Collisions with blocked cells are avoided for this long (seconds); walls nearer than `radius + obstacleTimeHorizon · maxSpeed` constrain the velocity; 0 turns the obstacle lines off. Default 0. */
   readonly obstacleTimeHorizon?: number;
 }
 
