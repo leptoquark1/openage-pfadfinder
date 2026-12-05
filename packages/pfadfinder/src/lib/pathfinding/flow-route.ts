@@ -66,6 +66,14 @@ export class FlowRoute {
    * the route does not reach (e.g. behind a wall inside a route sector).
    */
   next(ne: number, se: number): TileDelta | null {
+    return this.stepFrom(ne, se, true);
+  }
+
+  nextAlongFlow(ne: number, se: number): TileDelta | null {
+    return this.stepFrom(ne, se, false);
+  }
+
+  private stepFrom(ne: number, se: number, jumpToTargetInSight: boolean): TileDelta | null {
     if (ne === this.target.ne && se === this.target.se) {
       return null;
     }
@@ -75,6 +83,7 @@ export class FlowRoute {
     for (const step of (sector && this.stepsOfSector.get(sector.getId())) ?? []) {
       const cell = this.cellAt(step, ne, se);
       if (
+        jumpToTargetInSight &&
         this.isLastStep(step) &&
         hasFlag(cell, FLOW_LOS_MASK) &&
         isLineWalkable(this.grid, ne, se, this.target.ne, this.target.se)

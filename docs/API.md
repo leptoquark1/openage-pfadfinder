@@ -75,6 +75,7 @@ class FlowRoute {
   getSteps(): readonly FlowStep[];    // sectors with their fields, start → target (e.g. for rendering)
   getSectorIds(): SectorId[];         // sector ids along the route, start → target
   next(ne: number, se: number): TileDelta | null;  // cell to step to from a unit on the route
+  nextAlongFlow(ne: number, se: number): TileDelta | null;  // like next(), but never the straight-sight jump to the target
   walk(start: TileDelta): Path;       // follow the fields once, emitting waypoints (same as Pathfinder.getPath)
 }
 ```
