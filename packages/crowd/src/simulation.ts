@@ -435,6 +435,7 @@ export class CrowdSimulation {
    */
   applyTerrain(changes: readonly CostChange[]): void {
     this.assertUsable();
+    const costsBefore = changes.map(({ ne, se }) => this.nav.cost(ne, se));
     let touched: ReadonlySet<SectorId>;
     if (this.congestion?.applyTerrain) {
       touched = this.congestion.applyTerrain(changes);
@@ -456,7 +457,7 @@ export class CrowdSimulation {
       touched = ids;
     }
     this.guidance.invalidate(touched, Invalidation.UNSAFE);
-    this.reassignTargetsNear(changes);
+    this.reassignTargetsNear(changes.filter(({ ne, se }, k) => this.nav.cost(ne, se) !== costsBefore[k]));
   }
 
   private reassignTargetsNear(changes: readonly CostChange[]): void {
@@ -839,6 +840,7 @@ export class CrowdSimulation {
       const j = cand[c]!;
       if (
         j === i ||
+        !store.goalSet[j] ||
         (store.stateCode[j] !== ARRIVED_CODE && store.stateCode[j] !== YIELDING_CODE) ||
         store.grp[j] !== store.grp[i] ||
         store.goalX[j] !== store.goalX[i] ||
