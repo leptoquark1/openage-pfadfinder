@@ -1,3 +1,4 @@
+import { COST_MIN } from '@leptoquark1/openage-pfadfinder';
 import { describe, expect, it } from 'vitest';
 import { PathGuidance } from '../src/guidance/path.ts';
 import { CrowdSimulation } from '../src/simulation.ts';
@@ -159,6 +160,15 @@ describe('SlotTargets', () => {
     sim.step();
     const after = sim.getTarget(ids[5]!);
     expect(clearance(world, after)).toBeGreaterThanOrEqual(0.35);
+  });
+
+  it('keeps the slot when a terrain change leaves the cost as it is', () => {
+    const world = openWorld(24, 24);
+    const { sim, ids } = parkingSim(world, 6);
+    sim.plan();
+    const target = sim.getTarget(ids[5]!);
+    sim.applyTerrain([{ ne: Math.floor(target.x), se: Math.floor(target.y), cost: COST_MIN }]);
+    expect(sim.agents.targetPending(sim.agents.indexOf(ids[5]!))).toBe(false);
   });
 
   it('validates and changes its options live', () => {
