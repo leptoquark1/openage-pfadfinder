@@ -1,5 +1,11 @@
 # @leptoquark1/openage-pfadfinder
 
+## 2.2.0
+
+### Minor Changes
+
+- 6b6f4e9: New `FlowRoute.nextAlongFlow()`: like `next()`, but always the neighbor along the flow direction of the cell, also where the target is in straight sight.
+
 ## 2.1.0
 
 ### Minor Changes
