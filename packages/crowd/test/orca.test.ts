@@ -181,7 +181,8 @@ describe('OrcaSolver', () => {
     expect(solver.options).toEqual({ timeHorizon: 4, obstacleTimeHorizon: 0.5 });
     expect(() => solver.configure({ timeHorizon: 0 })).toThrow(RangeError);
     expect(() => solver.configure({ obstacleTimeHorizon: -1 })).toThrow(RangeError);
+    expect(() => solver.configure({ timeHorizon: 5, obstacleTimeHorizon: -1 })).toThrow(RangeError);
     expect(() => new OrcaSolver({ timeHorizon: Number.NaN })).toThrow(RangeError);
-    expect(solver.options.timeHorizon).toBe(4);
+    expect(solver.options).toEqual({ timeHorizon: 4, obstacleTimeHorizon: 0.5 });
   });
 });
