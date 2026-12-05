@@ -77,11 +77,12 @@ export class OrcaSolver implements VelocitySolver {
 
   /** Change options while the simulation runs; omitted ones keep their value. */
   configure(options: OrcaSolverOptions): void {
-    this.timeHorizon = positive('timeHorizon', options.timeHorizon ?? this.timeHorizon);
+    const timeHorizon = positive('timeHorizon', options.timeHorizon ?? this.timeHorizon);
     this.obstacleTimeHorizon = nonNegative(
       'obstacleTimeHorizon',
       options.obstacleTimeHorizon ?? this.obstacleTimeHorizon,
     );
+    this.timeHorizon = timeHorizon;
   }
 
   /** Current options. */
