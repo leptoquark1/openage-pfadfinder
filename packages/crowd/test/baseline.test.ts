@@ -8,14 +8,14 @@ import { runCorridorScenario, type World } from './helpers.ts';
 const TICKS = 1200;
 
 const PINNED_STATE_HASHES: Record<string, number> = {
-  'native / flow / congestion': 3853609262,
-  'native / flow / free': 1010837306,
-  'native / path / congestion': 1209051965,
-  'native / path / free': 2870203082,
-  'strict / flow / congestion': 2041341579,
-  'strict / flow / free': 2088299734,
-  'strict / path / congestion': 3254473008,
-  'strict / path / free': 749651444,
+  'native / flow / congestion': 3790883197,
+  'native / flow / free': 2323268020,
+  'native / path / congestion': 1210306181,
+  'native / path / free': 768014944,
+  'strict / flow / congestion': 533018115,
+  'strict / flow / free': 1187642066,
+  'strict / path / congestion': 3421652357,
+  'strict / path / free': 1757141732,
 };
 
 function optionsFor(name: string): (world: World) => Partial<CrowdOptions> {

@@ -5,12 +5,13 @@ import {
   type FlowStep,
   type Grid,
   type GridId,
-  isLineWalkable,
   type Pathfinder,
   type SectorId,
   type TileDelta,
+  xyToIndex,
 } from '@leptoquark1/openage-pfadfinder';
-import type { CrowdContext } from '../context.js';
+import { isSweepClear } from '../collision/walls.js';
+import type { CrowdContext, NavigationView } from '../context.js';
 import { integer, nonNegative, positive } from '../options.js';
 import { SnapshotError, type SnapshotReader, type SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
@@ -35,6 +36,17 @@ export interface FlowRouteGuidanceOptions {
   /** Routes no agent used for this many ticks are dropped. Default 200. */
   readonly routeTtl?: number;
 }
+
+const FLOW_DELTAS: readonly (readonly [number, number])[] = [
+  [0, -1],
+  [1, -1],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [-1, 1],
+  [-1, 0],
+  [-1, -1],
+];
 
 const FRESH = 0;
 const STALE = 1;
@@ -81,6 +93,13 @@ interface AgentGuide {
  * the goal cell center heads straight for it once it is within `lookahead`
  * cells and in straight sight, so agents with different targets still
  * share the routes of their (group, goal).
+ *
+ * Straight sight means the agent's body, swept from its actual position,
+ * keeps its radius of clearance from every blocked cell it passes (see
+ * `isSweepClear`). Each cell caches the aim seen from its center; an agent
+ * whose body would catch a corner on the way there looks again from where
+ * it stands. Where the flow leads straight to the goal but the body would
+ * catch a corner, the agent follows the flow direction of its cell instead.
  */
 export class FlowRouteGuidance implements GuidanceProvider {
   private readonly pathfinder: Pathfinder;
@@ -211,6 +230,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
     const ne = Math.floor(x);
     const se = Math.floor(y);
     const maxSpeed = agents.maxSpeed(i);
+    const radius = agents.radius(i);
 
     const targetX = agents.targetX(i);
     const targetY = agents.targetY(i);
@@ -221,7 +241,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
     if (
       isOwnTarget(targetX, targetY, goalNe, goalSe) &&
       withinDistance(x, y, targetX, targetY, this.lookahead) &&
-      isLineWalkable(this.grid, ne, se, Math.floor(targetX), Math.floor(targetY))
+      isSweepClear(nav, x, y, targetX, targetY, radius)
     ) {
       aimAt(x, y, targetX, targetY, targetX, targetY, maxSpeed, this.slowRadius, out);
       return GuidanceStatus.OK;
@@ -254,8 +274,11 @@ export class FlowRouteGuidance implements GuidanceProvider {
     const cell = ne + se * width;
     let aimCell = rec.aims.get(cell);
     if (aimCell === undefined) {
-      aimCell = this.aimAlong(rec.route, ne, se, goalNe, goalSe, width);
+      aimCell = this.aimAlong(nav, rec.route, ne + 0.5, se + 0.5, 0, goalNe, goalSe);
       rec.aims.set(cell, aimCell);
+    }
+    if (!isSweepClear(nav, x, y, (aimCell % width) + 0.5, Math.floor(aimCell / width) + 0.5, radius)) {
+      aimCell = this.aimAlong(nav, rec.route, x, y, radius, goalNe, goalSe);
     }
     const aimNe = aimCell % width;
     const aimSe = (aimCell - aimNe) / width;
@@ -553,8 +576,22 @@ export class FlowRouteGuidance implements GuidanceProvider {
     return this.grid.getSector(sectorId)?.getCostField().getVersion();
   }
 
-  private aimAlong(route: FlowRoute, ne: number, se: number, goalNe: number, goalSe: number, width: number): number {
+  private aimAlong(
+    nav: NavigationView,
+    route: FlowRoute,
+    x: number,
+    y: number,
+    radius: number,
+    goalNe: number,
+    goalSe: number,
+  ): number {
+    const ne = Math.floor(x);
+    const se = Math.floor(y);
     const next = route.next(ne, se)!;
+    const jumpsToGoal = Math.abs(next.ne - ne) > 1 || Math.abs(next.se - se) > 1;
+    if (jumpsToGoal && !isSweepClear(nav, x, y, next.ne + 0.5, next.se + 0.5, radius)) {
+      return this.flowStepOf(route, ne, se, nav.width);
+    }
     let aimNe = next.ne;
     let aimSe = next.se;
     let curNe = next.ne;
@@ -572,7 +609,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
       const dSe = further.se - curSe;
       if (dNe !== dirNe || dSe !== dirSe) {
         if (!(curNe === aimNe && curSe === aimSe)) {
-          if (!isLineWalkable(this.grid, ne, se, curNe, curSe)) {
+          if (!isSweepClear(nav, x, y, curNe + 0.5, curSe + 0.5, radius)) {
             blocked = true;
             break;
           }
@@ -586,11 +623,23 @@ export class FlowRouteGuidance implements GuidanceProvider {
       curSe = further.se;
       ahead++;
     }
-    if (!blocked && !(curNe === aimNe && curSe === aimSe) && isLineWalkable(this.grid, ne, se, curNe, curSe)) {
+    if (
+      !blocked &&
+      !(curNe === aimNe && curSe === aimSe) &&
+      isSweepClear(nav, x, y, curNe + 0.5, curSe + 0.5, radius)
+    ) {
       aimNe = curNe;
       aimSe = curSe;
     }
-    return aimNe + aimSe * width;
+    return aimNe + aimSe * nav.width;
+  }
+
+  private flowStepOf(route: FlowRoute, ne: number, se: number, width: number): number {
+    const { sector, flowField } = route.getSteps().at(-1)!;
+    const size = this.grid.getSectorSize();
+    const origin = sector.getPosition();
+    const [dNe, dSe] = FLOW_DELTAS[flowField.getDir(xyToIndex(ne - origin.x * size, se - origin.y * size, size))]!;
+    return ne + dNe + (se + dSe) * width;
   }
 
   private keyOf(group: number, ne: number, se: number, width: number, height: number): number {

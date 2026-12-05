@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { linearProgram1, linearProgram2, linearProgram3, OrcaLines, OrcaSolver } from '../src/solvers/orca.ts';
+import { crowdPresets } from '../src/presets.ts';
 import type { Vec2 } from '../src/vec2.ts';
-import { contextOf, minGap, openWorld, runUntil, simulation } from './helpers.ts';
+import { GridNavigation } from '../src/navigation.ts';
+import { contextOf, minGap, openWorld, runUntil, simulation, worldFromRows } from './helpers.ts';
 
 function lines(...defs: [number, number, number, number][]): OrcaLines {
   const result = new OrcaLines();
@@ -55,7 +57,7 @@ describe('ORCA linear programs', () => {
     const out: Vec2 = { x: 0, y: 0 };
     const failed = linearProgram2(conflicting, 2, 0, 0, false, out);
     expect(failed).toBe(1);
-    linearProgram3(conflicting, failed, 2, out, new OrcaLines());
+    linearProgram3(conflicting, 0, failed, 2, out, new OrcaLines());
     expect(out.y).toBeCloseTo(0);
   });
 });
@@ -66,6 +68,33 @@ describe('OrcaSolver', () => {
     const out: Vec2 = { x: 0, y: 0 };
     new OrcaSolver().solve(ctx, 0, neighborsOf(0), { x: 1, y: 0.5 }, out);
     expect(out).toEqual({ x: 1, y: 0.5 });
+  });
+
+  it('closes in on a wall no faster than the obstacle time horizon allows', () => {
+    const { ctx, neighborsOf } = contextOf([{ x: 6.5, y: 2.5 }]);
+    const navigation = new GridNavigation(worldFromRows(['........', '........', '.......#'], 8).grid);
+    const out: Vec2 = { x: 0, y: 0 };
+    new OrcaSolver({ obstacleTimeHorizon: 0.25 }).solve({ ...ctx, navigation }, 0, neighborsOf(0), { x: 2, y: 1 }, out);
+    expect(out.x).toBeCloseTo((0.5 - 0.4) / 0.25);
+    expect(out.y).toBeCloseTo(1);
+    new OrcaSolver({ obstacleTimeHorizon: 0.25 }).solve(
+      { ...ctx, navigation },
+      0,
+      neighborsOf(0),
+      { x: -2, y: 0 },
+      out,
+    );
+    expect(out).toEqual({ x: -2, y: 0 });
+    new OrcaSolver().solve({ ...ctx, navigation }, 0, neighborsOf(0), { x: 1.5, y: 1 }, out);
+    expect(out).toEqual({ x: 1.5, y: 1 });
+  });
+
+  it('slides along a straight wall at full speed', () => {
+    const { ctx, neighborsOf } = contextOf([{ x: 3.3, y: 1.6 }]);
+    const navigation = new GridNavigation(worldFromRows(['........', '........', '########'], 8).grid);
+    const out: Vec2 = { x: 0, y: 0 };
+    new OrcaSolver({ obstacleTimeHorizon: 0.25 }).solve({ ...ctx, navigation }, 0, neighborsOf(0), { x: 2, y: 0 }, out);
+    expect(out).toEqual({ x: 2, y: 0 });
   });
 
   it('turns away from a head-on neighbor', () => {
@@ -119,12 +148,39 @@ describe('OrcaSolver', () => {
     expect(gap).toBeGreaterThan(-0.02);
   });
 
+  it('lets a crowd through a door one cell wide at full pace', { timeout: 20_000 }, () => {
+    const rows = Array.from({ length: 16 }, (_, se) =>
+      Array.from({ length: 32 }, (_, ne) =>
+        ne === 0 || se === 0 || ne === 31 || se === 15 || (ne === 16 && se !== 7) ? '#' : '.',
+      ).join(''),
+    );
+    const sim = simulation(worldFromRows(rows, 8), { ...crowdPresets.orca(), neighborRadius: 6 });
+    let seed = 1;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const ids = Array.from({ length: 30 }, () =>
+      sim.addAgent({
+        position: { x: 2 + random() * 11, y: 2 + random() * 12 },
+        radius: 0.35,
+        maxSpeed: 1.5,
+        goal: { ne: 26, se: 7 },
+      }),
+    );
+    const passed = runUntil(sim, () => ids.every(id => sim.getPosition(id).x > 17), 2000);
+    expect(passed).toBeLessThan(700);
+  });
+
   it('validates and changes its options live', () => {
     const solver = new OrcaSolver();
-    expect(solver.options).toEqual({ timeHorizon: 2 });
+    expect(solver.options).toEqual({ timeHorizon: 2, obstacleTimeHorizon: 0 });
     solver.configure({ timeHorizon: 4 });
-    expect(solver.options).toEqual({ timeHorizon: 4 });
+    expect(solver.options).toEqual({ timeHorizon: 4, obstacleTimeHorizon: 0 });
+    solver.configure({ obstacleTimeHorizon: 0.5 });
+    expect(solver.options).toEqual({ timeHorizon: 4, obstacleTimeHorizon: 0.5 });
     expect(() => solver.configure({ timeHorizon: 0 })).toThrow(RangeError);
+    expect(() => solver.configure({ obstacleTimeHorizon: -1 })).toThrow(RangeError);
     expect(() => new OrcaSolver({ timeHorizon: Number.NaN })).toThrow(RangeError);
     expect(solver.options.timeHorizon).toBe(4);
   });

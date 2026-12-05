@@ -214,6 +214,31 @@ describe('FlowRouteGuidance', () => {
     expect(runUntil(sim, () => sim.getState(id) === 'ARRIVED', 40)).toBeLessThan(20);
   });
 
+  for (const [aim, target] of [
+    ['the flow', undefined],
+    ['its own target', { x: 7.5, y: 2.1 }],
+  ] as const) {
+    it(`keeps its radius of clearance from a corner on the straight line to ${aim}`, () => {
+      const world = openWorld(16, 16);
+      world.grid.updateCosts([{ ne: 4, se: 1, cost: COST_IMPASSABLE }]);
+      const sim = simulation(world, { preferredModifiers: [], solver: new SocialForceSolver({ forces: [] }) });
+      const id = sim.addAgent({ position: { x: 1.5, y: 2.1 }, radius: 0.4, maxSpeed: 2 });
+      sim.setGoal(id, { ne: 7, se: 2 }, target);
+      let clearance = Infinity;
+      const arrival = runUntil(
+        sim,
+        () => {
+          const { x, y } = sim.getPosition(id);
+          clearance = Math.min(clearance, Math.hypot(x - Math.min(Math.max(x, 4), 5), y - Math.min(Math.max(y, 1), 2)));
+          return sim.getState(id) === 'ARRIVED';
+        },
+        200,
+      );
+      expect(arrival).toBeLessThan(200);
+      expect(clearance).toBeGreaterThan(0.45);
+    });
+  }
+
   it('keeps routes of very large group numbers apart', () => {
     const world = openWorld(32, 32);
     const guidance = new FlowRouteGuidance(world.pathfinder, 0);

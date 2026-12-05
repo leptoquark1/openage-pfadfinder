@@ -658,7 +658,7 @@ Every built-in strategy takes its options in the constructor, changes them live 
 | `FlowRouteGuidance` | `GuidanceProvider` | `(pathfinder, gridId, options?)` | `maxPlansPerTick`, `lookahead`, `slowRadius`, `retryInterval`, `routeTtl` | `getRoute(agent): FlowRoute \| null`, `getRouteCount()`, `getPlanCount()` |
 | `PathGuidance` | `GuidanceProvider` | `(pathfinder, gridId, options?)` | `maxPlansPerTick`, `replanInterval`, `waypointRadius`, `slowRadius`, `retryInterval` | `getPath(agent): readonly Waypoint[] \| null`, `getPlanCount()` |
 | `SocialForceSolver` | `VelocitySolver` | `(options? & { forces? })` | `relaxationTime` | `forces` default `[new PowerLawAvoidance(), new Separation()]` |
-| `OrcaSolver` | `VelocitySolver` | `(options?)` | `timeHorizon` | |
+| `OrcaSolver` | `VelocitySolver` | `(options?)` | `timeHorizon`, `obstacleTimeHorizon` | |
 | `SideRule` | `PreferredVelocityModifier` | `(options?)` | `side`, `strength`, `angle`, `horizon`, `inflate`, `lateral`, `overtake`, `overtakeBelow` | |
 | `PowerLawAvoidance` | `SteeringForce` | `(options?)` | `strength`, `tau0`, `horizon`, `tauMin`, `maxForce` | |
 | `Separation` | `SteeringForce` | `(options?)` | `range`, `strength` | |
@@ -692,10 +692,12 @@ class DensityField implements DensityFieldView {
   clear(): void;
 }
 
-// Walls: move a circle in sub-steps with sliding, push it out of blocked cells, move a point into the nearest free cell.
+// Walls: move a circle in sub-steps with sliding, push it out of blocked cells, move a point into the nearest free cell,
+// test whether a circle moving straight keeps its radius of clearance from the blocked cells it passes.
 moveWithWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, radius: number, dx: number, dy: number): void;
 resolveWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, radius: number): boolean;
 pushOut(nav: NavigationView, pos: Vec2): boolean;
+isSweepClear(nav: NavigationView, fromX: number, fromY: number, toX: number, toY: number, radius: number): boolean;
 
 // Time until two discs touch; Infinity when never, 0 when overlapping.
 timeToCollision(x: number, y: number, vx: number, vy: number, r: number): number;

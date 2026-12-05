@@ -199,7 +199,7 @@ describe('mobs as a crowd', () => {
     world.step(0, 100);
     world.setCrowdSettings({ options: { powerLaw: { strength: 3.3 }, orca: { timeHorizon: 4 } } });
     world.setCrowdSettings({ solver: 'orca' });
-    expect(world.getCrowdParts()!.solver.options).toEqual({ timeHorizon: 4 });
+    expect(world.getCrowdParts()!.solver.options).toEqual({ timeHorizon: 4, obstacleTimeHorizon: 0 });
     world.setCrowdSettings({ solver: 'socialForce' });
     expect(world.getCrowdParts()!.powerLaw!.options.strength).toBe(3.3);
   });
@@ -221,7 +221,7 @@ describe('mobs as a crowd', () => {
     });
     expect(world.getCrowdParts()).toBe(parts);
     expect(parts.simulation.options.neighborRadius).toBe(7);
-    expect(parts.solver.options).toEqual({ timeHorizon: 3 });
+    expect(parts.solver.options).toEqual({ timeHorizon: 3, obstacleTimeHorizon: 0 });
     expect((parts.targets as SlotTargets).options.spacing).toBe(1);
     expect((parts.arrival as StepAsideReturnHome).options.returnDelay).toBe(2);
     expect(parts.overlap.options.iterations).toBe(2);

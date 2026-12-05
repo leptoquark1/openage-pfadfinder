@@ -1,7 +1,7 @@
 import { SocialForceSolver } from '../src/solvers/social-force.ts';
 import { describe, expect, it } from 'vitest';
 import { OverlapResolver } from '../src/collision/overlap.ts';
-import { moveWithWalls, pushOut, resolveWalls } from '../src/collision/walls.ts';
+import { isSweepClear, moveWithWalls, pushOut, resolveWalls } from '../src/collision/walls.ts';
 import { GridNavigation } from '../src/navigation.ts';
 import { fallbackDirection } from '../src/steering/fallback.ts';
 import { Separation } from '../src/steering/separation.ts';
@@ -80,6 +80,23 @@ describe('walls', () => {
     const pos = { x: 6.5, y: 3.5 };
     moveWithWalls(nav, pos, null, 0.3, 3, 0);
     expect(pos.x).toBeLessThan(7);
+  });
+});
+
+describe('isSweepClear', () => {
+  const nav = new GridNavigation(worldFromRows(ROOM, 8).grid);
+
+  it('needs the radius as clearance from a corner passed on the way', () => {
+    expect(isSweepClear(nav, 5.5, 2.5, 9.5, 2.5, 0.4)).toBe(true);
+    expect(isSweepClear(nav, 5.5, 2.75, 9.5, 2.75, 0.4)).toBe(false);
+    expect(isSweepClear(nav, 5.5, 2.75, 9.5, 2.75, 0)).toBe(true);
+    expect(isSweepClear(nav, 5.5, 3.5, 9.5, 3.5, 0)).toBe(false);
+  });
+
+  it('ignores a wall reached only at the destination or left behind at the start', () => {
+    expect(isSweepClear(nav, 5.5, 2.5, 7.5, 2.75, 0.4)).toBe(true);
+    expect(isSweepClear(nav, 7.5, 2.75, 5.5, 2.5, 0.4)).toBe(true);
+    expect(isSweepClear(nav, 5.5, 2.5, 5.5, 2.5, 0.4)).toBe(true);
   });
 });
 
