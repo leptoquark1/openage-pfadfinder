@@ -81,13 +81,6 @@ interface AgentGuide {
  * the goal cell center heads straight for it once it is within `lookahead`
  * cells and in straight sight, so agents with different targets still
  * share the routes of their (group, goal).
- *
- * Straight sight means the agent's body, swept from its actual position,
- * keeps its radius of clearance from every blocked cell it passes (see
- * `isSweepClear`). Each cell caches the aim seen from its center; an agent
- * whose body would catch a corner on the way there looks again from where
- * it stands. Where the flow leads straight to the goal but the body would
- * catch a corner, the agent follows the flow direction of its cell instead.
  */
 export class FlowRouteGuidance implements GuidanceProvider {
   private readonly pathfinder: Pathfinder;
