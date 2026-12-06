@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { CrowdScene } from '../src/world/scene.js';
+import {
+  decodeShareHash,
+  encodeShareHash,
+  parseShareInput,
+  parseSharedScene,
+  SHARE_HASH_PREFIX,
+  type SharedScene,
+} from '../src/world/share.js';
+import { CELL_SIZE } from '../src/world/world.js';
+
+const px = (cell: number) => cell * CELL_SIZE + CELL_SIZE / 2;
+
+function customScene(): CrowdScene {
+  const scene = new CrowdScene();
+  scene.resize(40, 24);
+  scene.applyTemplate('parking');
+  scene.setCrowdSettings({ solver: 'orca', options: { orca: { timeHorizon: 3.5 }, sideRule: { overtake: false } } });
+  scene.paintWall(px(10), px(5));
+  scene.paintTerrain(px(11), px(5), 'swamp');
+  scene.addMovingObstacle(px(30), px(18));
+  return scene;
+}
+
+function roundTrip(shared: SharedScene, cols = 40, rows = 24): CrowdScene {
+  const scene = new CrowdScene();
+  scene.importScene(shared);
+  scene.resize(cols, rows);
+  return scene;
+}
+
+describe('scene sharing', () => {
+  it('restores settings, groups, map and obstacles imported before the first resize', () => {
+    const shared = customScene().exportScene();
+    const restored = roundTrip(shared).exportScene();
+    expect(restored).toEqual(shared);
+    expect(restored.map[5]!.slice(10, 12)).toBe('#w');
+    expect(restored.settings.options?.orca?.timeHorizon).toBe(3.5);
+    expect(restored.settings.options?.sideRule?.overtake).toBe(false);
+  });
+
+  it('applies the settings before the first resize, so panels mounted meanwhile show them', () => {
+    const scene = new CrowdScene();
+    scene.importScene(customScene().exportScene());
+    expect(scene.getCrowdSettings().options.orca.timeHorizon).toBe(3.5);
+  });
+
+  it('survives the link encoding and the JSON text', async () => {
+    const shared = customScene().exportScene();
+    const hash = await encodeShareHash(shared);
+    expect(hash.startsWith(SHARE_HASH_PREFIX)).toBe(true);
+    expect(await decodeShareHash(hash)).toEqual(shared);
+    expect(await parseShareInput(`https://example.test/demo/${hash}`)).toEqual(shared);
+    expect(await parseShareInput(JSON.stringify(shared, null, 2))).toEqual(shared);
+  });
+
+  it('clips a scene shared from a larger screen', () => {
+    const scene = customScene();
+    scene.paintWall(px(39), px(23));
+    const restored = roundTrip(scene.exportScene(), 16, 16).exportScene();
+    expect(restored.map).toHaveLength(16);
+    expect(restored.map.every(row => row.length === 16)).toBe(true);
+    expect(restored.obstacles).toHaveLength(0);
+    for (const group of restored.groups) {
+      expect(group.start.ne).toBeLessThan(16);
+      expect(group.goal.se).toBeLessThan(16);
+    }
+  });
+
+  it('clamps out-of-range parameter values', () => {
+    const shared = customScene().exportScene();
+    const tampered = { ...shared, settings: { ...shared.settings, options: { orca: { timeHorizon: 1e9 } } } };
+    const restored = roundTrip(parseSharedScene(tampered)).exportScene();
+    expect(restored.settings.options?.orca?.timeHorizon).toBe(10);
+  });
+
+  type Tamper = (scene: { version: number; map: string[]; groups: { color: string }[]; settings: object }) => void;
+
+  it.each<[string, Tamper]>([
+    ['an unknown version', scene => (scene.version = 2)],
+    ['an unknown map character', scene => (scene.map[0] = '..x')],
+    ['a group color that is not a hex color', scene => (scene.groups[0]!.color = 'red;')],
+    ['no groups', scene => (scene.groups = [])],
+    ['an unknown solver', scene => (scene.settings = { ...scene.settings, solver: 'magic' })],
+  ])('rejects %s', (_, tamper) => {
+    const scene = structuredClone(customScene().exportScene()) as unknown as Parameters<Tamper>[0];
+    tamper(scene);
+    expect(() => parseSharedScene(scene)).toThrow();
+  });
+
+  it('rejects a damaged link', async () => {
+    await expect(decodeShareHash(`${SHARE_HASH_PREFIX}not-a-scene`)).rejects.toThrow('damaged');
+  });
+});
