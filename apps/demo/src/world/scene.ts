@@ -73,6 +73,7 @@ export class CrowdScene extends World {
   private viewCols = 0;
   private viewRows = 0;
   private pendingImport: SharedScene | null = null;
+  private defaultFingerprint: string | null = null;
 
   getGroups(): readonly CrowdGroup[] {
     return this.groups.map(g => {
@@ -186,6 +187,18 @@ export class CrowdScene extends World {
 
   override mobAt(_px: number, _py: number): Mob | null {
     return null;
+  }
+
+  isCustomized(): boolean {
+    return this.viewCols > 0 && this.fingerprint() !== this.defaultFingerprint;
+  }
+
+  private fingerprint(): string {
+    const { settings, map, obstacles, groups } = this.exportScene();
+    const cells = map.flatMap((row, se) =>
+      [...row].flatMap((char, ne) => (char === '.' ? [] : [`${ne},${se},${char}`])),
+    );
+    return JSON.stringify([settings, cells, obstacles.map(obstacle => obstacle.patrol ?? null), groups]);
   }
 
   exportScene(): SharedScene {
@@ -380,6 +393,7 @@ export class CrowdScene extends World {
     }
     if (first || this.groups.length === 0) {
       this.applyTemplate('crossing');
+      this.defaultFingerprint = this.fingerprint();
       return;
     }
     for (const group of this.groups) {
@@ -401,6 +415,7 @@ export class CrowdScene extends World {
   override reset(): void {
     super.reset();
     this.applyTemplate('crossing');
+    this.defaultFingerprint = this.fingerprint();
   }
 
   protected override goalFor(mob: Mob): Waypoint | null {

@@ -28,6 +28,7 @@ import { ScenePanel } from './ScenePanel.js';
 import { FooterBar } from './FooterBar.js';
 import { PaintPanel } from './PaintPanel.js';
 import { type Scene, SceneSwitch } from './SceneSwitch.js';
+import { ShareButton } from './ShareButton.js';
 import { TitleBar } from './TitleBar.js';
 import { ViewPanel } from './ViewPanel.js';
 
@@ -327,7 +328,9 @@ export function PathfinderCanvas({
     <div ref={containerRef} className="relative min-w-0 flex-1">
       <canvas ref={canvasRef} className="block cursor-none touch-none" />
       <TitleBar />
-      <SceneSwitch scene={scene} onScene={onScene} />
+      <SceneSwitch scene={scene} onScene={onScene}>
+        {world instanceof CrowdScene && <ShareButton scene={world} onShare={onShare} />}
+      </SceneSwitch>
       <PaintPanel
         scene={scene}
         onReset={onReset}
@@ -348,7 +351,7 @@ export function PathfinderCanvas({
         status={status}
       />
       {world instanceof CrowdScene && <ScenePanel scene={world} />}
-      {world instanceof CrowdScene && <CrowdPanel key={sceneImports} world={world} onShare={onShare} />}
+      {world instanceof CrowdScene && <CrowdPanel key={sceneImports} world={world} />}
       <div className="absolute right-3.5 bottom-3.5 flex items-end gap-2">
         <PerfPanel world={world} />
         <Legend />

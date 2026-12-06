@@ -26,6 +26,13 @@
     --animate-tour-shade: tour-fade 0.45s ease-out both;
     --animate-tour-uncover: tour-out 0.35s ease-out 0.9s both;
     --animate-tour-tip: tour-fade 0.35s ease-out 0.9s both;
+    --animate-share-highlight: share-pop 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+
+    @keyframes share-pop {
+        40% {
+            transform: scale(1.08);
+        }
+    }
 
     @keyframes tour-in {
         from {
