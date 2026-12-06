@@ -67,21 +67,23 @@ export interface ModeDescriptor {
   readonly type: ModeType;
   /** Cell cost the mode paints — terrain modes only. */
   readonly cost?: number;
+  readonly color?: string;
 }
 
 export const MODES: ModeDescriptor[] = [
-  { id: 'target', label: 'Target', icon: Target, type: 'target' },
+  { id: 'target', label: 'Target', icon: Target, type: 'target', color: COLORS.target },
   { id: 'start', label: 'Start', icon: Flag, type: 'target' },
-  { id: 'mob', label: 'Mob', icon: Circle, type: 'spawn' },
-  { id: 'obstacle', label: 'Wall', icon: Square, type: 'obstacle' },
-  { id: 'movingObstacle', label: 'Moving', icon: SignpostBig, type: 'obstacle' },
-  { id: 'patrolObstacle', label: 'Patrol', icon: ArrowLeftRight, type: 'obstacle' },
+  { id: 'mob', label: 'Mob', icon: Circle, type: 'spawn', color: COLORS.mob },
+  { id: 'obstacle', label: 'Wall', icon: Square, type: 'obstacle', color: COLORS.obstacle },
+  { id: 'movingObstacle', label: 'Moving', icon: SignpostBig, type: 'obstacle', color: COLORS.obstacleMoving },
+  { id: 'patrolObstacle', label: 'Patrol', icon: ArrowLeftRight, type: 'obstacle', color: COLORS.obstacleMoving },
   ...TERRAINS.map(t => ({
     id: t.id,
     label: t.label,
     icon: TERRAIN_ICONS[t.id],
     type: 'terrain' as const,
     cost: t.cost,
+    color: TERRAIN_COLORS[t.id],
   })),
 ];
 
