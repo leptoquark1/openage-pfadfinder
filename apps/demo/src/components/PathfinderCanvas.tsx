@@ -16,6 +16,7 @@ import {
   type Mob,
   type MovingObstacle,
   OBSTACLE_SIZE,
+  type PatrolRoute,
   SECTOR_SIZE,
   type World,
   type WorldStats,
@@ -725,8 +726,7 @@ function drawObstacles(ctx: CanvasRenderingContext2D, world: World): void {
   ctx.strokeStyle = COLORS.obstacleMoving;
   for (const o of world.getObstacles()) {
     if (o.patrol) {
-      ctx.globalAlpha = 0.85;
-      ctx.fillRect(o.x - o.size / 2, o.y - o.size / 2, o.size, o.size);
+      drawPatrol(ctx, o, o.patrol);
     } else {
       drawTramp(ctx, o);
     }
@@ -734,17 +734,21 @@ function drawObstacles(ctx: CanvasRenderingContext2D, world: World): void {
   ctx.globalAlpha = 1;
 }
 
-function drawTramp(ctx: CanvasRenderingContext2D, tramp: MovingObstacle): void {
-  const radius = tramp.size / 2;
+function drawObstacleRing(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number): void {
   ctx.globalAlpha = 0.2;
   ctx.beginPath();
-  ctx.arc(tramp.x, tramp.y, radius, 0, Math.PI * 2);
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fill();
   ctx.globalAlpha = 0.9;
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(tramp.x, tramp.y, radius - 1, 0, Math.PI * 2);
+  ctx.arc(x, y, radius - 1, 0, Math.PI * 2);
   ctx.stroke();
+}
+
+function drawTramp(ctx: CanvasRenderingContext2D, tramp: MovingObstacle): void {
+  const radius = tramp.size / 2;
+  drawObstacleRing(ctx, tramp.x, tramp.y, radius);
   ctx.beginPath();
   ctx.arc(
     tramp.x + Math.cos(tramp.angle) * radius * 0.45,
@@ -754,6 +758,29 @@ function drawTramp(ctx: CanvasRenderingContext2D, tramp: MovingObstacle): void {
     Math.PI * 2,
   );
   ctx.fill();
+}
+
+function drawPatrol(ctx: CanvasRenderingContext2D, patrol: MovingObstacle, route: PatrolRoute): void {
+  const radius = patrol.size / 2;
+  const reach = radius * 0.5;
+  const head = radius * 0.3;
+  drawObstacleRing(ctx, patrol.x, patrol.y, radius);
+  ctx.save();
+  ctx.translate(patrol.x, patrol.y);
+  ctx.rotate(Math.atan2(route.by - route.ay, route.bx - route.ax));
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-reach, 0);
+  ctx.lineTo(reach, 0);
+  ctx.moveTo(reach - head, -head);
+  ctx.lineTo(reach, 0);
+  ctx.lineTo(reach - head, head);
+  ctx.moveTo(-reach + head, -head);
+  ctx.lineTo(-reach, 0);
+  ctx.lineTo(-reach + head, head);
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** Routes of patrolling obstacles: thin dashed line between both endpoints. */
@@ -950,7 +977,7 @@ function drawPreview(ctx: CanvasRenderingContext2D, preview: Preview): void {
       drawWallPreview(ctx, preview.x, preview.y);
       break;
     case 'movingObstacle':
-      drawTrampPreview(ctx, preview.x, preview.y);
+      drawObstaclePreview(ctx, preview.x, preview.y);
       break;
     case 'patrolObstacle':
       drawPatrolObstaclePreview(ctx, preview.x, preview.y, preview.patrolAnchor);
@@ -977,7 +1004,7 @@ function drawPatrolObstaclePreview(
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  drawMovingObstaclePreview(ctx, x, y);
+  drawObstaclePreview(ctx, x, y);
 }
 
 /** Target ring preview snapped to the cell under the cursor. */
@@ -1008,16 +1035,11 @@ function drawWallPreview(ctx: CanvasRenderingContext2D, x: number, y: number): v
   ctx.strokeRect(cx + 1.5, cy + 1.5, CELL_SIZE - 3, CELL_SIZE - 3);
 }
 
-function drawTrampPreview(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+function drawObstaclePreview(ctx: CanvasRenderingContext2D, x: number, y: number): void {
   ctx.beginPath();
   ctx.arc(x, y, OBSTACLE_SIZE / 2 - 1, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-}
-
-function drawMovingObstaclePreview(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-  ctx.fillRect(x - OBSTACLE_SIZE / 2, y - OBSTACLE_SIZE / 2, OBSTACLE_SIZE, OBSTACLE_SIZE);
-  ctx.strokeRect(x - OBSTACLE_SIZE / 2 + 0.5, y - OBSTACLE_SIZE / 2 + 0.5, OBSTACLE_SIZE - 1, OBSTACLE_SIZE - 1);
 }
 
 /** Outline of the object right-click would remove, in red. */
@@ -1029,17 +1051,10 @@ function drawEraseHighlight(ctx: CanvasRenderingContext2D, candidate: Waypoint |
     const cx = candidate.ne * CELL_SIZE;
     const cy = candidate.se * CELL_SIZE;
     ctx.strokeRect(cx + 1.5, cy + 1.5, CELL_SIZE - 3, CELL_SIZE - 3);
-  } else if ('size' in candidate && !candidate.patrol) {
+  } else if ('size' in candidate) {
     ctx.beginPath();
     ctx.arc(candidate.x, candidate.y, candidate.size / 2 + 1, 0, Math.PI * 2);
     ctx.stroke();
-  } else if ('size' in candidate) {
-    ctx.strokeRect(
-      candidate.x - candidate.size / 2 + 0.5,
-      candidate.y - candidate.size / 2 + 0.5,
-      candidate.size - 1,
-      candidate.size - 1,
-    );
   } else {
     ctx.beginPath();
     ctx.arc(candidate.x, candidate.y, MOB_RADIUS + 3, 0, Math.PI * 2);

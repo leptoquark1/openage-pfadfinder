@@ -1,6 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  ArrowLeftRight,
   createLucideIcon,
   Circle,
   Droplets,
@@ -57,6 +56,11 @@ const TERRAIN_ICONS: Record<TerrainId, LucideIcon> = {
   swamp: WavesHorizontal,
 };
 
+export const PatrolIcon = createLucideIcon('patrol', [
+  ['circle', { cx: '12', cy: '12', r: '10', fill: 'currentColor', fillOpacity: 0.2 }],
+  ['path', { d: 'M8 16 16 8M11.5 8H16v4.5M12.5 16H8v-4.5' }],
+]);
+
 export const TrampIcon = createLucideIcon('tramp', [
   ['circle', { cx: '12', cy: '12', r: '10', fill: 'currentColor', fillOpacity: 0.2 }],
   ['circle', { cx: '15.2', cy: '8.8', r: '2.6', fill: 'currentColor', stroke: 'none' }],
@@ -81,7 +85,7 @@ export const MODES: ModeDescriptor[] = [
   { id: 'mob', label: 'Mob', icon: Circle, type: 'spawn', color: COLORS.mob },
   { id: 'obstacle', label: 'Wall', icon: Square, type: 'obstacle', color: COLORS.obstacle },
   { id: 'movingObstacle', label: 'Tramp', icon: TrampIcon, type: 'obstacle', color: COLORS.obstacleMoving },
-  { id: 'patrolObstacle', label: 'Patrol', icon: ArrowLeftRight, type: 'obstacle', color: COLORS.obstacleMoving },
+  { id: 'patrolObstacle', label: 'Patrol', icon: PatrolIcon, type: 'obstacle', color: COLORS.obstacleMoving },
   ...TERRAINS.map(t => ({
     id: t.id,
     label: t.label,
