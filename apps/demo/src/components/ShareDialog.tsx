@@ -16,7 +16,9 @@ const buttonClass =
 
 export function ShareDialog({ open, scene, initialError, onImport, onClose }: ShareDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  const inputId = useId();
+  const loadSectionId = useId();
+  const [customized, setCustomized] = useState(false);
+  const [loadOpen, setLoadOpen] = useState(true);
   const [input, setInput] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,6 +29,9 @@ export function ShareDialog({ open, scene, initialError, onImport, onClose }: Sh
       return;
     }
     if (open && !dialog.open) {
+      const sceneCustomized = scene.isCustomized();
+      setCustomized(sceneCustomized);
+      setLoadOpen(!sceneCustomized || initialError !== null);
       setInput('');
       setMessage(null);
       setError(initialError);
@@ -34,7 +39,7 @@ export function ShareDialog({ open, scene, initialError, onImport, onClose }: Sh
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open, initialError]);
+  }, [open, initialError, scene]);
 
   const copy = async (text: Promise<string>, done: string) => {
     try {
@@ -85,30 +90,48 @@ export function ShareDialog({ open, scene, initialError, onImport, onClose }: Sh
       <div className="flex flex-col gap-3 px-4 py-3.5">
         <div className="flex items-center gap-2 text-fg">
           <Share2 size={16} strokeWidth={1.75} className="text-mob" aria-hidden="true" />
-          <span>Share scene</span>
+          <span>{customized ? 'Share scene' : 'Load scene'}</span>
         </div>
-        <p className="leading-relaxed">
-          Crowd settings, groups, walls, terrain and moving obstacles. A smaller screen clips what lies outside.
-        </p>
-        <div className="flex gap-2">
-          <button type="button" className={buttonClass} onClick={copyLink}>
-            Copy link
-          </button>
-          <button type="button" className={buttonClass} onClick={copyJson}>
-            Copy JSON
-          </button>
-        </div>
-        <label htmlFor={inputId} className="pt-1">
-          Load a link or JSON
-        </label>
-        <textarea
-          id={inputId}
-          rows={4}
-          value={input}
-          onChange={e => setInput(e.target.value)}
-          className="resize-none rounded-md border border-border bg-bg p-2 text-fg scrollbar-subtle"
-          spellCheck={false}
-        />
+        {customized ? (
+          <>
+            <p className="leading-relaxed">
+              The Crowds scene: crowd settings, groups, walls, terrain and moving obstacles. A smaller screen clips what
+              lies outside.
+            </p>
+            <div className="flex gap-2">
+              <button type="button" className={buttonClass} onClick={copyLink}>
+                Copy link
+              </button>
+              <button type="button" className={buttonClass} onClick={copyJson}>
+                Copy JSON
+              </button>
+            </div>
+            <button
+              type="button"
+              aria-expanded={loadOpen}
+              aria-controls={loadSectionId}
+              onClick={() => setLoadOpen(shown => !shown)}
+              className="flex justify-between border-t border-border pt-2.5 text-left hover:text-fg"
+            >
+              Load a link or JSON
+              <span>{loadOpen ? '−' : '+'}</span>
+            </button>
+          </>
+        ) : (
+          <p className="leading-relaxed">Paste a shared link or JSON to load its Crowds scene.</p>
+        )}
+        {loadOpen && (
+          <textarea
+            id={loadSectionId}
+            aria-label="Link or JSON"
+            placeholder="Paste a link or JSON"
+            rows={4}
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            className="resize-none rounded-md border border-border bg-bg p-2 text-fg placeholder:text-muted/60 scrollbar-subtle"
+            spellCheck={false}
+          />
+        )}
         {(error ?? message) && (
           <p role="status" className={error ? 'text-obstacle' : 'text-mob'}>
             {error ?? message}
@@ -122,9 +145,11 @@ export function ShareDialog({ open, scene, initialError, onImport, onClose }: Sh
           >
             Close
           </button>
-          <button type="button" className={buttonClass} disabled={input.trim() === ''} onClick={() => void load()}>
-            Load
-          </button>
+          {loadOpen && (
+            <button type="button" className={buttonClass} disabled={input.trim() === ''} onClick={() => void load()}>
+              Load
+            </button>
+          )}
         </div>
       </div>
     </dialog>

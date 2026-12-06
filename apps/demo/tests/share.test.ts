@@ -89,6 +89,21 @@ describe('scene sharing', () => {
     expect(() => parseSharedScene(scene)).toThrow();
   });
 
+  it('counts a scene as customized only after an edit, until the next reset', () => {
+    const scene = new CrowdScene();
+    expect(scene.isCustomized()).toBe(false);
+    scene.resize(40, 24);
+    expect(scene.isCustomized()).toBe(false);
+    scene.addMovingObstacle(px(30), px(18));
+    expect(scene.isCustomized()).toBe(true);
+    scene.reset();
+    expect(scene.isCustomized()).toBe(false);
+    scene.setCrowdSettings({ options: { orca: { timeHorizon: 3.5 } } });
+    expect(scene.isCustomized()).toBe(true);
+    scene.setCrowdSettings({ options: { orca: { timeHorizon: 1 } } });
+    expect(scene.isCustomized()).toBe(false);
+  });
+
   it('rejects a damaged link', async () => {
     await expect(decodeShareHash(`${SHARE_HASH_PREFIX}not-a-scene`)).rejects.toThrow('damaged');
   });
