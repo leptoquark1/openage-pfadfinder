@@ -93,6 +93,7 @@ function PaintGroup({
               key={m.id}
               active={mode === m.id}
               icon={m.icon}
+              color={m.color}
               label={labelOf(m)}
               onClick={() => onMode(m.id)}
             />
@@ -180,6 +181,7 @@ function WallWithExtras({ extras, children }: { extras: WallExtras; children: Re
 function PaintButton({
   active,
   icon: Icon,
+  color,
   label,
   onClick,
   disabled = false,
@@ -187,6 +189,7 @@ function PaintButton({
 }: {
   active?: boolean;
   icon: LucideIcon;
+  color?: string | undefined;
   label: string;
   onClick: () => void;
   disabled?: boolean;
@@ -203,7 +206,7 @@ function PaintButton({
         active ? 'border-border-strong bg-bg text-fg' : 'border-transparent text-muted hover:bg-bg/60 hover:text-fg'
       } disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted`}
     >
-      <Icon size={18} strokeWidth={1.75} />
+      <Icon size={18} strokeWidth={1.75} color={color} />
       <span className="whitespace-nowrap text-[11px]">{label}</span>
     </button>
   );
