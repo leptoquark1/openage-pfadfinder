@@ -8,7 +8,7 @@ import {
   SHARE_HASH_PREFIX,
   type SharedScene,
 } from '../src/world/share.js';
-import { CELL_SIZE } from '../src/world/world.js';
+import { CELL_SIZE, World } from '../src/world/world.js';
 
 const px = (cell: number) => cell * CELL_SIZE + CELL_SIZE / 2;
 
@@ -102,6 +102,38 @@ describe('scene sharing', () => {
     expect(scene.isCustomized()).toBe(true);
     scene.setCrowdSettings({ options: { orca: { timeHorizon: 1 } } });
     expect(scene.isCustomized()).toBe(false);
+  });
+
+  it('shares the sandbox with its target and mobs', async () => {
+    const sandbox = new World();
+    sandbox.resize(40, 24);
+    expect(sandbox.isCustomized()).toBe(false);
+    sandbox.paintWall(px(10), px(5));
+    sandbox.paintTerrain(px(12), px(7), 'mud');
+    sandbox.addMovingObstacle(px(30), px(18));
+    sandbox.setTargetAt(px(20), px(12));
+    sandbox.addMob(px(3), px(3));
+    sandbox.addMob(px(4), px(9));
+    expect(sandbox.isCustomized()).toBe(true);
+
+    const shared = sandbox.exportScene();
+    const loaded = await parseShareInput(await encodeShareHash(shared));
+    const restored = new World();
+    restored.importScene(loaded);
+    restored.resize(40, 24);
+    expect(restored.exportScene()).toEqual(shared);
+    expect(restored.getTarget()).toEqual({ ne: 20, se: 12 });
+    expect(restored.getMobs()).toHaveLength(2);
+  });
+
+  it('reads a scene without a scene field as a Crowds scene', () => {
+    const { scene: _scene, ...withoutKind } = customScene().exportScene();
+    expect(parseSharedScene(withoutKind).scene).toBe('crowds');
+  });
+
+  it('keeps each scene to its own kind', () => {
+    expect(() => new World().importScene(customScene().exportScene())).toThrow();
+    expect(() => new CrowdScene().importScene(new World().exportScene())).toThrow();
   });
 
   it('rejects a damaged link', async () => {
