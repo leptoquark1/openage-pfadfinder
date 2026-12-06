@@ -77,6 +77,20 @@ const PREVIEW_BAD_FILL = 'rgba(229, 72, 77, 0.18)';
 /** Opacity of the terrain fill, low enough to keep the flow strokes readable. */
 const TERRAIN_ALPHA = 0.32;
 
+const PREVIEW_GLIDE_MS = 35;
+
+const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="25" height="25"><path d="M12.5 2v8M12.5 15v8M2 12.5h8M15 12.5h8" stroke="#fff" stroke-opacity="0.5"/></svg>',
+)}") 12 12, crosshair`;
+
+const CELL_PREVIEW_MODES: readonly Mode[] = ['target', 'start', 'obstacle'];
+
+function snapsToCell(preview: Preview): boolean {
+  return preview.eraseCandidate
+    ? 'ne' in preview.eraseCandidate
+    : terrainOfMode(preview.mode) !== null || CELL_PREVIEW_MODES.includes(preview.mode);
+}
+
 /** True for the modes that paint cells and keep painting while dragged. */
 function isPaintMode(mode: Mode): boolean {
   return mode === 'obstacle' || terrainOfMode(mode) !== null;
@@ -275,6 +289,8 @@ export function PathfinderCanvas({
     let raf = 0;
     let lastFrame = performance.now();
     let lastStats: WorldStats | null = null;
+    let glide: { x: number; y: number } | null = null;
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     const perf = world.getPerf();
 
@@ -288,13 +304,35 @@ export function PathfinderCanvas({
       perf.end('Sim');
 
       const preview = cursor ? evaluatePreview(world, modeRef.current, cursor.x, cursor.y) : null;
+      const cell = cursor && {
+        x: Math.floor(cursor.x / CELL_SIZE) * CELL_SIZE,
+        y: Math.floor(cursor.y / CELL_SIZE) * CELL_SIZE,
+      };
+      const follow = reducedMotion.matches ? 1 : 1 - Math.exp(-dt / PREVIEW_GLIDE_MS);
+      glide =
+        cell && (glide ? { x: glide.x + (cell.x - glide.x) * follow, y: glide.y + (cell.y - glide.y) * follow } : cell);
+      const previewOffset = cell && glide ? { x: glide.x - cell.x, y: glide.y - cell.y } : { x: 0, y: 0 };
 
       perf.begin('Draw');
-      draw(ctx, world, width, height, showFlowRef.current, showTracesRef.current, showAnchorsRef.current, preview);
+      draw(
+        ctx,
+        world,
+        width,
+        height,
+        showFlowRef.current,
+        showTracesRef.current,
+        showAnchorsRef.current,
+        preview,
+        previewOffset,
+      );
       perf.end('Draw');
 
       // Pointer over an object right-click removes, not-allowed when placing is impossible.
-      canvas.style.cursor = preview?.eraseCandidate ? 'pointer' : preview && !preview.valid ? 'not-allowed' : 'none';
+      canvas.style.cursor = preview?.eraseCandidate
+        ? 'pointer'
+        : preview && !preview.valid
+          ? 'not-allowed'
+          : CROSSHAIR_CURSOR;
 
       const stats = world.getStats();
       if (
@@ -424,6 +462,7 @@ function draw(
   showTraces: boolean,
   showAnchors: boolean,
   preview: Preview | null,
+  previewOffset: { x: number; y: number },
 ): void {
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = COLORS.bg;
@@ -455,7 +494,12 @@ function draw(
   }
   drawMobs(ctx, world);
   if (preview) {
+    ctx.save();
+    if (snapsToCell(preview)) {
+      ctx.translate(previewOffset.x, previewOffset.y);
+    }
     drawPreview(ctx, preview);
+    ctx.restore();
   }
 }
 
