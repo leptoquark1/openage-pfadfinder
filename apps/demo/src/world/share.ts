@@ -9,6 +9,7 @@ const SHARE_VERSION = 1;
 const MAX_MAP_SIZE = 512;
 const MAX_OBSTACLES = 256;
 const MAX_GROUPS = 12;
+const MAX_MOBS = 2000;
 const MAX_GROUP_NAME = 40;
 const MAX_DECODED_BYTES = 1_000_000;
 
@@ -43,11 +44,29 @@ export interface SharedLayout {
   readonly obstacles: readonly SharedObstacle[];
 }
 
-export interface SharedScene extends SharedLayout {
+export interface SharedMob {
+  readonly x: number;
+  readonly y: number;
+  readonly speed: number;
+}
+
+interface SharedSceneBase extends SharedLayout {
   readonly version: typeof SHARE_VERSION;
+}
+
+export interface SharedCrowdScene extends SharedSceneBase {
+  readonly scene: 'crowds';
   readonly settings: CrowdSettingsPatch;
   readonly groups: readonly GroupConfig[];
 }
+
+export interface SharedSandbox extends SharedSceneBase {
+  readonly scene: 'sandbox';
+  readonly target: Waypoint | null;
+  readonly mobs: readonly SharedMob[];
+}
+
+export type SharedScene = SharedCrowdScene | SharedSandbox;
 
 export function mapChar(wall: boolean, terrainCost: number): string {
   if (wall) {
@@ -62,11 +81,19 @@ export function mapCell(char: string): { readonly wall: boolean; readonly terrai
   return { wall: char === WALL_CHAR, terrainCost: terrain?.cost ?? null };
 }
 
-export function sharedScene(
+export function sharedSandbox(
+  layout: SharedLayout,
+  target: Waypoint | null,
+  mobs: readonly SharedMob[],
+): SharedSandbox {
+  return { version: SHARE_VERSION, scene: 'sandbox', ...layout, target, mobs };
+}
+
+export function sharedCrowdScene(
   settings: CrowdSettings,
   layout: SharedLayout,
   groups: readonly GroupConfig[],
-): SharedScene {
+): SharedCrowdScene {
   const { guidance, solver, targets, arrival, sideRule, congestion, math, planningInterval } = settings;
   const options = Object.fromEntries(
     (Object.keys(CROWD_PARAMETERS) as OptionGroup[]).map(group => {
@@ -76,6 +103,7 @@ export function sharedScene(
   );
   return {
     version: SHARE_VERSION,
+    scene: 'crowds',
     settings: { guidance, solver, targets, arrival, sideRule, congestion, math, planningInterval, options },
     ...layout,
     groups,
@@ -124,13 +152,30 @@ export function parseSharedScene(value: unknown): SharedScene {
   if (scene.version !== SHARE_VERSION) {
     throw new Error(`Unsupported scene version ${String(scene.version)}.`);
   }
-  return {
+  const layout = {
     version: SHARE_VERSION,
-    settings: parseSettings(record(scene.settings, 'settings')),
     map: parseMap(scene.map),
     obstacles: list(scene.obstacles, 'obstacles', MAX_OBSTACLES).map(parseObstacle),
+  } as const;
+  if (oneOf(scene.scene ?? 'crowds', ['crowds', 'sandbox'], 'scene') === 'sandbox') {
+    return {
+      ...layout,
+      scene: 'sandbox',
+      target: scene.target === null || scene.target === undefined ? null : parseCell(scene.target, 'target'),
+      mobs: list(scene.mobs, 'mobs', MAX_MOBS).map(parseMob),
+    };
+  }
+  return {
+    ...layout,
+    scene: 'crowds',
+    settings: parseSettings(record(scene.settings, 'settings')),
     groups: parseGroups(scene.groups),
   };
+}
+
+function parseMob(value: unknown): SharedMob {
+  const mob = record(value, 'mob');
+  return { x: finite(mob.x, 'mob.x'), y: finite(mob.y, 'mob.y'), speed: finite(mob.speed, 'mob.speed') };
 }
 
 function parseSettings(settings: Record<string, unknown>): CrowdSettingsPatch {

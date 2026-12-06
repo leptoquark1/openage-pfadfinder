@@ -1,5 +1,5 @@
 import type { Waypoint } from '@leptoquark1/openage-pfadfinder';
-import { type SharedScene, sharedScene } from './share.js';
+import { type SharedCrowdScene, type SharedScene, sharedCrowdScene } from './share.js';
 import { CELL_SIZE, type Mob, World } from './world.js';
 
 export interface GroupConfig {
@@ -72,7 +72,7 @@ export class CrowdScene extends World {
   private restartAt: number | null = null;
   private viewCols = 0;
   private viewRows = 0;
-  private pendingImport: SharedScene | null = null;
+  private pendingImport: SharedCrowdScene | null = null;
   private defaultFingerprint: string | null = null;
 
   getGroups(): readonly CrowdGroup[] {
@@ -189,7 +189,7 @@ export class CrowdScene extends World {
     return null;
   }
 
-  isCustomized(): boolean {
+  override isCustomized(): boolean {
     return this.viewCols > 0 && this.fingerprint() !== this.defaultFingerprint;
   }
 
@@ -201,15 +201,18 @@ export class CrowdScene extends World {
     return JSON.stringify([settings, cells, obstacles.map(obstacle => obstacle.patrol ?? null), groups]);
   }
 
-  exportScene(): SharedScene {
-    return sharedScene(
+  override exportScene(): SharedCrowdScene {
+    return sharedCrowdScene(
       this.getCrowdSettings(),
       this.exportLayout(),
       this.groups.map(group => group.config),
     );
   }
 
-  importScene(shared: SharedScene): void {
+  override importScene(shared: SharedScene): void {
+    if (shared.scene !== 'crowds') {
+      throw new Error('The Crowds scene only loads shared Crowds scenes.');
+    }
     this.setCrowdSettings(shared.settings);
     if (this.viewCols === 0) {
       this.pendingImport = shared;

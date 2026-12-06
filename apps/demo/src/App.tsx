@@ -32,28 +32,6 @@ export function App() {
   const [shareError, setShareError] = useState<string | null>(null);
   const [sceneImports, setSceneImports] = useState(0);
 
-  const importScene = useCallback(
-    (shared: SharedScene) => {
-      crowds.importScene(shared);
-      setScene('crowds');
-      setMazeActive(false);
-      setSceneImports(count => count + 1);
-    },
-    [crowds],
-  );
-
-  useEffect(() => {
-    const { hash, pathname, search } = window.location;
-    if (!hash.startsWith(SHARE_HASH_PREFIX)) {
-      return;
-    }
-    window.history.replaceState(null, '', `${pathname}${search}`);
-    decodeShareHash(hash).then(importScene, (cause: unknown) => {
-      setShareError(cause instanceof Error ? cause.message : String(cause));
-      setShareOpen(true);
-    });
-  }, [importScene]);
-
   const openShare = useCallback(() => {
     setShareError(null);
     setShareOpen(true);
@@ -101,6 +79,31 @@ export function App() {
     },
     [world, crowds, sandbox, mode],
   );
+
+  const importScene = useCallback(
+    (shared: SharedScene) => {
+      (shared.scene === 'crowds' ? crowds : sandbox).importScene(shared);
+      if (shared.scene !== scene) {
+        handleScene(shared.scene);
+      }
+      setMazeActive(false);
+      setStats(EMPTY_STATS);
+      setSceneImports(count => count + 1);
+    },
+    [crowds, sandbox, scene, handleScene],
+  );
+
+  useEffect(() => {
+    const { hash, pathname, search } = window.location;
+    if (!hash.startsWith(SHARE_HASH_PREFIX)) {
+      return;
+    }
+    window.history.replaceState(null, '', `${pathname}${search}`);
+    decodeShareHash(hash).then(importScene, (cause: unknown) => {
+      setShareError(cause instanceof Error ? cause.message : String(cause));
+      setShareOpen(true);
+    });
+  }, [importScene]);
 
   const handleReset = useCallback(() => {
     world.reset();
@@ -181,7 +184,7 @@ export function App() {
       />
       <ShareDialog
         open={shareOpen}
-        scene={crowds}
+        world={world}
         initialError={shareError}
         onImport={importScene}
         onClose={closeShare}
