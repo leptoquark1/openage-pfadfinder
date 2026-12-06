@@ -9,7 +9,7 @@ import {
 } from '@leptoquark1/openage-pfadfinder';
 import { MouseLeft, MouseRight } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { COLORS, MODES, type Mode, TERRAIN_COLORS, terrainOfMode } from '../theme.js';
+import { COLORS, MODES, type Mode, TERRAIN_COLORS, TERRAIN_ICON_PATHS, terrainOfMode } from '../theme.js';
 import {
   CELL_SIZE,
   MOB_RADIUS,
@@ -677,7 +677,8 @@ function drawTerrain(ctx: CanvasRenderingContext2D, world: World): void {
   const terrain = world.getTerrain();
   const walls = world.getStaticCost();
   const cols = world.getCols();
-  const paths = new Map<string, Path2D>();
+  const paths = new Map<TerrainId, Path2D>();
+  const cells: { id: TerrainId; x: number; y: number }[] = [];
   for (let i = 0; i < terrain.length; i++) {
     const cost = terrain[i]!;
     if (cost === COST_MIN || walls[i] === COST_IMPASSABLE) {
@@ -692,17 +693,51 @@ function drawTerrain(ctx: CanvasRenderingContext2D, world: World): void {
       path = new Path2D();
       paths.set(type.id, path);
     }
-    path.rect((i % cols) * CELL_SIZE, Math.floor(i / cols) * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+    const x = (i % cols) * CELL_SIZE;
+    const y = Math.floor(i / cols) * CELL_SIZE;
+    path.rect(x, y, CELL_SIZE, CELL_SIZE);
+    cells.push({ id: type.id, x, y });
   }
   if (paths.size === 0) {
     return;
   }
   ctx.globalAlpha = TERRAIN_ALPHA;
   for (const [id, path] of paths) {
-    ctx.fillStyle = TERRAIN_COLORS[id as keyof typeof TERRAIN_COLORS];
+    ctx.fillStyle = TERRAIN_COLORS[id];
     ctx.fill(path);
   }
+  ctx.globalAlpha = TERRAIN_ICON_ALPHA;
+  for (const { id, x, y } of cells) {
+    ctx.drawImage(terrainSprite(id), x, y, CELL_SIZE, CELL_SIZE);
+  }
   ctx.globalAlpha = 1;
+}
+
+const TERRAIN_ICON_SIZE = 18;
+const TERRAIN_ICON_ALPHA = 0.4;
+const terrainSprites = new Map<string, HTMLCanvasElement>();
+
+function terrainSprite(id: TerrainId): HTMLCanvasElement {
+  const key = `${id}@${devicePixelRatio}`;
+  const cached = terrainSprites.get(key);
+  if (cached) {
+    return cached;
+  }
+  const sprite = document.createElement('canvas');
+  sprite.width = sprite.height = Math.ceil(CELL_SIZE * devicePixelRatio);
+  const spriteContext = sprite.getContext('2d')!;
+  const iconPixels = TERRAIN_ICON_SIZE * devicePixelRatio;
+  spriteContext.translate((sprite.width - iconPixels) / 2, (sprite.height - iconPixels) / 2);
+  spriteContext.scale(iconPixels / 24, iconPixels / 24);
+  spriteContext.strokeStyle = COLORS.bg;
+  spriteContext.lineWidth = 2;
+  spriteContext.lineCap = 'round';
+  spriteContext.lineJoin = 'round';
+  for (const d of TERRAIN_ICON_PATHS[id]) {
+    spriteContext.stroke(new Path2D(d));
+  }
+  terrainSprites.set(key, sprite);
+  return sprite;
 }
 
 function drawWalls(ctx: CanvasRenderingContext2D, world: World): void {

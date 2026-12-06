@@ -1,15 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import {
-  createLucideIcon,
-  Circle,
-  Droplets,
-  Flag,
-  Footprints,
-  Square,
-  Target,
-  Trees,
-  WavesHorizontal,
-} from 'lucide-react';
+import { Circle, createLucideIcon, Flag, Square, Target } from 'lucide-react';
 import { TERRAINS, type TerrainId } from './world/terrain.js';
 
 /**
@@ -49,12 +39,35 @@ export const TERRAIN_COLORS: Record<TerrainId, string> = {
   swamp: '#7C8A3A',
 };
 
-const TERRAIN_ICONS: Record<TerrainId, LucideIcon> = {
-  sand: Footprints,
-  forest: Trees,
-  mud: Droplets,
-  swamp: WavesHorizontal,
+export const TERRAIN_ICON_PATHS: Record<TerrainId, readonly string[]> = {
+  sand: [
+    'M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0',
+    'M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0',
+    'M16 17h4',
+    'M4 13h4',
+  ],
+  forest: [
+    'M10 10v.2A3 3 0 0 1 8.9 16H5a3 3 0 0 1-1-5.8V10a3 3 0 0 1 6 0',
+    'M7 16v6',
+    'M13 19v3',
+    'M12 19h8.3a1 1 0 0 0 .7-1.7L18 14h.3a1 1 0 0 0 .7-1.7L16 9h.2a1 1 0 0 0 .8-1.7L13 3l-1.4 1.5',
+  ],
+  mud: [
+    'M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05',
+    'M12.56 6.6A11 11 0 0 0 14 3.02c.5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a6.98 6.98 0 0 1-11.91 4.97',
+  ],
+  swamp: ['M2 12q2.5 2 5 0t5 0 5 0 5 0', 'M2 19q2.5 2 5 0t5 0 5 0 5 0', 'M2 5q2.5 2 5 0t5 0 5 0 5 0'],
 };
+
+const TERRAIN_ICONS = Object.fromEntries(
+  TERRAINS.map(t => [
+    t.id,
+    createLucideIcon(
+      t.id,
+      TERRAIN_ICON_PATHS[t.id].map((d): ['path', { d: string }] => ['path', { d }]),
+    ),
+  ]),
+) as Record<TerrainId, LucideIcon>;
 
 export const PatrolIcon = createLucideIcon('patrol', [
   ['circle', { cx: '12', cy: '12', r: '10', fill: 'currentColor', fillOpacity: 0.2 }],
