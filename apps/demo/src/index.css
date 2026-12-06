@@ -27,6 +27,19 @@
     --animate-tour-uncover: tour-out 0.35s ease-out 0.9s both;
     --animate-tour-tip: tour-fade 0.35s ease-out 0.9s both;
     --animate-share-highlight: share-pop 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+    --animate-mouse-click: mouse-click 1.8s ease-in-out 2;
+
+    @keyframes mouse-click {
+        0%,
+        40%,
+        100% {
+            opacity: 0.15;
+        }
+        50%,
+        70% {
+            opacity: 1;
+        }
+    }
 
     @keyframes share-pop {
         40% {

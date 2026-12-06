@@ -7,8 +7,9 @@ import {
   FLOW_PATHABLE_MASK,
   FlowDir,
 } from '@leptoquark1/openage-pfadfinder';
+import { MouseLeft, MouseRight } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { COLORS, type Mode, TERRAIN_COLORS, terrainOfMode } from '../theme.js';
+import { COLORS, MODES, type Mode, TERRAIN_COLORS, terrainOfMode } from '../theme.js';
 import {
   CELL_SIZE,
   MOB_RADIUS,
@@ -20,7 +21,7 @@ import {
   type WorldStats,
 } from '../world/world.js';
 import { CrowdScene } from '../world/scene.js';
-import { terrainByCost } from '../world/terrain.js';
+import { TERRAINS, type TerrainId, terrainByCost } from '../world/terrain.js';
 import { Legend } from './Legend.js';
 import { CrowdPanel } from './CrowdPanel.js';
 import { PerfPanel } from './PerfPanel.js';
@@ -68,7 +69,7 @@ const FLOW_VECTORS: Record<number, readonly [number, number]> = {
   [FlowDir.NORTH_WEST]: [-0.7, -0.7],
 };
 
-/** Preview colors — green shades when the placement works, red when it does not. */
+/** Preview colors — green for valid placements of modes without a legend color, red when a placement fails. */
 const PREVIEW_OK = '#3FBF7F';
 const PREVIEW_OK_FILL = 'rgba(63, 191, 127, 0.02)';
 const PREVIEW_BAD = '#E5484D';
@@ -82,6 +83,19 @@ const PREVIEW_GLIDE_MS = 35;
 const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="25" height="25"><path d="M12.5 2v8M12.5 15v8M2 12.5h8M15 12.5h8" stroke="#fff" stroke-opacity="0.5"/></svg>',
 )}") 12 12, crosshair`;
+
+const HINT_REST_MS = 450;
+const HINT_GAP = 20;
+const HINT_TAIL_INSET = 15;
+
+const PLACEMENT_HINTS: Record<Exclude<Mode, TerrainId>, readonly [verb: string, thing: string, erased: string]> = {
+  target: ['Set', 'target', ''],
+  start: ['Set', 'start', ''],
+  mob: ['Place', 'mob', 'mob'],
+  obstacle: ['Paint', 'wall', 'wall'],
+  movingObstacle: ['Place', 'moving obstacle', 'obstacle'],
+  patrolObstacle: ['Set', 'patrol start', 'obstacle'],
+};
 
 const CELL_PREVIEW_MODES: readonly Mode[] = ['target', 'start', 'obstacle'];
 
@@ -121,6 +135,8 @@ export function PathfinderCanvas({
 }: PathfinderCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLDivElement>(null);
+  const hintTextRef = useRef<HTMLSpanElement>(null);
 
   // The render loop is started once; live props reach it through refs.
   const modeRef = useRef(mode);
@@ -143,6 +159,8 @@ export function PathfinderCanvas({
       return;
     }
     const ctx = canvas.getContext('2d')!;
+    const hint = hintRef.current!;
+    const hintText = hintTextRef.current!;
 
     let width = 0;
     let height = 0;
@@ -166,6 +184,10 @@ export function PathfinderCanvas({
     let erasing = false;
     // Last pointer position in canvas pixels; null while the pointer is off-canvas.
     let cursor: { x: number; y: number } | null = null;
+    let lastPointerActivity = 0;
+    let shownHint: string | null = null;
+    let hintPrefersAbove = false;
+    let hintPrefersLeft = false;
 
     const toCanvasPos = (e: PointerEvent): { x: number; y: number } => {
       const rect = canvas.getBoundingClientRect();
@@ -253,10 +275,12 @@ export function PathfinderCanvas({
       // must not silently cancel the first button's drag mode.
       painting = (e.buttons & 1) !== 0;
       erasing = (e.buttons & 2) !== 0;
+      lastPointerActivity = performance.now();
       handlePointer(e, false);
     };
     const onMove = (e: PointerEvent) => {
       cursor = toCanvasPos(e);
+      lastPointerActivity = performance.now();
       if (erasing) {
         if (isPaintMode(modeRef.current)) {
           handlePointer(e, true);
@@ -334,6 +358,36 @@ export function PathfinderCanvas({
           ? 'not-allowed'
           : CROSSHAIR_CURSOR;
 
+      const resting = cursor && !painting && !erasing && now - lastPointerActivity > HINT_REST_MS;
+      const nextHint = resting && preview ? previewHint(preview, world instanceof CrowdScene) : null;
+      if (nextHint !== shownHint) {
+        if (!shownHint) {
+          hintPrefersAbove = Math.random() < 0.5;
+          hintPrefersLeft = Math.random() < 0.5;
+        }
+        shownHint = nextHint;
+        hintText.textContent = nextHint;
+        hint.style.opacity = nextHint ? '1' : '0';
+        if (nextHint) {
+          hint.dataset.click = preview?.eraseCandidate ? 'right' : 'left';
+        } else {
+          delete hint.dataset.click;
+        }
+      }
+      if (nextHint && cursor) {
+        const fitsAbove = cursor.y - HINT_GAP - hint.offsetHeight > 0;
+        const fitsBelow = cursor.y + HINT_GAP + hint.offsetHeight < height;
+        const fitsLeft = cursor.x + HINT_TAIL_INSET - hint.offsetWidth > 0;
+        const fitsRight = cursor.x - HINT_TAIL_INSET + hint.offsetWidth < width;
+        const above = hintPrefersAbove ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove;
+        const left = hintPrefersLeft ? fitsLeft || !fitsRight : !fitsRight && fitsLeft;
+        hint.dataset.vertical = above ? 'above' : 'below';
+        hint.dataset.horizontal = left ? 'left' : 'right';
+        const x = left ? `calc(${cursor.x + HINT_TAIL_INSET}px - 100%)` : `${cursor.x - HINT_TAIL_INSET}px`;
+        const y = above ? `calc(${cursor.y - HINT_GAP}px - 100%)` : `${cursor.y + HINT_GAP}px`;
+        hint.style.transform = `translate(${x}, ${y})`;
+      }
+
       const stats = world.getStats();
       if (
         !lastStats ||
@@ -365,6 +419,15 @@ export function PathfinderCanvas({
   return (
     <div ref={containerRef} className="relative min-w-0 flex-1">
       <canvas ref={canvasRef} className="block cursor-none touch-none" />
+      <div
+        ref={hintRef}
+        aria-hidden="true"
+        className="group pointer-events-none absolute top-0 left-0 z-10 flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-panel px-2.5 py-1 font-mono text-[11px] text-fg opacity-0 shadow-lg shadow-bg/60 transition-opacity duration-150"
+      >
+        <MouseClickIcon />
+        <span ref={hintTextRef} />
+        <span className="absolute -top-[5px] left-2.5 size-2.5 rotate-45 border-t border-l border-border-strong bg-panel group-data-[horizontal=left]:right-2.5 group-data-[horizontal=left]:left-auto group-data-[vertical=above]:top-auto group-data-[vertical=above]:-bottom-[5px] group-data-[vertical=above]:border-t-0 group-data-[vertical=above]:border-l-0 group-data-[vertical=above]:border-r group-data-[vertical=above]:border-b" />
+      </div>
       <TitleBar />
       <SceneSwitch scene={scene} onScene={onScene}>
         <ShareButton key={scene} world={world} onShare={onShare} />
@@ -414,6 +477,39 @@ interface Preview {
   readonly eraseCandidate: Waypoint | MovingObstacle | Mob | null;
   /** Pending patrol anchor, when the mode is mid-placement. */
   readonly patrolAnchor: { x: number; y: number } | null;
+}
+
+const MOUSE_BUTTON_PULSE = 'animate-mouse-click fill-secondary stroke-none motion-reduce:animate-none';
+
+function MouseClickIcon() {
+  return (
+    <>
+      <MouseLeft className="hidden size-6 shrink-0 text-muted group-data-[click=left]:block" strokeWidth={1.75}>
+        <circle cx="7" cy="4" r="2" className={MOUSE_BUTTON_PULSE} />
+      </MouseLeft>
+      <MouseRight className="hidden size-6 shrink-0 text-muted group-data-[click=right]:block" strokeWidth={1.75}>
+        <circle cx="17" cy="4" r="2" className={MOUSE_BUTTON_PULSE} />
+      </MouseRight>
+    </>
+  );
+}
+
+function previewHint({ mode, valid, eraseCandidate, patrolAnchor }: Preview, crowds: boolean): string | null {
+  if (!valid && !eraseCandidate) {
+    return null;
+  }
+  const terrain = TERRAINS.find(t => t.id === mode);
+  if (terrain) {
+    const name = terrain.label.toLowerCase();
+    return eraseCandidate ? `Right-click to erase ${name}` : `Paint ${name}, cost ${terrain.cost}`;
+  }
+  const [verb, placed, erased] = PLACEMENT_HINTS[mode as Exclude<Mode, TerrainId>];
+  const thing =
+    mode === 'target' && crowds ? 'the goal' : mode === 'patrolObstacle' && patrolAnchor ? 'the patrol end' : placed;
+  if (eraseCandidate) {
+    return `Remove ${erased}`;
+  }
+  return `${verb} ${thing}`;
 }
 
 function evaluatePreview(world: World, mode: Mode, x: number, y: number): Preview | null {
@@ -788,7 +884,7 @@ function drawMobs(ctx: CanvasRenderingContext2D, world: World): void {
 
 /** Shape the mode would place at the cursor, tinted by placement validity. */
 function drawPreview(ctx: CanvasRenderingContext2D, preview: Preview): void {
-  const stroke = preview.valid ? PREVIEW_OK : PREVIEW_BAD;
+  const stroke = preview.valid ? (MODES.find(m => m.id === preview.mode)?.color ?? PREVIEW_OK) : PREVIEW_BAD;
   const fill = preview.valid ? PREVIEW_OK_FILL : PREVIEW_BAD_FILL;
 
   if (preview.eraseCandidate) {
