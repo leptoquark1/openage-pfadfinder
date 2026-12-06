@@ -995,6 +995,10 @@ function drawPreview(ctx: CanvasRenderingContext2D, preview: Preview): void {
       ctx.globalAlpha = TERRAIN_ALPHA;
     }
     ctx.fillRect(cx + 1, cy + 1, CELL_SIZE - 2, CELL_SIZE - 2);
+    if (preview.valid) {
+      ctx.globalAlpha = TERRAIN_ICON_ALPHA;
+      ctx.drawImage(terrainSprite(terrain), cx, cy, CELL_SIZE, CELL_SIZE);
+    }
     ctx.globalAlpha = 1;
     ctx.strokeRect(cx + 1.5, cy + 1.5, CELL_SIZE - 3, CELL_SIZE - 3);
     return;
