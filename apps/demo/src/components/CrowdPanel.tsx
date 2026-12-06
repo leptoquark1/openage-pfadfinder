@@ -13,6 +13,7 @@ import {
   matchingCrowdPreset,
   type NumberParameter,
   type OptionGroup,
+  PLANNING_INTERVAL_DESCRIPTION,
   PLANNING_INTERVAL_RANGE,
   type SideSetting,
   type SolverKind,
@@ -20,6 +21,8 @@ import {
   withCrowdPreset,
 } from '../world/crowd.js';
 import type { World } from '../world/world.js';
+import { PARAMETER_ILLUSTRATIONS } from './illustrations/index.js';
+import { useParameterTooltip } from './ParameterTooltip.js';
 import { useDraggable } from './useDraggable.js';
 
 interface CrowdPanelProps {
@@ -167,6 +170,7 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
         />
         <Slider
           label="Planning interval"
+          description={PLANNING_INTERVAL_DESCRIPTION}
           value={settings.planningInterval}
           range={PLANNING_INTERVAL_RANGE}
           format={v => `${v} ms`}
@@ -253,23 +257,23 @@ function ParameterGroupControls({
       {!hideOptions &&
         parameters.map(parameter =>
           parameter.kind === 'toggle' ? (
-            <label key={parameter.key} className="flex cursor-pointer items-center justify-between">
-              <span>{parameter.label}</span>
-              <input
-                type="checkbox"
-                className="accent-current"
-                checked={values[parameter.key] === true}
-                onChange={e => change(parameter.key, e.target.checked)}
-              />
-            </label>
+            <Toggle
+              key={parameter.key}
+              label={parameter.label}
+              description={parameter.description}
+              checked={values[parameter.key] === true}
+              onChange={checked => change(parameter.key, checked)}
+            />
           ) : (
             <Slider
               key={parameter.key}
               label={parameter.label}
+              description={parameter.description}
               value={values[parameter.key] as number}
               range={parameter satisfies NumberParameter}
               format={v => formatValue(v, parameter.unit)}
               onChange={value => change(parameter.key, value)}
+              illustration={PARAMETER_ILLUSTRATIONS[group][parameter.key]?.(settings)}
             />
           ),
         )}
@@ -309,16 +313,19 @@ function Segmented<T extends string>({ label, value, options, onChange }: Segmen
 
 interface SliderProps {
   label: string;
+  description: string;
   value: number;
   range: { readonly min: number; readonly max: number; readonly step: number };
   format: (value: number) => string;
   onChange: (value: number) => void;
+  illustration?: ReactNode;
 }
 
-function Slider({ label, value, range, format, onChange }: SliderProps) {
+function Slider({ label, description, value, range, format, onChange, illustration }: SliderProps) {
   const id = useId();
+  const { rowProps, inputProps, tooltip } = useParameterTooltip(description, illustration);
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex flex-col gap-0.5" {...rowProps}>
       <label htmlFor={id} className="flex justify-between">
         <span>{label}</span>
         <span className="text-fg">{format(value)}</span>
@@ -331,8 +338,36 @@ function Slider({ label, value, range, format, onChange }: SliderProps) {
         max={range.max}
         step={range.step}
         value={value}
+        {...inputProps}
         onChange={e => onChange(Number(e.target.value))}
       />
+      {tooltip}
+    </div>
+  );
+}
+
+interface ToggleProps {
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}
+
+function Toggle({ label, description, checked, onChange }: ToggleProps) {
+  const { rowProps, inputProps, tooltip } = useParameterTooltip(description);
+  return (
+    <div {...rowProps}>
+      <label className="flex cursor-pointer items-center justify-between">
+        <span>{label}</span>
+        <input
+          type="checkbox"
+          className="accent-current"
+          checked={checked}
+          {...inputProps}
+          onChange={e => onChange(e.target.checked)}
+        />
+      </label>
+      {tooltip}
     </div>
   );
 }

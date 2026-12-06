@@ -94,8 +94,8 @@ const TRACES_PER_TICK = 12;
 
 const DETERMINISM_CHECK_TICKS = 600;
 
-const MOB_SPEED_MIN = 70; // px/s
-const MOB_SPEED_MAX = 160; // px/s
+export const MOB_SPEED_MIN = 70; // px/s
+export const MOB_SPEED_MAX = 160; // px/s
 export const MOB_RADIUS = 6;
 const OBSTACLE_SPEED = 42; // px/s
 export const OBSTACLE_SIZE = 26;
