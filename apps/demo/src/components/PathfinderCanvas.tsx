@@ -52,6 +52,8 @@ interface PathfinderCanvasProps {
   onStats: (stats: WorldStats) => void;
   /** Called once the target has actually been placed. */
   onTargetPlaced: () => void;
+  onShare: () => void;
+  sceneImports: number;
 }
 
 const FLOW_VECTORS: Record<number, readonly [number, number]> = {
@@ -99,6 +101,8 @@ export function PathfinderCanvas({
   status,
   onStats,
   onTargetPlaced,
+  onShare,
+  sceneImports,
 }: PathfinderCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -344,7 +348,7 @@ export function PathfinderCanvas({
         status={status}
       />
       {world instanceof CrowdScene && <ScenePanel scene={world} />}
-      {world instanceof CrowdScene && <CrowdPanel world={world} />}
+      {world instanceof CrowdScene && <CrowdPanel key={sceneImports} world={world} onShare={onShare} />}
       <div className="absolute right-3.5 bottom-3.5 flex items-end gap-2">
         <PerfPanel world={world} />
         <Legend />

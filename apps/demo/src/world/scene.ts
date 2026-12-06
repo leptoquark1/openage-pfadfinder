@@ -1,4 +1,5 @@
 import type { Waypoint } from '@leptoquark1/openage-pfadfinder';
+import { type SharedScene, sharedScene } from './share.js';
 import { CELL_SIZE, type Mob, World } from './world.js';
 
 export interface GroupConfig {
@@ -71,6 +72,7 @@ export class CrowdScene extends World {
   private restartAt: number | null = null;
   private viewCols = 0;
   private viewRows = 0;
+  private pendingImport: SharedScene | null = null;
 
   getGroups(): readonly CrowdGroup[] {
     return this.groups.map(g => {
@@ -184,6 +186,30 @@ export class CrowdScene extends World {
 
   override mobAt(_px: number, _py: number): Mob | null {
     return null;
+  }
+
+  exportScene(): SharedScene {
+    return sharedScene(
+      this.getCrowdSettings(),
+      this.exportLayout(),
+      this.groups.map(group => group.config),
+    );
+  }
+
+  importScene(shared: SharedScene): void {
+    this.setCrowdSettings(shared.settings);
+    if (this.viewCols === 0) {
+      this.pendingImport = shared;
+      return;
+    }
+    this.importLayout(shared);
+    this.groups = [];
+    this.nextGroupId = 0;
+    for (const config of shared.groups) {
+      this.createGroup({ ...config, start: this.clampToView(config.start), goal: this.clampToView(config.goal) });
+    }
+    this.selected = this.groups[0]?.id ?? -1;
+    this.toSetup();
   }
 
   applyTemplate(name: SceneTemplate): void {
@@ -346,15 +372,23 @@ export class CrowdScene extends World {
     this.viewCols = viewCols;
     this.viewRows = viewRows;
     super.resize(viewCols, viewRows);
+    if (this.pendingImport) {
+      const shared = this.pendingImport;
+      this.pendingImport = null;
+      this.importScene(shared);
+      return;
+    }
     if (first || this.groups.length === 0) {
       this.applyTemplate('crossing');
       return;
     }
     for (const group of this.groups) {
-      const clamp = (c: Waypoint) =>
-        this.freeNear({ ne: Math.min(c.ne, viewCols - 1), se: Math.min(c.se, viewRows - 1) });
       const prevGoal = group.config.goal;
-      group.config = { ...group.config, start: clamp(group.config.start), goal: clamp(group.config.goal) };
+      group.config = {
+        ...group.config,
+        start: this.clampToView(group.config.start),
+        goal: this.clampToView(group.config.goal),
+      };
       if (group.released && (prevGoal.ne !== group.config.goal.ne || prevGoal.se !== group.config.goal.se)) {
         this.resendGroup(group);
       }
@@ -441,6 +475,10 @@ export class CrowdScene extends World {
 
   private inView(cell: Waypoint): boolean {
     return cell.ne >= 0 && cell.se >= 0 && cell.ne < this.viewCols && cell.se < this.viewRows;
+  }
+
+  private clampToView(cell: Waypoint): Waypoint {
+    return this.freeNear({ ne: Math.min(cell.ne, this.viewCols - 1), se: Math.min(cell.se, this.viewRows - 1) });
   }
 
   private freeNear(cell: Waypoint): Waypoint {

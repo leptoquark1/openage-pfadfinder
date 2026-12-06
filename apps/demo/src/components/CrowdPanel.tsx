@@ -1,4 +1,4 @@
-import { GripHorizontal } from 'lucide-react';
+import { GripHorizontal, Share2 } from 'lucide-react';
 import { type ReactNode, useCallback, useId, useState } from 'react';
 import {
   activeOptionGroups,
@@ -27,6 +27,7 @@ import { useDraggable } from './useDraggable.js';
 
 interface CrowdPanelProps {
   world: World;
+  onShare: () => void;
 }
 
 const SECTION_GROUPS: readonly OptionGroup[] = ['simulation', 'overlap', 'densityCost'];
@@ -34,7 +35,7 @@ const ADVANCED_STRATEGY_GROUPS: readonly OptionGroup[] = ['flowRoute', 'path', '
 
 const formatValue = (value: number, unit: string) => `${Number(value.toFixed(4))} ${unit}`.trim();
 
-export function CrowdPanel({ world }: CrowdPanelProps) {
+export function CrowdPanel({ world, onShare }: CrowdPanelProps) {
   const [settings, setSettings] = useState<CrowdSettings>(() => world.getCrowdSettings());
   const { panelRef, position, onDragStart } = useDraggable();
 
@@ -69,6 +70,15 @@ export function CrowdPanel({ world }: CrowdPanelProps) {
           CROWD
           <GripHorizontal size={13} />
         </div>
+        <button
+          type="button"
+          aria-label="Share scene"
+          title="Share scene"
+          className="rounded px-1 text-muted hover:text-fg"
+          onClick={onShare}
+        >
+          <Share2 size={12} />
+        </button>
         <button
           type="button"
           className="rounded px-1 text-[10px] text-muted hover:text-fg"

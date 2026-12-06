@@ -33,6 +33,7 @@ import {
 } from './crowd.js';
 import { DeterminismCheck, type DeterminismReport } from './determinism-check.js';
 import { PerfMeter } from './perf.js';
+import { mapCell, mapChar, type SharedLayout } from './share.js';
 import { type TerrainId, terrainById } from './terrain.js';
 
 /** Edge length of one grid cell in CSS pixels. */
@@ -841,6 +842,71 @@ export class World {
       }
     }
     this.wallCount = walls;
+  }
+
+  exportLayout(): SharedLayout {
+    const map = Array.from({ length: this.rows }, (_, se) =>
+      Array.from({ length: this.cols }, (_, ne) => {
+        const idx = ne + se * this.cols;
+        return mapChar(this.staticCost[idx] === COST_IMPASSABLE, this.terrain[idx]!);
+      }).join(''),
+    );
+    const obstacles = this.obstacles.map(({ x, y, patrol }) => ({
+      x: x / CELL_SIZE,
+      y: y / CELL_SIZE,
+      ...(patrol && {
+        patrol: {
+          ax: patrol.ax / CELL_SIZE,
+          ay: patrol.ay / CELL_SIZE,
+          bx: patrol.bx / CELL_SIZE,
+          by: patrol.by / CELL_SIZE,
+        },
+      }),
+    }));
+    return { map, obstacles };
+  }
+
+  importLayout({ map, obstacles }: SharedLayout): void {
+    this.labyrinth = null;
+    this.patrolAnchor = null;
+    this.staticCost.fill(COST_MIN);
+    this.terrain.fill(COST_MIN);
+    map.slice(0, this.rows).forEach((row, se) => {
+      [...row.slice(0, this.cols)].forEach((char, ne) => {
+        const { wall, terrainCost } = mapCell(char);
+        this.staticCost[ne + se * this.cols] = wall ? COST_IMPASSABLE : COST_MIN;
+        this.terrain[ne + se * this.cols] = terrainCost ?? COST_MIN;
+      });
+    });
+    this.recountWalls();
+    const inWorld = (x: number, y: number) =>
+      x >= 0 && y >= 0 && x < this.cols * CELL_SIZE && y < this.rows * CELL_SIZE;
+    this.obstacles.length = 0;
+    for (const { x, y, patrol } of obstacles) {
+      const route = patrol && {
+        ax: patrol.ax * CELL_SIZE,
+        ay: patrol.ay * CELL_SIZE,
+        bx: patrol.bx * CELL_SIZE,
+        by: patrol.by * CELL_SIZE,
+      };
+      if (
+        !inWorld(x * CELL_SIZE, y * CELL_SIZE) ||
+        (route && !(inWorld(route.ax, route.ay) && inWorld(route.bx, route.by)))
+      ) {
+        continue;
+      }
+      this.obstacles.push({
+        x: x * CELL_SIZE,
+        y: y * CELL_SIZE,
+        angle: route ? 0 : Math.random() * Math.PI * 2,
+        speed: OBSTACLE_SPEED,
+        size: OBSTACLE_SIZE,
+        patrol: route ?? null,
+        headingToB: true,
+      });
+    }
+    this.gridDirtyAll = true;
+    this.markCellsDirty(0, 0, this.cols - 1, this.rows - 1);
   }
 
   /** Place the target at a pixel position. Only free cells are valid. Returns true when placed. */

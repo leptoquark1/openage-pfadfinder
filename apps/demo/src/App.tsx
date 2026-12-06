@@ -1,11 +1,13 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConfirmDialog } from './components/ConfirmDialog.js';
 import { PathfinderCanvas } from './components/PathfinderCanvas.js';
+import { ShareDialog } from './components/ShareDialog.js';
 import type { Scene } from './components/SceneSwitch.js';
 import { WelcomeDialog } from './components/WelcomeDialog.js';
 import { isUnseen, markSeen, WELCOME_KEY } from './seen.js';
 import type { Mode } from './theme.js';
 import { CrowdScene } from './world/scene.js';
+import { decodeShareHash, SHARE_HASH_PREFIX, type SharedScene } from './world/share.js';
 import { World, type WorldStats } from './world/world.js';
 
 const EMPTY_STATS: WorldStats = { mobs: 0, obstacles: 0, blocked: 0, hasTarget: false };
@@ -26,6 +28,38 @@ export function App() {
   const [mazeConfirm, setMazeConfirm] = useState<{ walls: number; moving: number } | null>(null);
   const [stats, setStats] = useState<WorldStats>(EMPTY_STATS);
   const [showWelcome, setShowWelcome] = useState(() => isUnseen(WELCOME_KEY));
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [sceneImports, setSceneImports] = useState(0);
+
+  const importScene = useCallback(
+    (shared: SharedScene) => {
+      crowds.importScene(shared);
+      setScene('crowds');
+      setMazeActive(false);
+      setSceneImports(count => count + 1);
+    },
+    [crowds],
+  );
+
+  useEffect(() => {
+    const { hash, pathname, search } = window.location;
+    if (!hash.startsWith(SHARE_HASH_PREFIX)) {
+      return;
+    }
+    window.history.replaceState(null, '', `${pathname}${search}`);
+    decodeShareHash(hash).then(importScene, (cause: unknown) => {
+      setShareError(cause instanceof Error ? cause.message : String(cause));
+      setShareOpen(true);
+    });
+  }, [importScene]);
+
+  const openShare = useCallback(() => {
+    setShareError(null);
+    setShareOpen(true);
+  }, []);
+
+  const closeShare = useCallback(() => setShareOpen(false), []);
 
   const handleWelcomeDone = useCallback(() => {
     markSeen(WELCOME_KEY);
@@ -142,6 +176,15 @@ export function App() {
         status={status}
         onStats={setStats}
         onTargetPlaced={handleTargetPlaced}
+        onShare={openShare}
+        sceneImports={sceneImports}
+      />
+      <ShareDialog
+        open={shareOpen}
+        scene={crowds}
+        initialError={shareError}
+        onImport={importScene}
+        onClose={closeShare}
       />
       <ConfirmDialog
         open={mazeConfirm !== null}
