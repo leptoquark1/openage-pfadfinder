@@ -1,6 +1,6 @@
 import { type LucideIcon, MouseLeft, MouseRight } from 'lucide-react';
 import { useState } from 'react';
-import { COLORS, TERRAIN_COLORS } from '../theme.js';
+import { COLORS, TERRAIN_COLORS, TrampIcon } from '../theme.js';
 import { TERRAINS } from '../world/terrain.js';
 import { CollapseHeader } from './CollapseHeader.js';
 
@@ -9,12 +9,12 @@ const ACTIONS: { label: string; icon: LucideIcon }[] = [
   { icon: MouseRight, label: 'Remove Object' },
 ];
 
-const ITEMS: { color: string; label: string; dashed?: boolean; collapse?: boolean }[] = [
+const ITEMS: { color: string; label: string; dashed?: boolean; collapse?: boolean; icon?: LucideIcon }[] = [
   { color: COLORS.target, label: 'Target' },
   { color: COLORS.mob, label: 'Mob' },
   { color: COLORS.yielding, label: 'Mob stepping aside' },
   { color: COLORS.obstacle, label: 'Obstacle' },
-  { color: COLORS.obstacleMoving, label: 'Moving Obstacle' },
+  { color: COLORS.obstacleMoving, label: 'Tramp', icon: TrampIcon },
   { color: COLORS.obstacleMoving, label: 'Patrol Obstacle', dashed: true, collapse: true },
   { color: COLORS.flowStrong, label: 'Flow-Field' },
 ];
@@ -62,7 +62,9 @@ function LegendContent() {
       <div className="flex flex-row gap-3.5 flex-wrap">
         {ITEMS.map(item => (
           <div key={item.label} className="flex items-center justify-center gap-1.5">
-            {item.dashed ? (
+            {item.icon ? (
+              <item.icon size={16} strokeWidth={2} color={item.color} />
+            ) : item.dashed ? (
               <span
                 className={`inline-block size-4 border-t-2 border-dashed${item.collapse ? ' h-1' : ''}`}
                 style={{ borderColor: item.color }}

@@ -93,7 +93,7 @@ const PLACEMENT_HINTS: Record<Exclude<Mode, TerrainId>, readonly [verb: string, 
   start: ['Set', 'start', ''],
   mob: ['Place', 'mob', 'mob'],
   obstacle: ['Paint', 'wall', 'wall'],
-  movingObstacle: ['Place', 'moving obstacle', 'obstacle'],
+  movingObstacle: ['Place', 'tramp', 'obstacle'],
   patrolObstacle: ['Set', 'patrol start', 'obstacle'],
 };
 
@@ -722,11 +722,38 @@ function drawWalls(ctx: CanvasRenderingContext2D, world: World): void {
 
 function drawObstacles(ctx: CanvasRenderingContext2D, world: World): void {
   ctx.fillStyle = COLORS.obstacleMoving;
-  ctx.globalAlpha = 0.85;
+  ctx.strokeStyle = COLORS.obstacleMoving;
   for (const o of world.getObstacles()) {
-    ctx.fillRect(o.x - o.size / 2, o.y - o.size / 2, o.size, o.size);
+    if (o.patrol) {
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(o.x - o.size / 2, o.y - o.size / 2, o.size, o.size);
+    } else {
+      drawTramp(ctx, o);
+    }
   }
   ctx.globalAlpha = 1;
+}
+
+function drawTramp(ctx: CanvasRenderingContext2D, tramp: MovingObstacle): void {
+  const radius = tramp.size / 2;
+  ctx.globalAlpha = 0.2;
+  ctx.beginPath();
+  ctx.arc(tramp.x, tramp.y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 0.9;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(tramp.x, tramp.y, radius - 1, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(
+    tramp.x + Math.cos(tramp.angle) * radius * 0.45,
+    tramp.y + Math.sin(tramp.angle) * radius * 0.45,
+    3.5,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fill();
 }
 
 /** Routes of patrolling obstacles: thin dashed line between both endpoints. */
@@ -923,7 +950,7 @@ function drawPreview(ctx: CanvasRenderingContext2D, preview: Preview): void {
       drawWallPreview(ctx, preview.x, preview.y);
       break;
     case 'movingObstacle':
-      drawMovingObstaclePreview(ctx, preview.x, preview.y);
+      drawTrampPreview(ctx, preview.x, preview.y);
       break;
     case 'patrolObstacle':
       drawPatrolObstaclePreview(ctx, preview.x, preview.y, preview.patrolAnchor);
@@ -981,6 +1008,13 @@ function drawWallPreview(ctx: CanvasRenderingContext2D, x: number, y: number): v
   ctx.strokeRect(cx + 1.5, cy + 1.5, CELL_SIZE - 3, CELL_SIZE - 3);
 }
 
+function drawTrampPreview(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  ctx.beginPath();
+  ctx.arc(x, y, OBSTACLE_SIZE / 2 - 1, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+}
+
 function drawMovingObstaclePreview(ctx: CanvasRenderingContext2D, x: number, y: number): void {
   ctx.fillRect(x - OBSTACLE_SIZE / 2, y - OBSTACLE_SIZE / 2, OBSTACLE_SIZE, OBSTACLE_SIZE);
   ctx.strokeRect(x - OBSTACLE_SIZE / 2 + 0.5, y - OBSTACLE_SIZE / 2 + 0.5, OBSTACLE_SIZE - 1, OBSTACLE_SIZE - 1);
@@ -995,6 +1029,10 @@ function drawEraseHighlight(ctx: CanvasRenderingContext2D, candidate: Waypoint |
     const cx = candidate.ne * CELL_SIZE;
     const cy = candidate.se * CELL_SIZE;
     ctx.strokeRect(cx + 1.5, cy + 1.5, CELL_SIZE - 3, CELL_SIZE - 3);
+  } else if ('size' in candidate && !candidate.patrol) {
+    ctx.beginPath();
+    ctx.arc(candidate.x, candidate.y, candidate.size / 2 + 1, 0, Math.PI * 2);
+    ctx.stroke();
   } else if ('size' in candidate) {
     ctx.strokeRect(
       candidate.x - candidate.size / 2 + 0.5,
