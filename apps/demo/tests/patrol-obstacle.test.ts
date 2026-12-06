@@ -90,6 +90,29 @@ describe('patrol obstacle', () => {
     expect(world.getObstacles().length).toBe(1);
   });
 
+  it('rejects endpoints on a wall, like a moving obstacle', () => {
+    const world = new World();
+    world.resize(24, 16);
+    const wallX = 6 * CELL_SIZE + 16;
+    const wallY = 6 * CELL_SIZE + 16;
+    world.paintWall(wallX, wallY);
+
+    for (const [x, y] of [
+      [wallX, wallY],
+      [wallX + 20, wallY],
+    ] as const) {
+      expect(world.canPlacePatrolObstacle(x, y)).toBe(false);
+      expect(world.canPlaceMovingObstacle(x, y)).toBe(false);
+    }
+
+    world.addPatrolObstacle(wallX, wallY);
+    expect(world.getPatrolAnchor()).toBeNull();
+    world.addPatrolObstacle(2 * CELL_SIZE + 16, 2 * CELL_SIZE + 16);
+    world.addPatrolObstacle(wallX, wallY);
+    world.addMovingObstacle(wallX, wallY);
+    expect(world.getObstacles()).toHaveLength(0);
+  });
+
   it('clamps its route into the world on resize', () => {
     const world = new World();
     world.resize(64, 64);

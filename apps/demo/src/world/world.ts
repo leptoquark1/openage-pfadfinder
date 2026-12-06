@@ -1139,14 +1139,13 @@ export class World {
   /**
    * True when a patrol endpoint can sit at the pixel position: the click
    * must be inside the world and the endpoint's obstacle-sized box must not
-   * cover the target or another obstacle. Walls are allowed — the patrol
-   * slides along them like a free-floating obstacle.
+   * cover a wall, the target or another obstacle.
    */
   canPlacePatrolObstacle(px: number, py: number): boolean {
     if (!this.cellAt(px, py)) {
       return false;
     }
-    if (this.coversTarget(px, py)) {
+    if (this.blockedForObstacle(px, py)) {
       return false;
     }
     const half = OBSTACLE_SIZE / 2;
