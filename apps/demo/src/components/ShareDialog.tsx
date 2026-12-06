@@ -1,11 +1,12 @@
 import { Share2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { CrowdScene } from '../world/scene.js';
+import { CrowdScene } from '../world/scene.js';
 import { encodeShareHash, parseShareInput, type SharedScene } from '../world/share.js';
+import type { World } from '../world/world.js';
 
 interface ShareDialogProps {
   open: boolean;
-  scene: CrowdScene;
+  world: World;
   initialError: string | null;
   onImport: (shared: SharedScene) => void;
   onClose: () => void;
@@ -14,7 +15,7 @@ interface ShareDialogProps {
 const buttonClass =
   'rounded-md border border-border-strong bg-bg px-3 py-1.5 text-fg transition-colors hover:border-mob disabled:pointer-events-none disabled:opacity-40';
 
-export function ShareDialog({ open, scene, initialError, onImport, onClose }: ShareDialogProps) {
+export function ShareDialog({ open, world, initialError, onImport, onClose }: ShareDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const loadSectionId = useId();
   const [customized, setCustomized] = useState(false);
@@ -29,7 +30,7 @@ export function ShareDialog({ open, scene, initialError, onImport, onClose }: Sh
       return;
     }
     if (open && !dialog.open) {
-      const sceneCustomized = scene.isCustomized();
+      const sceneCustomized = world.isCustomized();
       setCustomized(sceneCustomized);
       setLoadOpen(!sceneCustomized || initialError !== null);
       setInput('');
@@ -39,7 +40,7 @@ export function ShareDialog({ open, scene, initialError, onImport, onClose }: Sh
     } else if (!open && dialog.open) {
       dialog.close();
     }
-  }, [open, initialError, scene]);
+  }, [open, initialError, world]);
 
   const copy = async (text: Promise<string>, done: string) => {
     try {
@@ -55,12 +56,12 @@ export function ShareDialog({ open, scene, initialError, onImport, onClose }: Sh
   const copyLink = () => {
     const { origin, pathname, search } = window.location;
     void copy(
-      encodeShareHash(scene.exportScene()).then(hash => `${origin}${pathname}${search}${hash}`),
+      encodeShareHash(world.exportScene()).then(hash => `${origin}${pathname}${search}${hash}`),
       'Link copied.',
     );
   };
 
-  const copyJson = () => void copy(Promise.resolve(JSON.stringify(scene.exportScene(), null, 2)), 'JSON copied.');
+  const copyJson = () => void copy(Promise.resolve(JSON.stringify(world.exportScene(), null, 2)), 'JSON copied.');
 
   const load = async () => {
     try {
@@ -95,8 +96,10 @@ export function ShareDialog({ open, scene, initialError, onImport, onClose }: Sh
         {customized ? (
           <>
             <p className="leading-relaxed">
-              The Crowds scene: crowd settings, groups, walls, terrain and moving obstacles. A smaller screen clips what
-              lies outside.
+              {world instanceof CrowdScene
+                ? 'The Crowds scene: crowd settings, groups, walls, terrain and moving obstacles.'
+                : 'The Sandbox: walls, terrain, moving obstacles, the target and the mobs.'}{' '}
+              A smaller screen clips what lies outside.
             </p>
             <div className="flex gap-2">
               <button type="button" className={buttonClass} onClick={copyLink}>
@@ -118,7 +121,7 @@ export function ShareDialog({ open, scene, initialError, onImport, onClose }: Sh
             </button>
           </>
         ) : (
-          <p className="leading-relaxed">Paste a shared link or JSON to load its Crowds scene.</p>
+          <p className="leading-relaxed">Paste a shared link or JSON to load its scene.</p>
         )}
         {loadOpen && (
           <textarea

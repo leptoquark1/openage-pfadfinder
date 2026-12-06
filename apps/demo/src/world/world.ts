@@ -33,7 +33,7 @@ import {
 } from './crowd.js';
 import { DeterminismCheck, type DeterminismReport } from './determinism-check.js';
 import { PerfMeter } from './perf.js';
-import { mapCell, mapChar, type SharedLayout } from './share.js';
+import { mapCell, mapChar, type SharedLayout, type SharedSandbox, type SharedScene, sharedSandbox } from './share.js';
 import { type TerrainId, terrainById } from './terrain.js';
 
 /** Edge length of one grid cell in CSS pixels. */
@@ -155,6 +155,7 @@ export class World {
 
   /** First endpoint of the patrol route being placed — pending until the second click. */
   private patrolAnchor: { x: number; y: number } | null = null;
+  private pendingSandbox: SharedSandbox | null = null;
 
   /** Bumped whenever anything invalidates the routes. */
   private version = 0;
@@ -411,6 +412,12 @@ export class World {
     // The layer size changed, so the grid needs a full rebuild.
     this.gridDirtyAll = true;
     this.markCellsDirty(0, 0, cols - 1, rows - 1);
+
+    if (this.pendingSandbox) {
+      const shared = this.pendingSandbox;
+      this.pendingSandbox = null;
+      this.importScene(shared);
+    }
   }
 
   reset(): void {
@@ -842,6 +849,48 @@ export class World {
       }
     }
     this.wallCount = walls;
+  }
+
+  isCustomized(): boolean {
+    return (
+      this.wallCount > 0 ||
+      this.obstacles.length > 0 ||
+      this.target !== null ||
+      this.mobs.length > 0 ||
+      this.terrain.some(cost => cost !== COST_MIN)
+    );
+  }
+
+  exportScene(): SharedScene {
+    return sharedSandbox(
+      this.exportLayout(),
+      this.target,
+      this.mobs.map(mob => ({ x: mob.spawnX / CELL_SIZE, y: mob.spawnY / CELL_SIZE, speed: mob.speed / CELL_SIZE })),
+    );
+  }
+
+  importScene(shared: SharedScene): void {
+    if (shared.scene !== 'sandbox') {
+      throw new Error('The Sandbox only loads shared Sandbox scenes.');
+    }
+    if (this.cols === 0) {
+      this.pendingSandbox = shared;
+      return;
+    }
+    this.importLayout(shared);
+    this.dropMobs(() => true);
+    const { target } = shared;
+    this.target =
+      target && target.ne < this.cols && target.se < this.rows && !this.cellBlocked(target.ne, target.se)
+        ? target
+        : null;
+    this.markDirty();
+    for (const { x, y, speed } of shared.mobs) {
+      if (this.canPlaceMob(x * CELL_SIZE, y * CELL_SIZE)) {
+        const pxPerSecond = Math.min(MOB_SPEED_MAX, Math.max(MOB_SPEED_MIN, speed * CELL_SIZE));
+        this.spawnMob(x * CELL_SIZE, y * CELL_SIZE, pxPerSecond, -1);
+      }
+    }
   }
 
   exportLayout(): SharedLayout {

@@ -329,7 +329,7 @@ export function PathfinderCanvas({
       <canvas ref={canvasRef} className="block cursor-none touch-none" />
       <TitleBar />
       <SceneSwitch scene={scene} onScene={onScene}>
-        {world instanceof CrowdScene && <ShareButton scene={world} onShare={onShare} />}
+        <ShareButton key={scene} world={world} onShare={onShare} />
       </SceneSwitch>
       <PaintPanel
         scene={scene}

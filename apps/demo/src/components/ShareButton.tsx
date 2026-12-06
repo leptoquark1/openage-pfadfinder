@@ -1,16 +1,16 @@
 import { Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { CrowdScene } from '../world/scene.js';
+import type { World } from '../world/world.js';
 
 const CUSTOMIZED_POLL_MS = 500;
 
-export function ShareButton({ scene, onShare }: { scene: CrowdScene; onShare: () => void }) {
-  const [customized, setCustomized] = useState(() => scene.isCustomized());
+export function ShareButton({ world, onShare }: { world: World; onShare: () => void }) {
+  const [customized, setCustomized] = useState(() => world.isCustomized());
 
   useEffect(() => {
-    const id = setInterval(() => setCustomized(scene.isCustomized()), CUSTOMIZED_POLL_MS);
+    const id = setInterval(() => setCustomized(world.isCustomized()), CUSTOMIZED_POLL_MS);
     return () => clearInterval(id);
-  }, [scene]);
+  }, [world]);
 
   return (
     <button
