@@ -1,6 +1,6 @@
 import { type LucideIcon, MouseLeft, MouseRight } from 'lucide-react';
 import { useState } from 'react';
-import { COLORS, PatrolIcon, TERRAIN_COLORS, TrampIcon } from '../theme.js';
+import { COLORS, PatrolIcon, TERRAIN_COLORS, TERRAIN_ICON_ALPHA, TERRAIN_ICONS, TrampIcon } from '../theme.js';
 import { TERRAINS } from '../world/terrain.js';
 import { CollapseHeader } from './CollapseHeader.js';
 
@@ -19,7 +19,12 @@ const ITEMS: { color: string; label: string; icon?: LucideIcon }[] = [
   { color: COLORS.flowStrong, label: 'Flow-Field' },
 ];
 
-const TERRAIN_ITEMS = TERRAINS.map(t => ({ color: TERRAIN_COLORS[t.id], label: t.label, cost: t.cost }));
+const TERRAIN_ITEMS = TERRAINS.map(t => ({
+  color: TERRAIN_COLORS[t.id],
+  label: t.label,
+  cost: t.cost,
+  icon: TERRAIN_ICONS[t.id],
+}));
 
 function LegendSectionTitle({ label }: { label: string }) {
   return (
@@ -83,7 +88,12 @@ function LegendContent() {
         </div>
         {TERRAIN_ITEMS.map(item => (
           <div key={item.label} className="flex items-center justify-center gap-1.5">
-            <span className="inline-block size-4 rounded-[3px] opacity-60" style={{ background: item.color }} />
+            <span
+              className="inline-flex size-4 items-center justify-center rounded-[3px]"
+              style={{ background: `${item.color}99` }}
+            >
+              <item.icon size={12} strokeWidth={2} color={COLORS.bg} opacity={TERRAIN_ICON_ALPHA} />
+            </span>
             <span className="font-mono">
               {item.label} {item.cost}
             </span>
