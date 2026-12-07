@@ -9,7 +9,15 @@ import {
 } from '@leptoquark1/openage-pfadfinder';
 import { MouseLeft, MouseRight } from 'lucide-react';
 import { useEffect, useRef } from 'react';
-import { COLORS, MODES, type Mode, TERRAIN_COLORS, TERRAIN_ICON_PATHS, terrainOfMode } from '../theme.js';
+import {
+  COLORS,
+  MODES,
+  type Mode,
+  TERRAIN_COLORS,
+  TERRAIN_ICON_ALPHA,
+  TERRAIN_ICON_PATHS,
+  terrainOfMode,
+} from '../theme.js';
 import {
   CELL_SIZE,
   MOB_RADIUS,
@@ -714,7 +722,6 @@ function drawTerrain(ctx: CanvasRenderingContext2D, world: World): void {
 }
 
 const TERRAIN_ICON_SIZE = 18;
-const TERRAIN_ICON_ALPHA = 0.4;
 const terrainSprites = new Map<string, HTMLCanvasElement>();
 
 function terrainSprite(id: TerrainId): HTMLCanvasElement {
