@@ -1007,6 +1007,7 @@ function drawPreview(ctx: CanvasRenderingContext2D, preview: Preview): void {
       ctx.drawImage(terrainSprite(terrain), cx, cy, CELL_SIZE, CELL_SIZE);
     }
     ctx.globalAlpha = 1;
+    ctx.lineWidth = 1;
     ctx.strokeRect(cx + 1.5, cy + 1.5, CELL_SIZE - 3, CELL_SIZE - 3);
     return;
   }
@@ -1078,6 +1079,7 @@ function drawWallPreview(ctx: CanvasRenderingContext2D, x: number, y: number): v
   const cx = Math.floor(x / CELL_SIZE) * CELL_SIZE;
   const cy = Math.floor(y / CELL_SIZE) * CELL_SIZE;
   ctx.fillRect(cx + 1, cy + 1, CELL_SIZE - 2, CELL_SIZE - 2);
+  ctx.lineWidth = 1;
   ctx.strokeRect(cx + 1.5, cy + 1.5, CELL_SIZE - 3, CELL_SIZE - 3);
 }
 
