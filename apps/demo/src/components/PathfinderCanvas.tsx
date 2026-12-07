@@ -31,7 +31,6 @@ import {
 } from '../world/world.js';
 import { CrowdScene } from '../world/scene.js';
 import { TERRAINS, type TerrainId, terrainByCost } from '../world/terrain.js';
-import { Legend } from './Legend.js';
 import { CrowdPanel } from './CrowdPanel.js';
 import { PerfPanel } from './PerfPanel.js';
 import { ScenePanel } from './ScenePanel.js';
@@ -464,7 +463,6 @@ export function PathfinderCanvas({
       {world instanceof CrowdScene && <CrowdPanel key={sceneImports} world={world} />}
       <div className="absolute right-3.5 bottom-3.5 flex items-end gap-2">
         <PerfPanel world={world} />
-        <Legend />
       </div>
       <FooterBar />
     </div>
