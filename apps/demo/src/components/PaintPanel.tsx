@@ -5,7 +5,7 @@ import type { Scene } from './SceneSwitch.js';
 
 interface PaintPanelProps {
   scene: Scene;
-  mode: Mode;
+  mode: Mode | null;
   onMode: (mode: Mode) => void;
   mazeActive: boolean;
   onToggleLabyrinth: () => void;
@@ -79,7 +79,7 @@ function PaintGroup({
 }: {
   label: string;
   modes: readonly ModeDescriptor[];
-  mode: Mode;
+  mode: Mode | null;
   onMode: (mode: Mode) => void;
   labelOf?: (mode: ModeDescriptor) => string;
   wallExtras?: WallExtras;
@@ -127,14 +127,15 @@ function WallWithExtras({ extras, children }: { extras: WallExtras; children: Re
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         setOpen(false);
       }
     };
     window.addEventListener('pointerdown', onDown);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('pointerdown', onDown);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [open]);
 

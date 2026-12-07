@@ -17,7 +17,7 @@ export function App() {
   const crowds = useMemo(() => new CrowdScene(), []);
   const [scene, setScene] = useState<Scene>('sandbox');
   const world = scene === 'crowds' ? crowds : sandbox;
-  const [mode, setMode] = useState<Mode>('target');
+  const [mode, setMode] = useState<Mode | null>('target');
   // Last mode other than "target" — active again once a target has been placed.
   const lastDrawMode = useRef<Exclude<Mode, 'target'>>('obstacle');
   const [showFlow, setShowFlow] = useState(true);
@@ -45,18 +45,29 @@ export function App() {
   }, []);
 
   const handleMode = useCallback(
-    (next: Mode) => {
+    (next: Mode | null) => {
+      const selected = next === mode ? null : next;
       // Leaving patrol mode abandons a half-placed route.
-      if (mode === 'patrolObstacle' && next !== 'patrolObstacle') {
+      if (mode === 'patrolObstacle' && selected !== 'patrolObstacle') {
         world.cancelPatrolAnchor();
       }
-      if (next !== 'target') {
-        lastDrawMode.current = next;
+      if (selected && selected !== 'target') {
+        lastDrawMode.current = selected;
       }
-      setMode(next);
+      setMode(selected);
     },
     [mode, world],
   );
+
+  useEffect(() => {
+    const deselectOnEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) {
+        handleMode(null);
+      }
+    };
+    window.addEventListener('keydown', deselectOnEscape);
+    return () => window.removeEventListener('keydown', deselectOnEscape);
+  }, [handleMode]);
 
   const handleTargetPlaced = useCallback(() => {
     if (scene === 'sandbox') {
@@ -205,7 +216,7 @@ export function App() {
   );
 }
 
-function statusText(stats: WorldStats, mode: Mode): string {
+function statusText(stats: WorldStats, mode: Mode | null): string {
   if (!stats.hasTarget && (stats.mobs > 0 || mode === 'mob')) {
     return 'no target set';
   }
