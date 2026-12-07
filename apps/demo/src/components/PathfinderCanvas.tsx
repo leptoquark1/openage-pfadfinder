@@ -437,9 +437,7 @@ export function PathfinderCanvas({
         <span className="absolute -top-[5px] left-2.5 size-2.5 rotate-45 border-t border-l border-border-strong bg-panel group-data-[horizontal=left]:right-2.5 group-data-[horizontal=left]:left-auto group-data-[vertical=above]:top-auto group-data-[vertical=above]:-bottom-[5px] group-data-[vertical=above]:border-t-0 group-data-[vertical=above]:border-l-0 group-data-[vertical=above]:border-r group-data-[vertical=above]:border-b" />
       </div>
       <TitleBar />
-      <SceneSwitch scene={scene} onScene={onScene}>
-        <ShareButton key={scene} world={world} onShare={onShare} />
-      </SceneSwitch>
+      <SceneSwitch scene={scene} onScene={onScene} />
       <PaintPanel
         scene={scene}
         onReset={onReset}
@@ -464,7 +462,9 @@ export function PathfinderCanvas({
       <div className="absolute right-3.5 bottom-3.5 flex items-end gap-2">
         <PerfPanel world={world} />
       </div>
-      <FooterBar />
+      <FooterBar>
+        <ShareButton key={scene} world={world} onShare={onShare} />
+      </FooterBar>
     </div>
   );
 }

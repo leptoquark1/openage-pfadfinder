@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant compact (@media (width < 1680px));
+
 /* Design tokens — kept in sync with COLORS in `theme.ts`, which the canvas uses. */
 @theme {
     --color-primary: #4fd1c5;
