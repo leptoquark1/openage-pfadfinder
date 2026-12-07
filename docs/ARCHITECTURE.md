@@ -889,7 +889,7 @@ crowd scene: goal and start), walls, moving and patrol obstacles and terrain are
 at the bottom center of the canvas, which ends with the reset button; a popover on its wall button
 holds the maze and the scattered walls (scatter rewrites the cells around the target, so it is disabled without one and in the crowd scene). The scene
 switch top left toggles between the playground and the crowd scene; the credits bottom left sit beside the link to
-the guide, and the performance panel bottom right is collapsed to its title until opened. Every control is a HUD element on the canvas, there is no toolbar.
+the guide, and the performance panel bottom right is collapsed to a gauge icon until opened. Every control is a HUD element on the canvas, there is no toolbar.
 
 ```mermaid
 flowchart TD

@@ -1,3 +1,4 @@
+import { Gauge } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { COLORS } from '../theme.js';
 import type { DeterminismReport } from '../world/determinism-check.js';
@@ -44,9 +45,15 @@ export function PerfPanel({ world }: PerfPanelProps) {
   return (
     <section
       aria-label="Performance"
-      className={`flex flex-col gap-1 rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm${open ? ' w-56' : ''}`}
+      className={`group relative flex flex-col gap-1 rounded-lg border border-border bg-panel/85 font-mono text-[11px] text-muted backdrop-blur-sm ${open ? 'w-56 px-3 py-2' : 'size-9 transition-[width,height] hover:size-11'}`}
     >
-      <CollapseHeader title="PERFORMANCE" subject="performance" open={open} onToggle={() => setOpen(!open)} />
+      <CollapseHeader
+        title="PERFORMANCE"
+        icon={Gauge}
+        subject="performance"
+        open={open}
+        onToggle={() => setOpen(!open)}
+      />
       {open && <PerfContent world={world} />}
     </section>
   );
