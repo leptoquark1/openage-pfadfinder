@@ -93,7 +93,7 @@ const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="25" height="25"><path d="M12.5 2v8M12.5 15v8M2 12.5h8M15 12.5h8" stroke="#fff" stroke-opacity="0.5"/></svg>',
 )}") 12 12, crosshair`;
 
-const HINT_REST_MS = 450;
+const HINT_REST_MS = 1500;
 const HINT_GAP = 20;
 const HINT_TAIL_INSET = 15;
 
