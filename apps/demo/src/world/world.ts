@@ -1,6 +1,7 @@
 import {
   buildGrid,
   COST_IMPASSABLE,
+  COST_MAX,
   COST_MIN,
   FLOW_PATHABLE_MASK,
   type FlowField,
@@ -32,6 +33,7 @@ import {
   type ObstacleView,
 } from './crowd.js';
 import { DeterminismCheck, type DeterminismReport } from './determinism-check.js';
+import { BRUSH_STEP, generateHills, isCliff, sculpt, slopeSurcharge, steepness } from './elevation.js';
 import { PerfMeter } from './perf.js';
 import { mapCell, mapChar, type SharedLayout, type SharedSandbox, type SharedScene, sharedSandbox } from './share.js';
 import { type TerrainId, terrainById } from './terrain.js';
@@ -145,6 +147,8 @@ export class World {
    * on terrain, a labyrinth or a scatter leaves the terrain underneath.
    */
   private terrain = new Uint8Array(0);
+  private heights = new Float32Array(0);
+  private heightsVersion = 0;
   /** Static walls plus moving obstacles, the layer sectors are built from. */
   private dynamicCost = new Uint8Array(0);
 
@@ -227,6 +231,22 @@ export class World {
   /** Terrain layer: the cost of every cell without its wall, `COST_MIN` for free ground. */
   getTerrain(): Uint8Array {
     return this.terrain;
+  }
+
+  getHeights(): Float32Array {
+    return this.heights;
+  }
+
+  getHeightsVersion(): number {
+    return this.heightsVersion;
+  }
+
+  hasHeights(): boolean {
+    return this.heights.some(height => height > 0);
+  }
+
+  isCliffCell(ne: number, se: number): boolean {
+    return isCliff(steepness(this.heights, this.cols, this.rows, ne, se));
   }
 
   /**
@@ -432,11 +452,14 @@ export class World {
     // Carry painted walls over into the resized layer, and the labyrinth's
     // snapshot with them so it can still be removed. New cells are free in
     // both, so removal leaves them alone.
-    const next = resizeLayer(this.staticCost, this.cols, this.rows, cols, rows);
-    const terrain = resizeLayer(this.terrain, this.cols, this.rows, cols, rows);
+    const freeLayer = () => new Uint8Array(cols * rows).fill(COST_MIN);
+    const next = resizeLayer(this.staticCost, this.cols, this.rows, freeLayer(), cols);
+    const terrain = resizeLayer(this.terrain, this.cols, this.rows, freeLayer(), cols);
     if (this.labyrinth) {
-      this.labyrinth = resizeLayer(this.labyrinth, this.cols, this.rows, cols, rows);
+      this.labyrinth = resizeLayer(this.labyrinth, this.cols, this.rows, freeLayer(), cols);
     }
+    this.heights = resizeLayer(this.heights, this.cols, this.rows, new Float32Array(cols * rows), cols);
+    this.heightsVersion++;
 
     this.sectorsX = sectorsX;
     this.sectorsY = sectorsY;
@@ -451,6 +474,8 @@ export class World {
   reset(): void {
     this.staticCost.fill(COST_MIN);
     this.terrain.fill(COST_MIN);
+    this.heights.fill(0);
+    this.heightsVersion++;
     this.wallCount = 0;
     this.labyrinth = null;
     this.mobs.length = 0;
@@ -947,6 +972,8 @@ export class World {
     this.patrolAnchor = null;
     this.staticCost.fill(COST_MIN);
     this.terrain.fill(COST_MIN);
+    this.heights.fill(0);
+    this.heightsVersion++;
     map.slice(0, this.rows).forEach((row, se) => {
       [...row.slice(0, this.cols)].forEach((char, ne) => {
         const { wall, terrainCost } = mapCell(char);
@@ -1097,6 +1124,40 @@ export class World {
     this.markCellsDirty(cell.ne, cell.se, cell.ne, cell.se);
   }
 
+  sculptGround(px: number, py: number, direction: 1 | -1): void {
+    if (!this.cellAt(px, py)) {
+      return;
+    }
+    const changed = sculpt(this.heights, this.cols, this.rows, px / CELL_SIZE, py / CELL_SIZE, direction * BRUSH_STEP);
+    if (!changed) {
+      return;
+    }
+    this.heightsVersion++;
+    this.markCellsDirty(
+      Math.max(0, changed.minNe - 1),
+      Math.max(0, changed.minSe - 1),
+      Math.min(this.cols - 1, changed.maxNe + 1),
+      Math.min(this.rows - 1, changed.maxSe + 1),
+    );
+  }
+
+  generateHills(random: () => number = Math.random): void {
+    this.setHeights(generateHills(this.cols, this.rows, random));
+  }
+
+  flattenGround(): void {
+    this.setHeights(new Float32Array(this.cols * this.rows));
+  }
+
+  setHeights(heights: Float32Array): void {
+    if (this.cols === 0 || this.rows === 0) {
+      return;
+    }
+    this.heights.set(heights);
+    this.heightsVersion++;
+    this.markCellsDirty(0, 0, this.cols - 1, this.rows - 1);
+  }
+
   addMovingObstacle(px: number, py: number): void {
     if (!this.canPlaceMovingObstacle(px, py)) {
       return;
@@ -1228,8 +1289,8 @@ export class World {
   }
 
   /**
-   * True when a cell is impassable to mobs: outside the world, a painted wall
-   * or a cell currently covered by a moving obstacle. Checked against live
+   * True when a cell is impassable to mobs: outside the world, a painted wall,
+   * a cliff or a cell currently covered by a moving obstacle. Checked against live
    * positions, not the cost layer — that is only re-stamped on the planning
    * tick, and steering must react between ticks.
    */
@@ -1237,7 +1298,7 @@ export class World {
     if (ne < 0 || se < 0 || ne >= this.viewCols || se >= this.viewRows) {
       return true;
     }
-    if (this.staticCost[ne + se * this.cols] === COST_IMPASSABLE) {
+    if (this.staticCost[ne + se * this.cols] === COST_IMPASSABLE || this.isCliffCell(ne, se)) {
       return true;
     }
     for (const o of this.obstacles) {
@@ -1749,10 +1810,27 @@ export class World {
     }
   }
 
-  /** Cost of a cell without moving obstacles: impassable past the view, else its wall, else its terrain. */
+  /**
+   * Cost of a cell without moving obstacles: impassable past the view, for a
+   * wall or a cliff, else its terrain plus the slope surcharge.
+   */
   private groundCost(idx: number): number {
-    const outsideView = idx % this.cols >= this.viewCols || idx >= this.viewRows * this.cols;
-    return outsideView || this.staticCost[idx] === COST_IMPASSABLE ? COST_IMPASSABLE : this.terrain[idx]!;
+    const ne = idx % this.cols;
+    const se = (idx - ne) / this.cols;
+    const outsideView = ne >= this.viewCols || se >= this.viewRows;
+    if (outsideView || this.staticCost[idx] === COST_IMPASSABLE || this.isCliffCell(ne, se)) {
+      return COST_IMPASSABLE;
+    }
+    return this.walkingCost(idx);
+  }
+
+  private walkingCost(idx: number): number {
+    const ne = idx % this.cols;
+    const se = (idx - ne) / this.cols;
+    return Math.min(
+      COST_MAX,
+      this.terrain[idx]! + slopeSurcharge(steepness(this.heights, this.cols, this.rows, ne, se)),
+    );
   }
 
   /** Bounding rectangle of the dirty sectors, in cells. */
@@ -2061,7 +2139,7 @@ export class World {
   private agentSpeed(crowd: CrowdSimulation, mob: Mob): number {
     const position = crowd.getPosition(mob.agent, this.agentPosition);
     const cell = this.cellAt(position.x * CELL_SIZE, position.y * CELL_SIZE);
-    const cost = cell ? this.terrain[cell.ne + cell.se * this.cols]! : COST_MIN;
+    const cost = cell ? this.walkingCost(cell.ne + cell.se * this.cols) : COST_MIN;
     return (mob.speed * terrainSpeedFactor(cost)) / CELL_SIZE;
   }
 
@@ -2191,23 +2269,22 @@ export function terrainSpeedFactor(cost: number): number {
 }
 
 /**
- * Copy a cell layer into a new size, keeping the overlapping top-left part.
- * Cells outside the old layer are free.
+ * Copy a cell layer into a target of a new size, keeping the overlapping
+ * top-left part. Target cells outside the old layer keep their value.
  */
-function resizeLayer(
-  layer: Uint8Array,
+function resizeLayer<Layer extends Uint8Array | Float32Array>(
+  layer: Layer,
   oldCols: number,
   oldRows: number,
+  target: Layer,
   cols: number,
-  rows: number,
-): Uint8Array<ArrayBuffer> {
-  const next = new Uint8Array(cols * rows).fill(COST_MIN);
+): Layer {
   const copyCols = Math.min(cols, oldCols);
-  const copyRows = Math.min(rows, oldRows);
+  const copyRows = Math.min(target.length / cols, oldRows);
   for (let y = 0; y < copyRows; y++) {
-    next.set(layer.subarray(y * oldCols, y * oldCols + copyCols), y * cols);
+    target.set(layer.subarray(y * oldCols, y * oldCols + copyCols), y * cols);
   }
-  return next;
+  return target;
 }
 
 /** True when a click at (px, py) lands inside the obstacle's bounding box. */

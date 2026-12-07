@@ -128,8 +128,8 @@ Both commands take `--docs` to write their results to [docs/BENCHMARK.md](https:
 
 ### Demo
 
-An interactive playground: roaming mobs and moving obstacles on the pathfinder's flow fields, a crowd scene with groups
-and switchable crowd strategies, and a live performance panel.
+An interactive playground: roaming mobs and moving obstacles on the pathfinder's flow fields, ground elevation with a
+WebGL 3D view, a crowd scene with groups and switchable crowd strategies, and a live performance panel.
 
 Running the demo requires built packages:
 

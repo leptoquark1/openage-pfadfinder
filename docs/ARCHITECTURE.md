@@ -845,7 +845,8 @@ API:
 
 - The **playground** (`World`) keeps one global cost layer, syncs it with `buildGrid` and `Grid.updateCosts`, and moves
   its mobs as a crowd with the [crowd plugin](#13-the-crowd-plugin), which gets every route from
-  `Pathfinder.getFlowRoute()`.
+  `Pathfinder.getFlowRoute()`. Ground elevation stays in the demo: slopes add a surcharge to the cell cost, and cliffs
+  turn cells impassable, so the library sees plain costs.
 - The **guide** runs the real `Pathfinder` and `portalAStar` and records what they do. Its tests compare the recordings
   with the library.
 

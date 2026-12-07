@@ -1,4 +1,4 @@
-import { BrickWall, ChevronUp, Dices, type LucideIcon, RotateCcw } from 'lucide-react';
+import { BrickWall, ChevronUp, Dices, Eraser, type LucideIcon, MountainSnow, RotateCcw } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { MODES, type Mode, type ModeDescriptor } from '../theme.js';
 import type { Scene } from './SceneSwitch.js';
@@ -11,14 +11,27 @@ interface PaintPanelProps {
   onToggleLabyrinth: () => void;
   onScatterWalls: () => void;
   scatterHint?: string | null;
+  onGenerateHills: () => void;
+  onFlattenGround: () => void;
   onReset: () => void;
 }
 
-interface WallExtras {
-  readonly mazeActive: boolean;
-  readonly onToggleLabyrinth: () => void;
-  readonly onScatterWalls: () => void;
-  readonly scatterHint: string | null;
+interface ExtraTool {
+  readonly icon: LucideIcon;
+  readonly label: string;
+  readonly onClick: () => void;
+  readonly active?: boolean;
+  readonly disabled?: boolean;
+  readonly title?: string | undefined;
+}
+
+interface ToolExtras {
+  readonly mode: Mode;
+  readonly ariaLabel: string;
+  readonly title: string;
+  readonly groupLabel: string;
+  readonly highlighted: boolean;
+  readonly tools: readonly ExtraTool[];
 }
 
 const OBSTACLE_MODES = MODES.filter(m => m.type === 'obstacle');
@@ -27,6 +40,7 @@ const OBJECT_MODES: Record<Scene, readonly ModeDescriptor[]> = {
   crowds: MODES.filter(m => m.id === 'target' || m.id === 'start'),
 };
 const TERRAIN_MODES = MODES.filter(m => m.type === 'terrain');
+const ELEVATION_MODES = MODES.filter(m => m.type === 'elevation');
 
 export function PaintPanel({
   scene,
@@ -36,9 +50,38 @@ export function PaintPanel({
   onToggleLabyrinth,
   onScatterWalls,
   scatterHint = null,
+  onGenerateHills,
+  onFlattenGround,
   onReset,
 }: PaintPanelProps) {
-  const extras: WallExtras = { mazeActive, onToggleLabyrinth, onScatterWalls, scatterHint };
+  const wallExtras: ToolExtras = {
+    mode: 'obstacle',
+    ariaLabel: 'More wall tools: maze, scatter',
+    title: 'Maze, scatter',
+    groupLabel: 'Wall tools',
+    highlighted: mazeActive,
+    tools: [
+      { icon: Dices, label: 'Maze', onClick: onToggleLabyrinth, active: mazeActive },
+      {
+        icon: BrickWall,
+        label: 'Scatter',
+        onClick: onScatterWalls,
+        disabled: scatterHint !== null,
+        title: scatterHint ?? undefined,
+      },
+    ],
+  };
+  const elevationExtras: ToolExtras = {
+    mode: 'elevation',
+    ariaLabel: 'More elevation tools: hills, flatten',
+    title: 'Hills, flatten',
+    groupLabel: 'Elevation tools',
+    highlighted: false,
+    tools: [
+      { icon: MountainSnow, label: 'Hills', onClick: onGenerateHills },
+      { icon: Eraser, label: 'Flatten', onClick: onFlattenGround },
+    ],
+  };
   return (
     <section
       aria-label="Paint"
@@ -52,7 +95,7 @@ export function PaintPanel({
         labelOf={m => (scene === 'crowds' && m.id === 'target' ? 'Goal' : m.label)}
       />
       <div className="w-px bg-divider" />
-      <PaintGroup label="Obstacles" modes={OBSTACLE_MODES} mode={mode} onMode={onMode} wallExtras={extras} />
+      <PaintGroup label="Obstacles" modes={OBSTACLE_MODES} mode={mode} onMode={onMode} extras={wallExtras} />
       <div className="w-px bg-divider" />
       <PaintGroup
         label="Terrain"
@@ -61,6 +104,8 @@ export function PaintPanel({
         onMode={onMode}
         labelOf={m => `${m.label} ${m.cost}`}
       />
+      <div className="w-px bg-divider" />
+      <PaintGroup label="Elevation" modes={ELEVATION_MODES} mode={mode} onMode={onMode} extras={elevationExtras} />
       <div className="w-px bg-divider" />
       <div className="flex items-center">
         <PaintButton icon={RotateCcw} label="Reset" onClick={onReset} />
@@ -75,14 +120,14 @@ function PaintGroup({
   mode,
   onMode,
   labelOf = m => m.label,
-  wallExtras,
+  extras,
 }: {
   label: string;
   modes: readonly ModeDescriptor[];
   mode: Mode | null;
   onMode: (mode: Mode) => void;
   labelOf?: (mode: ModeDescriptor) => string;
-  wallExtras?: WallExtras;
+  extras?: ToolExtras;
 }) {
   return (
     <div className="flex items-center">
@@ -98,10 +143,10 @@ function PaintGroup({
               onClick={() => onMode(m.id)}
             />
           );
-          return m.id === 'obstacle' && wallExtras ? (
-            <WallWithExtras key={m.id} extras={wallExtras}>
+          return m.id === extras?.mode ? (
+            <ToolWithExtras key={m.id} extras={extras}>
               {button}
-            </WallWithExtras>
+            </ToolWithExtras>
           ) : (
             button
           );
@@ -111,7 +156,7 @@ function PaintGroup({
   );
 }
 
-function WallWithExtras({ extras, children }: { extras: WallExtras; children: ReactNode }) {
+function ToolWithExtras({ extras, children }: { extras: ToolExtras; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const popoverId = useId();
@@ -153,26 +198,29 @@ function WallWithExtras({ extras, children }: { extras: WallExtras; children: Re
         aria-haspopup="true"
         aria-expanded={open}
         aria-controls={popoverId}
-        aria-label="More wall tools: maze, scatter"
-        title="Maze, scatter"
-        className={`absolute top-0.5 right-0.5 rounded p-0.5 hover:text-fg ${open || extras.mazeActive ? 'text-fg' : 'text-muted'}`}
+        aria-label={extras.ariaLabel}
+        title={extras.title}
+        className={`absolute top-0.5 right-0.5 rounded p-0.5 hover:text-fg ${open || extras.highlighted ? 'text-fg' : 'text-muted'}`}
       >
         <ChevronUp size={11} className={`transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
         <fieldset
           id={popoverId}
-          aria-label="Wall tools"
+          aria-label={extras.groupLabel}
           className="absolute bottom-full left-0 m-0 mb-3 flex min-w-0 gap-1 rounded-lg border border-border bg-panel/95 p-1.5 backdrop-blur-sm"
         >
-          <PaintButton active={extras.mazeActive} icon={Dices} label="Maze" onClick={act(extras.onToggleLabyrinth)} />
-          <PaintButton
-            icon={BrickWall}
-            label="Scatter"
-            onClick={act(extras.onScatterWalls)}
-            disabled={extras.scatterHint !== null}
-            title={extras.scatterHint ?? undefined}
-          />
+          {extras.tools.map(tool => (
+            <PaintButton
+              key={tool.label}
+              {...(tool.active !== undefined ? { active: tool.active } : {})}
+              icon={tool.icon}
+              label={tool.label}
+              onClick={act(tool.onClick)}
+              disabled={tool.disabled ?? false}
+              title={tool.title}
+            />
+          ))}
         </fieldset>
       )}
     </div>
