@@ -23,6 +23,8 @@ export function App() {
   const [showFlow, setShowFlow] = useState(true);
   const [showTraces, setShowTraces] = useState(true);
   const [showAnchors, setShowAnchors] = useState(false);
+  const [view3d, setView3d] = useState(false);
+  const [hillsConfirm, setHillsConfirm] = useState(false);
   const [mazeActive, setMazeActive] = useState(false);
   // Obstacles the labyrinth would remove, while its confirmation is open.
   const [mazeConfirm, setMazeConfirm] = useState<{ walls: number; moving: number } | null>(null);
@@ -156,6 +158,27 @@ export function App() {
     setMazeConfirm(null);
   }, []);
 
+  const handleGenerateHills = useCallback(() => {
+    if (world.hasHeights()) {
+      setHillsConfirm(true);
+      return;
+    }
+    world.generateHills();
+  }, [world]);
+
+  const handleConfirmHills = useCallback(() => {
+    setHillsConfirm(false);
+    world.generateHills();
+  }, [world]);
+
+  const handleCancelHills = useCallback(() => {
+    setHillsConfirm(false);
+  }, []);
+
+  const handleFlattenGround = useCallback(() => {
+    world.flattenGround();
+  }, [world]);
+
   const handleScatterWalls = useCallback(() => {
     world.scatterWallsAroundTarget();
   }, [world]);
@@ -187,6 +210,10 @@ export function App() {
         onShowTraces={setShowTraces}
         showAnchors={showAnchors}
         onShowAnchors={setShowAnchors}
+        view3d={view3d}
+        onView3d={setView3d}
+        onGenerateHills={handleGenerateHills}
+        onFlattenGround={handleFlattenGround}
         status={status}
         onStats={setStats}
         onTargetPlaced={handleTargetPlaced}
@@ -210,6 +237,15 @@ export function App() {
         The maze replaces all existing obstacles: <span className="text-fg">{mazeConfirm?.walls ?? 0}</span> walls and{' '}
         <span className="text-fg">{mazeConfirm?.moving ?? 0}</span> moving obstacles will be removed. The target and
         mobs are kept.
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={hillsConfirm}
+        title="Generate hills?"
+        confirmLabel="Replace heights"
+        onConfirm={handleConfirmHills}
+        onCancel={handleCancelHills}
+      >
+        New hills replace the current ground heights, including every cliff painted with the brush.
       </ConfirmDialog>
       {showWelcome && <WelcomeDialog onDone={handleWelcomeDone} />}
     </div>

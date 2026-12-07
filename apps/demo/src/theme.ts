@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { Circle, createLucideIcon, Flag, Square, Target } from 'lucide-react';
+import { Circle, createLucideIcon, Flag, Mountain, Square, Target } from 'lucide-react';
 import { TERRAINS, type TerrainId } from './world/terrain.js';
 
 /**
@@ -25,11 +25,24 @@ export const COLORS = {
   obstacleMoving: '#FDBA74',
   flow: '#2A3138',
   flowStrong: '#3E4954',
+  ground: '#2A343D',
+  cliff: '#A07E63',
+  contour: '#3A4754',
+  slab: '#1A2026',
   // Performance panel — inside the frame budget, close to it, over it.
   perfGood: '#3FBF7F',
   perfWarn: '#F5A623',
   perfBad: '#E5484D',
 } as const;
+
+/** Preview colors — green for valid placements of modes without a legend color, red when a placement fails. */
+export const PREVIEW_OK = '#3FBF7F';
+export const PREVIEW_OK_FILL = 'rgba(63, 191, 127, 0.02)';
+export const PREVIEW_BAD = '#E5484D';
+export const PREVIEW_BAD_FILL = 'rgba(229, 72, 77, 0.18)';
+
+/** Opacity of the terrain fill, low enough to keep the flow strokes readable. */
+export const TERRAIN_ALPHA = 0.32;
 
 /** Fill of each terrain on the canvas, drawn translucent under the flow field. */
 export const TERRAIN_COLORS: Record<TerrainId, string> = {
@@ -81,8 +94,16 @@ export const TrampIcon = createLucideIcon('tramp', [
   ['circle', { cx: '15.2', cy: '8.8', r: '2.6', fill: 'currentColor', stroke: 'none' }],
 ]);
 
-export type Mode = 'target' | 'start' | 'mob' | 'obstacle' | 'movingObstacle' | 'patrolObstacle' | TerrainId;
-export type ModeType = 'target' | 'spawn' | 'obstacle' | 'terrain';
+export type Mode =
+  | 'target'
+  | 'start'
+  | 'mob'
+  | 'obstacle'
+  | 'movingObstacle'
+  | 'patrolObstacle'
+  | 'elevation'
+  | TerrainId;
+export type ModeType = 'target' | 'spawn' | 'obstacle' | 'terrain' | 'elevation';
 
 export interface ModeDescriptor {
   readonly id: Mode;
@@ -109,6 +130,7 @@ export const MODES: ModeDescriptor[] = [
     cost: t.cost,
     color: TERRAIN_COLORS[t.id],
   })),
+  { id: 'elevation', label: 'Brush', icon: Mountain, type: 'elevation', color: COLORS.cliff },
 ];
 
 /** The terrain a mode paints, or null when it paints none. */

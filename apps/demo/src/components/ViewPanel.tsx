@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { Crosshair, Eye, Route } from 'lucide-react';
+import { Box, Crosshair, Eye, Route } from 'lucide-react';
 
 interface ViewPanelProps {
   showFlow: boolean;
@@ -8,6 +8,8 @@ interface ViewPanelProps {
   onShowTraces: (show: boolean) => void;
   showAnchors: boolean;
   onShowAnchors: (show: boolean) => void;
+  view3d: boolean;
+  onView3d: (view3d: boolean) => void;
   status: string;
 }
 
@@ -18,6 +20,8 @@ export function ViewPanel({
   onShowTraces,
   showAnchors,
   onShowAnchors,
+  view3d,
+  onView3d,
   status,
 }: ViewPanelProps) {
   return (
@@ -26,6 +30,7 @@ export function ViewPanel({
         <ViewToggle active={showFlow} icon={Eye} label="Flow" onClick={() => onShowFlow(!showFlow)} />
         <ViewToggle active={showTraces} icon={Route} label="Traces" onClick={() => onShowTraces(!showTraces)} />
         <ViewToggle active={showAnchors} icon={Crosshair} label="Targets" onClick={() => onShowAnchors(!showAnchors)} />
+        <ViewToggle active={view3d} icon={Box} label="3D" onClick={() => onView3d(!view3d)} />
       </fieldset>
       {status && (
         <div

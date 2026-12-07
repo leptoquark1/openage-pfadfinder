@@ -5,7 +5,6 @@ import {
   FLOW_DIR_MASK,
   FLOW_LOS_MASK,
   FLOW_PATHABLE_MASK,
-  FlowDir,
 } from '@leptoquark1/openage-pfadfinder';
 import { MouseLeft, MouseRight } from 'lucide-react';
 import { useEffect, useRef } from 'react';
@@ -13,6 +12,11 @@ import {
   COLORS,
   MODES,
   type Mode,
+  PREVIEW_BAD,
+  PREVIEW_BAD_FILL,
+  PREVIEW_OK,
+  PREVIEW_OK_FILL,
+  TERRAIN_ALPHA,
   TERRAIN_COLORS,
   TERRAIN_ICON_ALPHA,
   TERRAIN_ICON_PATHS,
@@ -29,6 +33,10 @@ import {
   type World,
   type WorldStats,
 } from '../world/world.js';
+import { FLOW_VECTORS, mobColor } from '../view/overlay.js';
+import type { Viewport3d } from '../view/viewport3d.js';
+import { contourSegments, cornerHeights, FLAT_SHADE, tileShade } from '../view/relief.js';
+import { BRUSH_RADIUS } from '../world/elevation.js';
 import { CrowdScene } from '../world/scene.js';
 import { TERRAINS, type TerrainId, terrainByCost } from '../world/terrain.js';
 import { CrowdPanel } from './CrowdPanel.js';
@@ -58,6 +66,10 @@ interface PathfinderCanvasProps {
   onShowTraces: (show: boolean) => void;
   showAnchors: boolean;
   onShowAnchors: (show: boolean) => void;
+  view3d: boolean;
+  onView3d: (view3d: boolean) => void;
+  onGenerateHills: () => void;
+  onFlattenGround: () => void;
   status: string;
   onStats: (stats: WorldStats) => void;
   /** Called once the target has actually been placed. */
@@ -65,26 +77,6 @@ interface PathfinderCanvasProps {
   onShare: () => void;
   sceneImports: number;
 }
-
-const FLOW_VECTORS: Record<number, readonly [number, number]> = {
-  [FlowDir.NORTH]: [0, -1],
-  [FlowDir.NORTH_EAST]: [0.7, -0.7],
-  [FlowDir.EAST]: [1, 0],
-  [FlowDir.SOUTH_EAST]: [0.7, 0.7],
-  [FlowDir.SOUTH]: [0, 1],
-  [FlowDir.SOUTH_WEST]: [-0.7, 0.7],
-  [FlowDir.WEST]: [-1, 0],
-  [FlowDir.NORTH_WEST]: [-0.7, -0.7],
-};
-
-/** Preview colors — green for valid placements of modes without a legend color, red when a placement fails. */
-const PREVIEW_OK = '#3FBF7F';
-const PREVIEW_OK_FILL = 'rgba(63, 191, 127, 0.02)';
-const PREVIEW_BAD = '#E5484D';
-const PREVIEW_BAD_FILL = 'rgba(229, 72, 77, 0.18)';
-
-/** Opacity of the terrain fill, low enough to keep the flow strokes readable. */
-const TERRAIN_ALPHA = 0.32;
 
 const PREVIEW_GLIDE_MS = 35;
 
@@ -103,6 +95,7 @@ const PLACEMENT_HINTS: Record<Exclude<Mode, TerrainId>, readonly [verb: string, 
   obstacle: ['Paint', 'wall', 'wall'],
   movingObstacle: ['Place', 'tramp', 'obstacle'],
   patrolObstacle: ['Set', 'patrol start', 'obstacle'],
+  elevation: ['Raise', 'ground, right-click lowers', ''],
 };
 
 const CELL_PREVIEW_MODES: readonly Mode[] = ['target', 'start', 'obstacle'];
@@ -115,7 +108,7 @@ function snapsToCell(preview: Preview): boolean {
 
 /** True for the modes that paint cells and keep painting while dragged. */
 function isPaintMode(mode: Mode | null): boolean {
-  return mode === 'obstacle' || terrainOfMode(mode) !== null;
+  return mode === 'obstacle' || mode === 'elevation' || terrainOfMode(mode) !== null;
 }
 
 export function PathfinderCanvas({
@@ -135,6 +128,10 @@ export function PathfinderCanvas({
   onShowTraces,
   showAnchors,
   onShowAnchors,
+  view3d,
+  onView3d,
+  onGenerateHills,
+  onFlattenGround,
   status,
   onStats,
   onTargetPlaced,
@@ -142,6 +139,7 @@ export function PathfinderCanvas({
   sceneImports,
 }: PathfinderCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvas3dRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hintRef = useRef<HTMLDivElement>(null);
   const hintTextRef = useRef<HTMLSpanElement>(null);
@@ -151,19 +149,22 @@ export function PathfinderCanvas({
   const showFlowRef = useRef(showFlow);
   const showTracesRef = useRef(showTraces);
   const showAnchorsRef = useRef(showAnchors);
+  const view3dRef = useRef(view3d);
   const onStatsRef = useRef(onStats);
   const onTargetPlacedRef = useRef(onTargetPlaced);
   modeRef.current = mode;
   showFlowRef.current = showFlow;
   showTracesRef.current = showTraces;
   showAnchorsRef.current = showAnchors;
+  view3dRef.current = view3d;
   onStatsRef.current = onStats;
   onTargetPlacedRef.current = onTargetPlaced;
 
   useEffect(() => {
     const canvas = canvasRef.current;
+    const canvas3d = canvas3dRef.current;
     const container = containerRef.current;
-    if (!canvas || !container) {
+    if (!canvas || !canvas3d || !container) {
       return;
     }
     const ctx = canvas.getContext('2d')!;
@@ -172,6 +173,9 @@ export function PathfinderCanvas({
 
     let width = 0;
     let height = 0;
+    let viewport3d: Viewport3d | null = null;
+    let viewport3dRequested = false;
+    let disposed = false;
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
@@ -183,6 +187,7 @@ export function PathfinderCanvas({
       canvas.style.height = `${height}px`;
       ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
       world.resize(Math.ceil(width / CELL_SIZE), Math.ceil(height / CELL_SIZE));
+      viewport3d?.resize(width, height);
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -191,14 +196,38 @@ export function PathfinderCanvas({
     let painting = false;
     let erasing = false;
     // Last pointer position in canvas pixels; null while the pointer is off-canvas.
-    let cursor: { x: number; y: number } | null = null;
+    let pointer: { x: number; y: number } | null = null;
+
+    const activeViewport3d = (): Viewport3d | null => {
+      if (!view3dRef.current) {
+        return null;
+      }
+      if (!viewport3dRequested) {
+        viewport3dRequested = true;
+        import('../view/viewport3d.js').then(
+          module => {
+            if (!disposed) {
+              viewport3d = new module.Viewport3d(canvas3d);
+              viewport3d.resize(width, height);
+            }
+          },
+          (cause: unknown) => console.error('3D view unavailable', cause),
+        );
+      }
+      return viewport3d;
+    };
+
+    const toWorldPos = (screen: { x: number; y: number }): { x: number; y: number } | null => {
+      const viewport = activeViewport3d();
+      return viewport ? viewport.pick(screen.x, screen.y) : screen;
+    };
     let lastPointerActivity = 0;
     let shownHint: string | null = null;
     let hintPrefersAbove = false;
     let hintPrefersLeft = false;
 
     const toCanvasPos = (e: PointerEvent): { x: number; y: number } => {
-      const rect = canvas.getBoundingClientRect();
+      const rect = container.getBoundingClientRect();
       return { x: e.clientX - rect.left, y: e.clientY - rect.top };
     };
 
@@ -207,8 +236,17 @@ export function PathfinderCanvas({
       if (!mode) {
         return;
       }
-      const { x, y } = toCanvasPos(e);
+      const position = toWorldPos(toCanvasPos(e));
+      if (!position) {
+        return;
+      }
+      const { x, y } = position;
       const terrain = terrainOfMode(mode);
+
+      if (mode === 'elevation') {
+        world.sculptGround(x, y, erasing ? -1 : 1);
+        return;
+      }
 
       // Right button erases the element the current mode places.
       if (erasing) {
@@ -287,10 +325,12 @@ export function PathfinderCanvas({
       painting = (e.buttons & 1) !== 0;
       erasing = (e.buttons & 2) !== 0;
       lastPointerActivity = performance.now();
-      handlePointer(e, false);
+      if (painting || erasing) {
+        handlePointer(e, false);
+      }
     };
     const onMove = (e: PointerEvent) => {
-      cursor = toCanvasPos(e);
+      pointer = toCanvasPos(e);
       lastPointerActivity = performance.now();
       if (erasing) {
         if (isPaintMode(modeRef.current)) {
@@ -308,14 +348,16 @@ export function PathfinderCanvas({
       erasing = (e.buttons & 2) !== 0;
     };
     const onLeave = () => {
-      cursor = null;
+      pointer = null;
     };
     const onContextMenu = (e: Event) => e.preventDefault();
 
-    canvas.addEventListener('pointerdown', onDown);
-    canvas.addEventListener('pointermove', onMove);
-    canvas.addEventListener('pointerleave', onLeave);
-    canvas.addEventListener('contextmenu', onContextMenu);
+    for (const target of [canvas, canvas3d]) {
+      target.addEventListener('pointerdown', onDown);
+      target.addEventListener('pointermove', onMove);
+      target.addEventListener('pointerleave', onLeave);
+      target.addEventListener('contextmenu', onContextMenu);
+    }
     window.addEventListener('pointerup', onUp);
     // Touch: the OS can take over the gesture (edge swipe, notification)
     // and fire pointercancel instead of pointerup — end the drag then too.
@@ -338,28 +380,37 @@ export function PathfinderCanvas({
       world.step(dt, now);
       perf.end('Sim');
 
+      const viewport = activeViewport3d();
+      const cursor = pointer && toWorldPos(pointer);
       const preview = cursor && modeRef.current ? evaluatePreview(world, modeRef.current, cursor.x, cursor.y) : null;
-      const cell = cursor && {
-        x: Math.floor(cursor.x / CELL_SIZE) * CELL_SIZE,
-        y: Math.floor(cursor.y / CELL_SIZE) * CELL_SIZE,
-      };
+      const cell =
+        cursor && !viewport
+          ? { x: Math.floor(cursor.x / CELL_SIZE) * CELL_SIZE, y: Math.floor(cursor.y / CELL_SIZE) * CELL_SIZE }
+          : null;
       const follow = reducedMotion.matches ? 1 : 1 - Math.exp(-dt / PREVIEW_GLIDE_MS);
       glide =
         cell && (glide ? { x: glide.x + (cell.x - glide.x) * follow, y: glide.y + (cell.y - glide.y) * follow } : cell);
       const previewOffset = cell && glide ? { x: glide.x - cell.x, y: glide.y - cell.y } : { x: 0, y: 0 };
 
       perf.begin('Draw');
-      draw(
-        ctx,
-        world,
-        width,
-        height,
-        showFlowRef.current,
-        showTracesRef.current,
-        showAnchorsRef.current,
-        preview,
-        previewOffset,
-      );
+      canvas.style.display = viewport ? 'none' : 'block';
+      canvas3d.style.display = viewport ? 'block' : 'none';
+      if (viewport) {
+        viewport.setToolActive(modeRef.current !== null);
+        viewport.render(world, { showFlow: showFlowRef.current, showTraces: showTracesRef.current }, preview);
+      } else {
+        draw(
+          ctx,
+          world,
+          width,
+          height,
+          showFlowRef.current,
+          showTracesRef.current,
+          showAnchorsRef.current,
+          preview,
+          previewOffset,
+        );
+      }
       perf.end('Draw');
 
       // Pointer over an object right-click removes, not-allowed when placing is impossible.
@@ -368,8 +419,9 @@ export function PathfinderCanvas({
         : preview && !preview.valid
           ? 'not-allowed'
           : CROSSHAIR_CURSOR;
+      canvas3d.style.cursor = canvas.style.cursor;
 
-      const resting = cursor && !painting && !erasing && now - lastPointerActivity > HINT_REST_MS;
+      const resting = pointer && !painting && !erasing && now - lastPointerActivity > HINT_REST_MS;
       const nextHint = resting && preview ? previewHint(preview, world instanceof CrowdScene) : null;
       if (nextHint !== shownHint) {
         if (!shownHint) {
@@ -385,17 +437,17 @@ export function PathfinderCanvas({
           delete hint.dataset.click;
         }
       }
-      if (nextHint && cursor) {
-        const fitsAbove = cursor.y - HINT_GAP - hint.offsetHeight > 0;
-        const fitsBelow = cursor.y + HINT_GAP + hint.offsetHeight < height;
-        const fitsLeft = cursor.x + HINT_TAIL_INSET - hint.offsetWidth > 0;
-        const fitsRight = cursor.x - HINT_TAIL_INSET + hint.offsetWidth < width;
+      if (nextHint && pointer) {
+        const fitsAbove = pointer.y - HINT_GAP - hint.offsetHeight > 0;
+        const fitsBelow = pointer.y + HINT_GAP + hint.offsetHeight < height;
+        const fitsLeft = pointer.x + HINT_TAIL_INSET - hint.offsetWidth > 0;
+        const fitsRight = pointer.x - HINT_TAIL_INSET + hint.offsetWidth < width;
         const above = hintPrefersAbove ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove;
         const left = hintPrefersLeft ? fitsLeft || !fitsRight : !fitsRight && fitsLeft;
         hint.dataset.vertical = above ? 'above' : 'below';
         hint.dataset.horizontal = left ? 'left' : 'right';
-        const x = left ? `calc(${cursor.x + HINT_TAIL_INSET}px - 100%)` : `${cursor.x - HINT_TAIL_INSET}px`;
-        const y = above ? `calc(${cursor.y - HINT_GAP}px - 100%)` : `${cursor.y + HINT_GAP}px`;
+        const x = left ? `calc(${pointer.x + HINT_TAIL_INSET}px - 100%)` : `${pointer.x - HINT_TAIL_INSET}px`;
+        const y = above ? `calc(${pointer.y - HINT_GAP}px - 100%)` : `${pointer.y + HINT_GAP}px`;
         hint.style.transform = `translate(${x}, ${y})`;
       }
 
@@ -418,10 +470,14 @@ export function PathfinderCanvas({
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
-      canvas.removeEventListener('pointerdown', onDown);
-      canvas.removeEventListener('pointermove', onMove);
-      canvas.removeEventListener('pointerleave', onLeave);
-      canvas.removeEventListener('contextmenu', onContextMenu);
+      for (const target of [canvas, canvas3d]) {
+        target.removeEventListener('pointerdown', onDown);
+        target.removeEventListener('pointermove', onMove);
+        target.removeEventListener('pointerleave', onLeave);
+        target.removeEventListener('contextmenu', onContextMenu);
+      }
+      disposed = true;
+      viewport3d?.dispose();
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
@@ -430,6 +486,7 @@ export function PathfinderCanvas({
   return (
     <div ref={containerRef} className="relative min-w-0 flex-1">
       <canvas ref={canvasRef} className="block cursor-none touch-none" />
+      <canvas ref={canvas3dRef} className="absolute inset-0 hidden size-full touch-none" />
       <div
         ref={hintRef}
         aria-hidden="true"
@@ -450,6 +507,8 @@ export function PathfinderCanvas({
         onToggleLabyrinth={onToggleLabyrinth}
         onScatterWalls={onScatterWalls}
         scatterHint={scatterHint}
+        onGenerateHills={onGenerateHills}
+        onFlattenGround={onFlattenGround}
       />
       <ViewPanel
         showFlow={showFlow}
@@ -458,6 +517,8 @@ export function PathfinderCanvas({
         onShowTraces={onShowTraces}
         showAnchors={showAnchors}
         onShowAnchors={onShowAnchors}
+        view3d={view3d}
+        onView3d={onView3d}
         status={status}
       />
       {world instanceof CrowdScene && <ScenePanel scene={world} />}
@@ -477,7 +538,7 @@ export function PathfinderCanvas({
  * not), or right-click-remove the object underneath. Drives both the preview
  * overlay and the cursor style.
  */
-interface Preview {
+export interface Preview {
   readonly mode: Mode;
   readonly x: number;
   readonly y: number;
@@ -538,6 +599,9 @@ function evaluatePreview(world: World, mode: Mode, x: number, y: number): Previe
     case 'start':
       valid = world.canPlaceTarget(x, y);
       break;
+    case 'elevation':
+      valid = x >= 0 && y >= 0 && x < world.getCols() * CELL_SIZE && y < world.getRows() * CELL_SIZE;
+      break;
     case 'mob':
       valid = world.canPlaceMob(x, y);
       eraseCandidate = world.mobAt(x, y);
@@ -575,6 +639,7 @@ function draw(
   ctx.fillRect(0, 0, width, height);
 
   drawTerrain(ctx, world);
+  drawRelief(ctx, world);
   drawGrid(ctx, width, height);
 
   const grid = world.getGrid();
@@ -720,6 +785,74 @@ function drawTerrain(ctx: CanvasRenderingContext2D, world: World): void {
     ctx.drawImage(terrainSprite(id), x, y, CELL_SIZE, CELL_SIZE);
   }
   ctx.globalAlpha = 1;
+}
+
+const RELIEF_SHADE_LEVELS = 8;
+const RELIEF_SHADE_ALPHA = 0.5;
+const CLIFF_ALPHA = 0.55;
+
+interface ReliefPaths {
+  readonly key: string;
+  readonly lit: readonly Path2D[];
+  readonly shaded: readonly Path2D[];
+  readonly contours: Path2D;
+  readonly cliffs: Path2D;
+}
+
+const reliefPathsByWorld = new WeakMap<World, ReliefPaths>();
+
+function drawRelief(ctx: CanvasRenderingContext2D, world: World): void {
+  const cols = world.getCols();
+  const rows = world.getRows();
+  const key = `${world.getHeightsVersion()}:${cols}x${rows}`;
+  let reliefPaths = reliefPathsByWorld.get(world);
+  if (reliefPaths?.key !== key) {
+    reliefPaths = buildReliefPaths(world, cols, rows, key);
+    reliefPathsByWorld.set(world, reliefPaths);
+  }
+  const { lit, shaded, contours, cliffs } = reliefPaths;
+  for (let level = 1; level <= RELIEF_SHADE_LEVELS; level++) {
+    const alpha = (level / RELIEF_SHADE_LEVELS) * RELIEF_SHADE_ALPHA;
+    ctx.fillStyle = `rgba(255, 255, 255, ${alpha / 2})`;
+    ctx.fill(lit[level]!);
+    ctx.fillStyle = `rgba(0, 0, 0, ${alpha})`;
+    ctx.fill(shaded[level]!);
+  }
+  ctx.globalAlpha = CLIFF_ALPHA;
+  ctx.fillStyle = COLORS.cliff;
+  ctx.fill(cliffs);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = COLORS.contour;
+  ctx.lineWidth = 1;
+  ctx.stroke(contours);
+}
+
+function buildReliefPaths(world: World, cols: number, rows: number, key: string): ReliefPaths {
+  const lit = Array.from({ length: RELIEF_SHADE_LEVELS + 1 }, () => new Path2D());
+  const shaded = Array.from({ length: RELIEF_SHADE_LEVELS + 1 }, () => new Path2D());
+  const contours = new Path2D();
+  const cliffs = new Path2D();
+  const corners = cornerHeights(world.getHeights(), cols, rows);
+  for (let se = 0; se < rows; se++) {
+    for (let ne = 0; ne < cols; ne++) {
+      const x = ne * CELL_SIZE;
+      const y = se * CELL_SIZE;
+      if (world.isCliffCell(ne, se)) {
+        cliffs.rect(x, y, CELL_SIZE, CELL_SIZE);
+      }
+      const deviation = tileShade(corners, cols, ne, se) / FLAT_SHADE - 1;
+      const level = Math.min(RELIEF_SHADE_LEVELS, Math.round(Math.abs(deviation) * RELIEF_SHADE_LEVELS));
+      if (level > 0) {
+        (deviation > 0 ? lit : shaded)[level]!.rect(x, y, CELL_SIZE, CELL_SIZE);
+      }
+    }
+  }
+  const segments = contourSegments(corners, cols, rows, 1);
+  for (let i = 0; i < segments.length; i += 4) {
+    contours.moveTo(segments[i]! * CELL_SIZE, segments[i + 1]! * CELL_SIZE);
+    contours.lineTo(segments[i + 2]! * CELL_SIZE, segments[i + 3]! * CELL_SIZE);
+  }
+  return { key, lit, shaded, contours, cliffs };
 }
 
 const TERRAIN_ICON_SIZE = 18;
@@ -894,10 +1027,6 @@ function drawTraces(ctx: CanvasRenderingContext2D, world: World): void {
   ctx.globalAlpha = 1;
 }
 
-function mobColor(world: World, mob: Mob): string {
-  return world instanceof CrowdScene ? world.colorOf(mob.group) : COLORS.mob;
-}
-
 function drawAnchors(ctx: CanvasRenderingContext2D, world: World): void {
   ctx.lineWidth = 1;
   for (const mob of world.getMobs()) {
@@ -1029,6 +1158,11 @@ function drawPreview(ctx: CanvasRenderingContext2D, preview: Preview): void {
       break;
     case 'patrolObstacle':
       drawPatrolObstaclePreview(ctx, preview.x, preview.y, preview.patrolAnchor);
+      break;
+    case 'elevation':
+      ctx.beginPath();
+      ctx.arc(preview.x, preview.y, BRUSH_RADIUS * CELL_SIZE, 0, Math.PI * 2);
+      ctx.stroke();
       break;
   }
 }
