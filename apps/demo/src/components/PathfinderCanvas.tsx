@@ -45,7 +45,7 @@ interface PathfinderCanvasProps {
   world: World;
   scene: Scene;
   onScene: (scene: Scene) => void;
-  mode: Mode;
+  mode: Mode | null;
   onMode: (mode: Mode) => void;
   mazeActive: boolean;
   onToggleLabyrinth: () => void;
@@ -114,7 +114,7 @@ function snapsToCell(preview: Preview): boolean {
 }
 
 /** True for the modes that paint cells and keep painting while dragged. */
-function isPaintMode(mode: Mode): boolean {
+function isPaintMode(mode: Mode | null): boolean {
   return mode === 'obstacle' || terrainOfMode(mode) !== null;
 }
 
@@ -203,9 +203,12 @@ export function PathfinderCanvas({
     };
 
     const handlePointer = (e: PointerEvent, isDrag: boolean) => {
+      const mode = modeRef.current;
+      if (!mode) {
+        return;
+      }
       const { x, y } = toCanvasPos(e);
-
-      const terrain = terrainOfMode(modeRef.current);
+      const terrain = terrainOfMode(mode);
 
       // Right button erases the element the current mode places.
       if (erasing) {
@@ -213,7 +216,7 @@ export function PathfinderCanvas({
           world.eraseTerrain(x, y);
           return;
         }
-        switch (modeRef.current) {
+        switch (mode) {
           case 'obstacle':
             world.eraseWall(x, y);
             break;
@@ -245,7 +248,7 @@ export function PathfinderCanvas({
         return;
       }
 
-      switch (modeRef.current) {
+      switch (mode) {
         case 'target':
           if (world.setTargetAt(x, y)) {
             onTargetPlacedRef.current();
@@ -335,7 +338,7 @@ export function PathfinderCanvas({
       world.step(dt, now);
       perf.end('Sim');
 
-      const preview = cursor ? evaluatePreview(world, modeRef.current, cursor.x, cursor.y) : null;
+      const preview = cursor && modeRef.current ? evaluatePreview(world, modeRef.current, cursor.x, cursor.y) : null;
       const cell = cursor && {
         x: Math.floor(cursor.x / CELL_SIZE) * CELL_SIZE,
         y: Math.floor(cursor.y / CELL_SIZE) * CELL_SIZE,

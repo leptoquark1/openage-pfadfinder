@@ -112,6 +112,6 @@ export const MODES: ModeDescriptor[] = [
 ];
 
 /** The terrain a mode paints, or null when it paints none. */
-export function terrainOfMode(mode: Mode): TerrainId | null {
+export function terrainOfMode(mode: Mode | null): TerrainId | null {
   return TERRAINS.some(t => t.id === mode) ? (mode as TerrainId) : null;
 }

@@ -886,9 +886,9 @@ blocked when the library has no route for it. The traces and the flow overlay sh
 (`FlowRouteGuidance.getRoute()`), so sectors no mob's route passes through show no arrows; the view panel top right
 switches both on and off and shows the playground's hints (no target, mobs without a path). The target and mobs (in the
 crowd scene: goal and start), walls, moving and patrol obstacles and terrain are placed and painted with the paint panel
-at the bottom center of the canvas, which ends with the reset button; a popover on its wall button
+at the bottom center of the canvas, which ends with the reset button; a second click on the active tool or Escape deselects it and leaves the plain crosshair; a popover on its wall button
 holds the maze and the scattered walls (scatter rewrites the cells around the target, so it is disabled without one and in the crowd scene). The scene
-switch top left toggles between the playground and the crowd scene; the credits bottom left sit beside the link to
+switch top left toggles between the playground and the crowd scene; the credits bottom left sit beside the share button and the link to
 the guide, and the performance panel bottom right is collapsed to a gauge icon until opened. Every control is a HUD element on the canvas, there is no toolbar.
 
 ```mermaid
