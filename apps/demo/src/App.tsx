@@ -23,7 +23,7 @@ export function App() {
   const world = scene === 'crowds' ? crowds : sandbox;
   const [mode, setMode] = useState<Mode | null>('target');
   // Last mode other than "target" — active again once a target has been placed.
-  const lastDrawMode = useRef<Exclude<Mode, 'target'>>('obstacle');
+  const lastDrawMode = useRef<Exclude<Mode, 'target'>>('mob');
   const [showFlow, setShowFlow] = useState(true);
   const [showTraces, setShowTraces] = useState(true);
   const [showAnchors, setShowAnchors] = useState(false);
