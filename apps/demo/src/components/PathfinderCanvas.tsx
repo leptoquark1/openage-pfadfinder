@@ -175,14 +175,16 @@ export function PathfinderCanvas({
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
-      width = rect.width;
-      height = rect.height;
+      const viewCols = Math.max(1, Math.floor(rect.width / CELL_SIZE));
+      const viewRows = Math.max(1, Math.floor(rect.height / CELL_SIZE));
+      width = viewCols * CELL_SIZE;
+      height = viewRows * CELL_SIZE;
       canvas.width = Math.round(width * devicePixelRatio);
       canvas.height = Math.round(height * devicePixelRatio);
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-      world.resize(Math.ceil(width / CELL_SIZE), Math.ceil(height / CELL_SIZE));
+      world.resize(viewCols, viewRows);
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -429,15 +431,19 @@ export function PathfinderCanvas({
 
   return (
     <div ref={containerRef} className="relative min-w-0 flex-1">
-      <canvas ref={canvasRef} className="block cursor-none touch-none" />
-      <div
-        ref={hintRef}
-        aria-hidden="true"
-        className="group pointer-events-none absolute top-0 left-0 z-10 flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-panel px-2.5 py-1 font-mono text-[11px] text-fg opacity-0 shadow-lg shadow-bg/60 transition-opacity duration-150"
-      >
-        <MouseClickIcon />
-        <span ref={hintTextRef} />
-        <span className="absolute -top-[5px] left-2.5 size-2.5 rotate-45 border-t border-l border-border-strong bg-panel group-data-[horizontal=left]:right-2.5 group-data-[horizontal=left]:left-auto group-data-[vertical=above]:top-auto group-data-[vertical=above]:-bottom-[5px] group-data-[vertical=above]:border-t-0 group-data-[vertical=above]:border-l-0 group-data-[vertical=above]:border-r group-data-[vertical=above]:border-b" />
+      <div className="absolute inset-0 flex items-center justify-center">
+        <div className="relative">
+          <canvas ref={canvasRef} className="block cursor-none touch-none" />
+          <div
+            ref={hintRef}
+            aria-hidden="true"
+            className="group pointer-events-none absolute top-0 left-0 z-10 flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-border-strong bg-panel px-2.5 py-1 font-mono text-[11px] text-fg opacity-0 shadow-lg shadow-bg/60 transition-opacity duration-150"
+          >
+            <MouseClickIcon />
+            <span ref={hintTextRef} />
+            <span className="absolute -top-[5px] left-2.5 size-2.5 rotate-45 border-t border-l border-border-strong bg-panel group-data-[horizontal=left]:right-2.5 group-data-[horizontal=left]:left-auto group-data-[vertical=above]:top-auto group-data-[vertical=above]:-bottom-[5px] group-data-[vertical=above]:border-t-0 group-data-[vertical=above]:border-l-0 group-data-[vertical=above]:border-r group-data-[vertical=above]:border-b" />
+          </div>
+        </div>
       </div>
       <TitleBar />
       <SceneSwitch scene={scene} onScene={onScene} />
@@ -614,12 +620,14 @@ function drawGrid(ctx: CanvasRenderingContext2D, width: number, height: number):
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = 0; x <= width; x += CELL_SIZE) {
-    ctx.moveTo(x + 0.5, 0);
-    ctx.lineTo(x + 0.5, height);
+    const lineX = Math.min(x + 0.5, width - 0.5);
+    ctx.moveTo(lineX, 0);
+    ctx.lineTo(lineX, height);
   }
   for (let y = 0; y <= height; y += CELL_SIZE) {
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(width, y + 0.5);
+    const lineY = Math.min(y + 0.5, height - 0.5);
+    ctx.moveTo(0, lineY);
+    ctx.lineTo(width, lineY);
   }
   ctx.stroke();
 }

@@ -70,8 +70,6 @@ export class CrowdScene extends World {
   private stuckSince: number | null = null;
   private nowMs = 0;
   private restartAt: number | null = null;
-  private viewCols = 0;
-  private viewRows = 0;
   private pendingImport: SharedCrowdScene | null = null;
   private defaultFingerprint: string | null = null;
 
@@ -385,8 +383,6 @@ export class CrowdScene extends World {
 
   override resize(viewCols: number, viewRows: number): void {
     const first = this.viewCols === 0;
-    this.viewCols = viewCols;
-    this.viewRows = viewRows;
     super.resize(viewCols, viewRows);
     if (this.pendingImport) {
       const shared = this.pendingImport;
