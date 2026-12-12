@@ -38,7 +38,7 @@ import { FooterBar } from './FooterBar.js';
 import { PaintPanel } from './PaintPanel.js';
 import { type Scene, SceneSwitch } from './SceneSwitch.js';
 import { ShareButton } from './ShareButton.js';
-import { TitleBar } from './TitleBar.js';
+import { drawCanvasTitle } from './canvasTitle.js';
 import { ViewPanel } from './ViewPanel.js';
 
 interface PathfinderCanvasProps {
@@ -449,7 +449,6 @@ export function PathfinderCanvas({
           </div>
         </div>
       </div>
-      <TitleBar />
       <SceneSwitch
         scene={scene}
         onScene={onScene}
@@ -588,6 +587,7 @@ function draw(
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, width, height);
+  drawCanvasTitle(ctx, width);
 
   drawTerrain(ctx, world);
   drawGrid(ctx, width, height);
