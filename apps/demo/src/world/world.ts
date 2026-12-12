@@ -124,6 +124,8 @@ export class World {
   private sectorsY = 0;
   private cols = 0;
   private rows = 0;
+  protected viewCols = 0;
+  protected viewRows = 0;
 
   /** Painted walls — the persistent part of the cost layer. */
   private staticCost = new Uint8Array(0);
@@ -350,15 +352,62 @@ export class World {
 
   /**
    * Fit the world to a viewport measured in cells. The grid is rounded up to
-   * whole sectors, so it may extend slightly past the visible area.
+   * whole sectors; cells past the viewport stay impassable.
    */
   resize(viewCols: number, viewRows: number): void {
-    const sectorsX = Math.max(1, Math.ceil(viewCols / SECTOR_SIZE));
-    const sectorsY = Math.max(1, Math.ceil(viewRows / SECTOR_SIZE));
-    if (sectorsX === this.sectorsX && sectorsY === this.sectorsY) {
+    if (viewCols === this.viewCols && viewRows === this.viewRows) {
       return;
     }
+    this.viewCols = viewCols;
+    this.viewRows = viewRows;
+    const sectorsX = Math.max(1, Math.ceil(viewCols / SECTOR_SIZE));
+    const sectorsY = Math.max(1, Math.ceil(viewRows / SECTOR_SIZE));
+    if (sectorsX !== this.sectorsX || sectorsY !== this.sectorsY) {
+      this.resizeLayers(sectorsX, sectorsY);
+    }
 
+    // Mobs and obstacles keep pixel positions when the view shrinks —
+    // pull anything now outside it back inside, so a mob never freezes
+    // forever on an impassable cell.
+    const worldW = viewCols * CELL_SIZE;
+    const worldH = viewRows * CELL_SIZE;
+    for (const mob of this.mobs) {
+      mob.x = Math.min(Math.max(mob.x, CELL_SIZE / 2), worldW - CELL_SIZE / 2);
+      mob.y = Math.min(Math.max(mob.y, CELL_SIZE / 2), worldH - CELL_SIZE / 2);
+    }
+    for (const o of this.obstacles) {
+      const margin = o.size / 2 + 2;
+      o.x = Math.min(Math.max(o.x, margin), worldW - margin);
+      o.y = Math.min(Math.max(o.y, margin), worldH - margin);
+      if (o.patrol) {
+        o.patrol.ax = Math.min(Math.max(o.patrol.ax, margin), worldW - margin);
+        o.patrol.ay = Math.min(Math.max(o.patrol.ay, margin), worldH - margin);
+        o.patrol.bx = Math.min(Math.max(o.patrol.bx, margin), worldW - margin);
+        o.patrol.by = Math.min(Math.max(o.patrol.by, margin), worldH - margin);
+      }
+    }
+
+    // The target is a cell, not a pixel position: pull it back inside as
+    // well, onto the nearest free cell if the clamped one is a wall. Left
+    // outside, it would sit on an impassable cell and every mob would turn
+    // blocked.
+    if (this.target && (this.target.ne >= viewCols || this.target.se >= viewRows)) {
+      const clamped = { ne: Math.min(this.target.ne, viewCols - 1), se: Math.min(this.target.se, viewRows - 1) };
+      this.target = this.nearestFreeCell(clamped);
+    }
+
+    // The passable area changed, so the grid needs a full rebuild.
+    this.gridDirtyAll = true;
+    this.markCellsDirty(0, 0, this.cols - 1, this.rows - 1);
+
+    if (this.pendingSandbox) {
+      const shared = this.pendingSandbox;
+      this.pendingSandbox = null;
+      this.importScene(shared);
+    }
+  }
+
+  private resizeLayers(sectorsX: number, sectorsY: number): void {
     const cols = sectorsX * SECTOR_SIZE;
     const rows = sectorsY * SECTOR_SIZE;
 
@@ -379,45 +428,6 @@ export class World {
     this.terrain = terrain;
     this.dynamicCost = new Uint8Array(cols * rows);
     this.recountWalls();
-
-    // Mobs and obstacles keep pixel positions when the world shrinks —
-    // pull anything now outside the smaller grid back inside, so a mob
-    // never freezes forever beyond cellAt's bounds.
-    const worldW = cols * CELL_SIZE;
-    const worldH = rows * CELL_SIZE;
-    for (const mob of this.mobs) {
-      mob.x = Math.min(Math.max(mob.x, CELL_SIZE / 2), worldW - CELL_SIZE / 2);
-      mob.y = Math.min(Math.max(mob.y, CELL_SIZE / 2), worldH - CELL_SIZE / 2);
-    }
-    for (const o of this.obstacles) {
-      const margin = o.size / 2 + 2;
-      o.x = Math.min(Math.max(o.x, margin), worldW - margin);
-      o.y = Math.min(Math.max(o.y, margin), worldH - margin);
-      if (o.patrol) {
-        o.patrol.ax = Math.min(Math.max(o.patrol.ax, margin), worldW - margin);
-        o.patrol.ay = Math.min(Math.max(o.patrol.ay, margin), worldH - margin);
-        o.patrol.bx = Math.min(Math.max(o.patrol.bx, margin), worldW - margin);
-        o.patrol.by = Math.min(Math.max(o.patrol.by, margin), worldH - margin);
-      }
-    }
-
-    // The target is a cell, not a pixel position: pull it back inside as
-    // well, onto the nearest free cell if the clamped one is a wall. Left
-    // outside, no sector would hold it and every mob would turn blocked.
-    if (this.target && (this.target.ne >= cols || this.target.se >= rows)) {
-      const clamped = { ne: Math.min(this.target.ne, cols - 1), se: Math.min(this.target.se, rows - 1) };
-      this.target = this.nearestFreeCell(clamped);
-    }
-
-    // The layer size changed, so the grid needs a full rebuild.
-    this.gridDirtyAll = true;
-    this.markCellsDirty(0, 0, cols - 1, rows - 1);
-
-    if (this.pendingSandbox) {
-      const shared = this.pendingSandbox;
-      this.pendingSandbox = null;
-      this.importScene(shared);
-    }
   }
 
   reset(): void {
@@ -458,13 +468,13 @@ export class World {
       return;
     }
 
-    const mazeW = Math.floor((this.cols - 1) / 2);
-    const mazeH = Math.floor((this.rows - 1) / 2);
+    const mazeW = Math.floor((this.viewCols - 1) / 2);
+    const mazeH = Math.floor((this.viewRows - 1) / 2);
     if (mazeW < 1 || mazeH < 1) {
       return;
     }
 
-    const inWorld = (ne: number, se: number) => ne >= 0 && se >= 0 && ne < this.cols && se < this.rows;
+    const inWorld = (ne: number, se: number) => ne >= 0 && se >= 0 && ne < this.viewCols && se < this.viewRows;
     const carve = (ne: number, se: number) => {
       this.staticCost[ne + se * this.cols] = COST_MIN;
     };
@@ -718,9 +728,9 @@ export class World {
     }
 
     const minNe = Math.max(0, target.ne - SCATTER_RADIUS);
-    const maxNe = Math.min(this.cols - 1, target.ne + SCATTER_RADIUS);
+    const maxNe = Math.min(this.viewCols - 1, target.ne + SCATTER_RADIUS);
     const minSe = Math.max(0, target.se - SCATTER_RADIUS);
-    const maxSe = Math.min(this.rows - 1, target.se + SCATTER_RADIUS);
+    const maxSe = Math.min(this.viewRows - 1, target.se + SCATTER_RADIUS);
 
     // Start from a clean slate inside the scatter area.
     for (let se = minSe; se <= maxSe; se++) {
@@ -731,7 +741,7 @@ export class World {
 
     const protectedSet = new Set<number>();
     const keepFree = (ne: number, se: number) => {
-      if (ne < 0 || se < 0 || ne >= this.cols || se >= this.rows) {
+      if (ne < 0 || se < 0 || ne >= this.viewCols || se >= this.viewRows) {
         return;
       }
       protectedSet.add(ne + se * this.cols);
@@ -880,10 +890,7 @@ export class World {
     this.importLayout(shared);
     this.dropMobs(() => true);
     const { target } = shared;
-    this.target =
-      target && target.ne < this.cols && target.se < this.rows && !this.cellBlocked(target.ne, target.se)
-        ? target
-        : null;
+    this.target = target && !this.cellBlocked(target.ne, target.se) ? target : null;
     this.markDirty();
     for (const { x, y, speed } of shared.mobs) {
       if (this.canPlaceMob(x * CELL_SIZE, y * CELL_SIZE)) {
@@ -929,7 +936,7 @@ export class World {
     });
     this.recountWalls();
     const inWorld = (x: number, y: number) =>
-      x >= 0 && y >= 0 && x < this.cols * CELL_SIZE && y < this.rows * CELL_SIZE;
+      x >= 0 && y >= 0 && x < this.viewCols * CELL_SIZE && y < this.viewRows * CELL_SIZE;
     this.obstacles.length = 0;
     for (const { x, y, patrol } of obstacles) {
       const route = patrol && {
@@ -1207,7 +1214,7 @@ export class World {
    * tick, and steering must react between ticks.
    */
   protected cellBlocked(ne: number, se: number): boolean {
-    if (ne < 0 || se < 0 || ne >= this.cols || se >= this.rows) {
+    if (ne < 0 || se < 0 || ne >= this.viewCols || se >= this.viewRows) {
       return true;
     }
     if (this.staticCost[ne + se * this.cols] === COST_IMPASSABLE) {
@@ -1455,8 +1462,8 @@ export class World {
   }
 
   private moveObstacles(dt: number): void {
-    const w = this.cols * CELL_SIZE;
-    const h = this.rows * CELL_SIZE;
+    const w = this.viewCols * CELL_SIZE;
+    const h = this.viewRows * CELL_SIZE;
     const margin = OBSTACLE_SIZE / 2 + 2;
 
     for (const o of this.obstacles) {
@@ -1718,9 +1725,10 @@ export class World {
     }
   }
 
-  /** Cost of a cell without moving obstacles: its wall, else its terrain. */
+  /** Cost of a cell without moving obstacles: impassable past the view, else its wall, else its terrain. */
   private groundCost(idx: number): number {
-    return this.staticCost[idx] === COST_IMPASSABLE ? COST_IMPASSABLE : this.terrain[idx]!;
+    const outsideView = idx % this.cols >= this.viewCols || idx >= this.viewRows * this.cols;
+    return outsideView || this.staticCost[idx] === COST_IMPASSABLE ? COST_IMPASSABLE : this.terrain[idx]!;
   }
 
   /** Bounding rectangle of the dirty sectors, in cells. */

@@ -1,11 +1,42 @@
 import { describe, expect, it } from 'vitest';
-import { CELL_SIZE, World } from '../src/world/world.js';
+import { COST_IMPASSABLE } from '@leptoquark1/openage-pfadfinder';
+import { CELL_SIZE, SECTOR_SIZE, World } from '../src/world/world.js';
+
+function costAt(world: World, ne: number, se: number): number {
+  const sector = world.getGrid()!.getSectorAt(ne, se)!;
+  return sector.getCostField().getCost(ne % SECTOR_SIZE, se % SECTOR_SIZE);
+}
 
 function cellOf(x: number, y: number): { ne: number; se: number } {
   return { ne: Math.floor(x / CELL_SIZE), se: Math.floor(y / CELL_SIZE) };
 }
 
 describe('world resize and respawn', () => {
+  it('blocks the cells past the view that pad the grid to whole sectors', () => {
+    const world = new World();
+    world.resize(10, 6);
+    world.addMob(CELL_SIZE / 2, CELL_SIZE / 2);
+    world.step(0, 1000);
+
+    expect(costAt(world, 9, 5)).not.toBe(COST_IMPASSABLE);
+    expect(costAt(world, 10, 0)).toBe(COST_IMPASSABLE);
+    expect(costAt(world, 0, 6)).toBe(COST_IMPASSABLE);
+    expect(world.setTargetAt(10 * CELL_SIZE + 16, 16)).toBe(false);
+    expect(world.setTargetAt(9 * CELL_SIZE + 16, 16)).toBe(true);
+  });
+
+  it('rebuilds the blocked padding when the view changes within the same sectors', () => {
+    const world = new World();
+    world.resize(10, 6);
+    world.addMob(CELL_SIZE / 2, CELL_SIZE / 2);
+    world.step(0, 1000);
+    world.resize(12, 6);
+    world.step(0, 2000);
+
+    expect(costAt(world, 11, 0)).not.toBe(COST_IMPASSABLE);
+    expect(costAt(world, 12, 0)).toBe(COST_IMPASSABLE);
+  });
+
   it('pulls mobs back inside after shrinking the world', () => {
     const world = new World();
     world.resize(64, 64);
