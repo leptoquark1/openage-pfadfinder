@@ -66,19 +66,19 @@ const TERRAIN_ICONS = Object.fromEntries(
     t.id,
     createLucideIcon(
       t.id,
-      TERRAIN_ICON_PATHS[t.id].map((d): ['path', { d: string }] => ['path', { d }]),
+      TERRAIN_ICON_PATHS[t.id].map((d): ['path', { d: string; key: string }] => ['path', { d, key: d }]),
     ),
   ]),
 ) as Record<TerrainId, LucideIcon>;
 
 export const PatrolIcon = createLucideIcon('patrol', [
-  ['circle', { cx: '12', cy: '12', r: '10', fill: 'currentColor', fillOpacity: 0.2 }],
-  ['path', { d: 'M8 16 16 8M11.5 8H16v4.5M12.5 16H8v-4.5' }],
+  ['circle', { cx: '12', cy: '12', r: '10', fill: 'currentColor', fillOpacity: 0.2, key: 'disc' }],
+  ['path', { d: 'M8 16 16 8M11.5 8H16v4.5M12.5 16H8v-4.5', key: 'arrows' }],
 ]);
 
 export const TrampIcon = createLucideIcon('tramp', [
-  ['circle', { cx: '12', cy: '12', r: '10', fill: 'currentColor', fillOpacity: 0.2 }],
-  ['circle', { cx: '15.2', cy: '8.8', r: '2.6', fill: 'currentColor', stroke: 'none' }],
+  ['circle', { cx: '12', cy: '12', r: '10', fill: 'currentColor', fillOpacity: 0.2, key: 'disc' }],
+  ['circle', { cx: '15.2', cy: '8.8', r: '2.6', fill: 'currentColor', stroke: 'none', key: 'dot' }],
 ]);
 
 export type Mode = 'target' | 'start' | 'mob' | 'obstacle' | 'movingObstacle' | 'patrolObstacle' | TerrainId;
