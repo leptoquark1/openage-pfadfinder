@@ -1,5 +1,6 @@
 import { COLORS } from '../theme.js';
 import { CELL_SIZE } from '../world/world.js';
+import { GITHUB_USER, REPO_NAME } from './RepoLink.js';
 
 type Glyph = readonly [string, string, string, string, string];
 
@@ -19,6 +20,10 @@ const TITLE_PIXEL_SIZE = CELL_SIZE / 2;
 const TITLE_TOP_CELLS = 1;
 const TITLE_ALPHA = 0.07;
 const TITLE_HIGHLIGHT_LETTER_COUNT = 1;
+const CREDITS = `${GITHUB_USER} / ${REPO_NAME}`;
+const CREDITS_GAP = CELL_SIZE / 2;
+const CREDITS_ALPHA = 0.3;
+const CREDITS_FONT = '12px ui-monospace, monospace';
 
 const titlePixelColumns = TITLE.reduce((columns, letter) => columns + GLYPHS[letter][0].length + 1, -1);
 
@@ -50,5 +55,12 @@ export function drawCanvasTitle(ctx: CanvasRenderingContext2D, width: number): v
     });
     column += rows[0].length + 1;
   });
+
+  ctx.globalAlpha = CREDITS_ALPHA;
+  ctx.fillStyle = COLORS.textSecondary;
+  ctx.font = CREDITS_FONT;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'top';
+  ctx.fillText(CREDITS, left + titleWidth / 2, top + 5 * TITLE_PIXEL_SIZE + CREDITS_GAP);
   ctx.restore();
 }

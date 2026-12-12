@@ -1,7 +1,7 @@
 import { Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { World } from '../world/world.js';
-import { COMPACT_LABEL, HIDDEN_WHILE_REPO_LINK_EXPANDS } from './RepoLink.js';
+import { COMPACT_LABEL } from './RepoLink.js';
 
 const CUSTOMIZED_POLL_MS = 500;
 
@@ -17,7 +17,7 @@ export function ShareButton({ world, onShare }: { world: World; onShare: () => v
     <button
       type="button"
       onClick={onShare}
-      className={`group flex items-center rounded-lg border bg-panel/85 px-3 py-2 font-mono text-[11px] backdrop-blur-sm ${HIDDEN_WHILE_REPO_LINK_EXPANDS} ${
+      className={`group flex items-center rounded-lg border bg-panel/85 px-3 py-2 font-mono text-[11px] backdrop-blur-sm ${
         customized
           ? 'animate-share-highlight border-mob/60 text-mob hover:border-mob motion-reduce:animate-none'
           : 'border-border text-muted hover:text-fg'
