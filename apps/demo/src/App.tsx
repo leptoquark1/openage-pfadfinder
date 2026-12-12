@@ -13,7 +13,11 @@ import { World, type WorldStats } from './world/world.js';
 const EMPTY_STATS: WorldStats = { mobs: 0, obstacles: 0, blocked: 0, hasTarget: false };
 
 export function App() {
-  const sandbox = useMemo(() => new World(), []);
+  const sandbox = useMemo(() => {
+    const world = new World();
+    world.setCrowdHandling(false);
+    return world;
+  }, []);
   const crowds = useMemo(() => new CrowdScene(), []);
   const [scene, setScene] = useState<Scene>('sandbox');
   const world = scene === 'crowds' ? crowds : sandbox;
@@ -23,6 +27,7 @@ export function App() {
   const [showFlow, setShowFlow] = useState(true);
   const [showTraces, setShowTraces] = useState(true);
   const [showAnchors, setShowAnchors] = useState(false);
+  const [crowdBehaviour, setCrowdBehaviour] = useState(false);
   const [mazeActive, setMazeActive] = useState(false);
   // Obstacles the labyrinth would remove, while its confirmation is open.
   const [mazeConfirm, setMazeConfirm] = useState<{ walls: number; moving: number } | null>(null);
@@ -36,6 +41,14 @@ export function App() {
     setShareError(null);
     setShareOpen(true);
   }, []);
+
+  const handleCrowdBehaviour = useCallback(
+    (enabled: boolean) => {
+      sandbox.setCrowdHandling(enabled);
+      setCrowdBehaviour(enabled);
+    },
+    [sandbox],
+  );
 
   const closeShare = useCallback(() => setShareOpen(false), []);
 
@@ -93,9 +106,11 @@ export function App() {
 
   const importScene = useCallback(
     (shared: SharedScene) => {
-      (shared.scene === 'crowds' ? crowds : sandbox).importScene(shared);
-      if (shared.scene !== scene) {
-        handleScene(shared.scene);
+      const sharedScene = shared.scene === 'crowds' ? 'crowds' : 'sandbox';
+      (sharedScene === 'crowds' ? crowds : sandbox).importScene(shared);
+      setCrowdBehaviour(sandbox.hasCrowdHandling());
+      if (sharedScene !== scene) {
+        handleScene(sharedScene);
       }
       setMazeActive(false);
       setStats(EMPTY_STATS);
@@ -174,6 +189,8 @@ export function App() {
         world={world}
         scene={scene}
         onScene={handleScene}
+        crowdBehaviour={crowdBehaviour}
+        onCrowdBehaviour={handleCrowdBehaviour}
         mode={mode}
         onMode={handleMode}
         mazeActive={mazeActive}

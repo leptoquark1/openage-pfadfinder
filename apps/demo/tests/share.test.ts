@@ -6,6 +6,7 @@ import {
   parseShareInput,
   parseSharedScene,
   SHARE_HASH_PREFIX,
+  type SharedSandbox,
   type SharedScene,
 } from '../src/world/share.js';
 import { CELL_SIZE, World } from '../src/world/world.js';
@@ -124,6 +125,22 @@ describe('scene sharing', () => {
     expect(restored.exportScene()).toEqual(shared);
     expect(restored.getTarget()).toEqual({ ne: 20, se: 12 });
     expect(restored.getMobs()).toHaveLength(2);
+  });
+
+  it('keeps the sandbox variant in the shared scene', async () => {
+    const sandbox = new World();
+    sandbox.setCrowdHandling(false);
+    expect(sandbox.exportScene().scene).toBe('sandbox');
+    sandbox.setCrowdHandling(true);
+    const shared = sandbox.exportScene() as SharedSandbox;
+    expect(shared.scene).toBe('crowdSandbox');
+
+    const restored = new World();
+    restored.setCrowdHandling(false);
+    restored.importScene(await parseShareInput(JSON.stringify(shared)));
+    expect(restored.hasCrowdHandling()).toBe(true);
+    restored.importScene({ ...shared, scene: 'sandbox' });
+    expect(restored.hasCrowdHandling()).toBe(false);
   });
 
   it('reads a scene without a scene field as a Crowds scene', () => {
