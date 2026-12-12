@@ -61,7 +61,7 @@ export interface SharedCrowdScene extends SharedSceneBase {
 }
 
 export interface SharedSandbox extends SharedSceneBase {
-  readonly scene: 'sandbox';
+  readonly scene: 'sandbox' | 'crowdSandbox';
   readonly target: Waypoint | null;
   readonly mobs: readonly SharedMob[];
 }
@@ -82,11 +82,12 @@ export function mapCell(char: string): { readonly wall: boolean; readonly terrai
 }
 
 export function sharedSandbox(
+  scene: SharedSandbox['scene'],
   layout: SharedLayout,
   target: Waypoint | null,
   mobs: readonly SharedMob[],
 ): SharedSandbox {
-  return { version: SHARE_VERSION, scene: 'sandbox', ...layout, target, mobs };
+  return { version: SHARE_VERSION, scene, ...layout, target, mobs };
 }
 
 export function sharedCrowdScene(
@@ -157,10 +158,11 @@ export function parseSharedScene(value: unknown): SharedScene {
     map: parseMap(scene.map),
     obstacles: list(scene.obstacles, 'obstacles', MAX_OBSTACLES).map(parseObstacle),
   } as const;
-  if (oneOf(scene.scene ?? 'crowds', ['crowds', 'sandbox'], 'scene') === 'sandbox') {
+  const kind = oneOf(scene.scene ?? 'crowds', ['crowds', 'sandbox', 'crowdSandbox'], 'scene');
+  if (kind !== 'crowds') {
     return {
       ...layout,
-      scene: 'sandbox',
+      scene: kind,
       target: scene.target === null || scene.target === undefined ? null : parseCell(scene.target, 'target'),
       mobs: list(scene.mobs, 'mobs', MAX_MOBS).map(parseMob),
     };
@@ -296,11 +298,11 @@ function boolean(value: unknown, name: string): boolean {
   return value;
 }
 
-function oneOf(value: unknown, allowed: readonly string[], name: string): string {
-  if (typeof value !== 'string' || !allowed.includes(value)) {
+function oneOf<T extends string>(value: unknown, allowed: readonly T[], name: string): T {
+  if (typeof value !== 'string' || !allowed.includes(value as T)) {
     throw new Error(`${name} must be one of ${allowed.join(', ')}.`);
   }
-  return value;
+  return value as T;
 }
 
 async function transform(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {

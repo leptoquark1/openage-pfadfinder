@@ -100,6 +100,8 @@ export const MOB_SPEED_MAX = 160; // px/s
 export const MOB_RADIUS = 6;
 const OBSTACLE_SPEED = 42; // px/s
 export const OBSTACLE_SIZE = 26;
+const REPULSION_STRENGTH = 260;
+const ARRIVAL_DISTANCE = MOB_RADIUS + 4;
 
 /** Radius in cells around the target that `scatterWallsAroundTarget` rewrites. */
 export const SCATTER_RADIUS = 12;
@@ -178,6 +180,8 @@ export class World {
   private guidance: FlowRouteGuidance | PathGuidance | null = null;
   private crowdParts: Crowd | null = null;
   private crowdSettings: CrowdSettings = DEFAULT_CROWD_SETTINGS;
+  private crowdHandling = true;
+  private readonly directRoutes = new Map<number, FlowRoute | null>();
   private planVersion = -1;
   private crowdAccumulator = 0;
   private readonly agentPosition: Vec2 = { x: 0, y: 0 };
@@ -287,6 +291,20 @@ export class World {
 
   getCrowdSettings(): CrowdSettings {
     return this.crowdSettings;
+  }
+
+  hasCrowdHandling(): boolean {
+    return this.crowdHandling;
+  }
+
+  setCrowdHandling(enabled: boolean): void {
+    if (enabled === this.crowdHandling) {
+      return;
+    }
+    this.crowdHandling = enabled;
+    if (this.grid) {
+      this.rebuildCrowd();
+    }
   }
 
   setCrowdSettings(patch: CrowdSettingsPatch): void {
@@ -873,6 +891,7 @@ export class World {
 
   exportScene(): SharedScene {
     return sharedSandbox(
+      this.crowdHandling ? 'crowdSandbox' : 'sandbox',
       this.exportLayout(),
       this.target,
       this.mobs.map(mob => ({ x: mob.spawnX / CELL_SIZE, y: mob.spawnY / CELL_SIZE, speed: mob.speed / CELL_SIZE })),
@@ -880,9 +899,10 @@ export class World {
   }
 
   importScene(shared: SharedScene): void {
-    if (shared.scene !== 'sandbox') {
+    if (shared.scene === 'crowds') {
       throw new Error('The Sandbox only loads shared Sandbox scenes.');
     }
+    this.setCrowdHandling(shared.scene === 'crowdSandbox');
     if (this.cols === 0) {
       this.pendingSandbox = shared;
       return;
@@ -1589,6 +1609,10 @@ export class World {
       this.crowd.plan();
       this.perf.end('Flow');
     }
+    if (!this.crowdHandling && this.planVersion !== this.version) {
+      this.planVersion = this.version;
+      this.directRoutes.clear();
+    }
     this.refreshRoutes();
     this.flowOverlayStale = true;
 
@@ -1783,8 +1807,7 @@ export class World {
   private refreshRoutes(): void {
     const fields = new Set<FlowField>();
     for (const mob of this.mobs) {
-      const guidance = this.guidance;
-      const route = mob.agent >= 0 && guidance instanceof FlowRouteGuidance ? guidance.getRoute(mob.agent) : null;
+      const route = this.crowdHandling ? this.guidedRoute(mob) : this.directRoute(mob);
       if (route !== mob.route) {
         mob.route = route;
         mob.traceVersion = -1;
@@ -1794,6 +1817,33 @@ export class World {
       }
     }
     this.perf.setCounter('Fields', fields.size);
+  }
+
+  private guidedRoute(mob: Mob): FlowRoute | null {
+    const guidance = this.guidance;
+    return mob.agent >= 0 && guidance instanceof FlowRouteGuidance ? guidance.getRoute(mob.agent) : null;
+  }
+
+  private directRoute(mob: Mob): FlowRoute | null {
+    const grid = this.grid;
+    const target = this.target;
+    const cell = this.cellAt(mob.x, mob.y);
+    const sector = cell && grid?.getSectorAt(cell.ne, cell.se);
+    if (!cell || !sector || !target) {
+      return null;
+    }
+    const { localNe, localSe } = grid!.globalToLocal(cell.ne, cell.se);
+    const area = sector.getAreas()[localNe + localSe * SECTOR_SIZE]!;
+    if (area === 0) {
+      return null;
+    }
+    const key = sector.getId() * (SECTOR_SIZE * SECTOR_SIZE + 1) + area;
+    let route = this.directRoutes.get(key);
+    if (route === undefined) {
+      route = this.pathfinder.getFlowRoute({ gridId: grid!.getId(), start: cell, target });
+      this.directRoutes.set(key, route);
+    }
+    return route;
   }
 
   /** Size of the structures the planning tick works on, for the perf panel. */
@@ -1830,14 +1880,14 @@ export class World {
     if (guidance && !(guidance instanceof FlowRouteGuidance)) {
       const path = mob.agent >= 0 ? guidance.getPath(mob.agent) : null;
       mob.trace = path ? [start, ...path] : trace;
-      mob.blocked = mob.agent >= 0 && this.crowd?.getState(mob.agent) === 'UNREACHABLE';
+      mob.blocked = this.unreachable(mob);
       return;
     }
     const route = mob.route;
     if (!route) {
       const approach = this.straightApproach(mob, start);
       mob.trace = approach ? [start, approach] : trace;
-      mob.blocked = mob.agent >= 0 && this.crowd?.getState(mob.agent) === 'UNREACHABLE';
+      mob.blocked = this.unreachable(mob);
       return;
     }
 
@@ -1859,7 +1909,14 @@ export class World {
     }
 
     mob.trace = trace;
-    mob.blocked = this.crowd?.getState(mob.agent) === 'UNREACHABLE';
+    mob.blocked = this.unreachable(mob);
+  }
+
+  private unreachable(mob: Mob): boolean {
+    if (!this.crowdHandling) {
+      return true;
+    }
+    return mob.agent >= 0 && this.crowd?.getState(mob.agent) === 'UNREACHABLE';
   }
 
   /** Nearest cell a mob in a blocked cell can walk to, by breadth-first search. */
@@ -1898,6 +1955,10 @@ export class World {
   }
 
   private moveMobs(dt: number): void {
+    if (!this.crowdHandling) {
+      this.moveMobsAlongRoutes(dt);
+      return;
+    }
     const crowd = this.crowd;
     if (!crowd) {
       return;
@@ -1933,6 +1994,58 @@ export class World {
     this.refreshRoutes();
     if (this.determinismCheck?.done) {
       this.stopDeterminismCheck();
+    }
+  }
+
+  private moveMobsAlongRoutes(dt: number): void {
+    const target = this.target;
+    if (!target) {
+      return;
+    }
+    this.refreshRoutes();
+    const targetX = target.ne * CELL_SIZE + CELL_SIZE / 2;
+    const targetY = target.se * CELL_SIZE + CELL_SIZE / 2;
+    for (const mob of this.mobs) {
+      const cell = this.cellAt(mob.x, mob.y);
+      if (!cell) {
+        continue;
+      }
+      const stuck = this.cellBlocked(cell.ne, cell.se);
+      const inTarget = cell.ne === target.ne && cell.se === target.se;
+      const aim = inTarget ? target : stuck ? this.nearestFreeCell(cell) : (mob.route?.next(cell.ne, cell.se) ?? null);
+      const aimX = aim ? (inTarget ? targetX : aim.ne * CELL_SIZE + CELL_SIZE / 2) : mob.x;
+      const aimY = aim ? (inTarget ? targetY : aim.se * CELL_SIZE + CELL_SIZE / 2) : mob.y;
+      const speed = stuck ? mob.speed : mob.speed * terrainSpeedFactor(this.terrain[cell.ne + cell.se * this.cols]!);
+      const dist = Math.hypot(aimX - mob.x, aimY - mob.y);
+      let vx = dist > 0.001 ? ((aimX - mob.x) / dist) * speed : 0;
+      let vy = dist > 0.001 ? ((aimY - mob.y) / dist) * speed : 0;
+
+      for (const o of this.obstacles) {
+        const dx = mob.x - o.x;
+        const dy = mob.y - o.y;
+        const obstacleDist = Math.hypot(dx, dy);
+        const minDist = o.size / 2 + MOB_RADIUS + 8;
+        if (obstacleDist < minDist && obstacleDist > 0.001) {
+          const push = ((minDist - obstacleDist) / minDist) * REPULSION_STRENGTH;
+          vx += (dx / obstacleDist) * push;
+          vy += (dy / obstacleDist) * push;
+        }
+      }
+
+      const prevX = mob.x;
+      mob.x += vx * dt;
+      if (!stuck && this.cellBlocked(Math.floor(mob.x / CELL_SIZE), Math.floor(mob.y / CELL_SIZE))) {
+        mob.x = prevX;
+      }
+      const prevY = mob.y;
+      mob.y += vy * dt;
+      if (!stuck && this.cellBlocked(Math.floor(mob.x / CELL_SIZE), Math.floor(mob.y / CELL_SIZE))) {
+        mob.y = prevY;
+      }
+
+      if (Math.hypot(mob.x - targetX, mob.y - targetY) < ARRIVAL_DISTANCE) {
+        this.onArrived(mob);
+      }
     }
   }
 
@@ -1984,12 +2097,19 @@ export class World {
   }
 
   private respawn(mob: Mob): void {
-    const crowd = this.crowd!;
-    crowd.teleport(mob.agent, { x: mob.spawnX / CELL_SIZE, y: mob.spawnY / CELL_SIZE });
-    this.sendToTarget(mob);
-    const p = crowd.getPosition(mob.agent);
-    mob.x = p.x * CELL_SIZE;
-    mob.y = p.y * CELL_SIZE;
+    const crowd = this.crowd;
+    if (crowd) {
+      crowd.teleport(mob.agent, { x: mob.spawnX / CELL_SIZE, y: mob.spawnY / CELL_SIZE });
+      this.sendToTarget(mob);
+      const p = crowd.getPosition(mob.agent);
+      mob.x = p.x * CELL_SIZE;
+      mob.y = p.y * CELL_SIZE;
+    } else {
+      const spawn = this.cellAt(mob.spawnX, mob.spawnY);
+      const free = spawn ? this.nearestFreeCell(spawn) : null;
+      mob.x = free && free !== spawn ? free.ne * CELL_SIZE + CELL_SIZE / 2 : mob.spawnX;
+      mob.y = free && free !== spawn ? free.se * CELL_SIZE + CELL_SIZE / 2 : mob.spawnY;
+    }
     mob.trace = [];
     mob.traceVersion = -1;
   }
@@ -2030,14 +2150,19 @@ export class World {
       }
     }
     this.disposeCrowd();
+    this.directRoutes.clear();
+    this.planVersion = -1;
+    for (const mob of this.mobs) {
+      mob.traceVersion = -1;
+    }
+    if (!this.crowdHandling) {
+      return;
+    }
     const parts = createCrowd(this.pathfinder, this.grid!.getId(), this.crowdSettings, () => this.obstacleViews);
     this.crowdParts = parts;
     this.crowd = parts.simulation;
     this.guidance = parts.guidance;
-    this.planVersion = -1;
     for (const mob of this.mobs) {
-      mob.route = null;
-      mob.traceVersion = -1;
       this.addAgent(mob, velocities.get(mob), arrivedMobs.has(mob));
     }
   }

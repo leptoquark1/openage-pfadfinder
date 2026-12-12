@@ -85,6 +85,33 @@ describe('mobs as a crowd', () => {
     expect(gap).toBeGreaterThan(-MOB_RADIUS / 2);
   });
 
+  it('moves mobs along library routes without a crowd when crowd handling is off', () => {
+    const world = new World();
+    world.setCrowdHandling(false);
+    world.resize(32, 16);
+    world.setTargetAt(px(28), px(8));
+    for (let k = 0; k < 4; k++) {
+      world.addMob(px(2), px(6 + k));
+    }
+    const mobs = world.getMobs();
+    const arrived = new Set<number>();
+    for (let i = 0; i < 1200; i++) {
+      world.step(16, i * 16);
+      mobs.forEach((mob, k) => {
+        if (i > 30 && mob.x === mob.spawnX && mob.y === mob.spawnY) {
+          arrived.add(k);
+        }
+      });
+    }
+    expect(world.getCrowdParts()).toBeNull();
+    expect(mobs.every(mob => mob.agent === -1 && !mob.blocked)).toBe(true);
+    expect(arrived.size).toBe(4);
+    world.setCrowdHandling(true);
+    expect(world.hasCrowdHandling()).toBe(true);
+    expect(world.getCrowdParts()).not.toBeNull();
+    expect(mobs.every(mob => mob.agent >= 0)).toBe(true);
+  });
+
   it('starts with the defaults and switches the side rule without losing the mobs', () => {
     const world = new World();
     world.resize(16, 16);
