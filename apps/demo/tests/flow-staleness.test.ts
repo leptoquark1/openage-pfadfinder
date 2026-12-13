@@ -98,4 +98,22 @@ describe('flow fields stay current', () => {
     plan(world, 3, 3);
     expect(traceEndsAtTarget(world, 0)).toBe(true);
   });
+
+  it('re-routes mobs to a moved target inside the planning interval', () => {
+    const world = new World();
+    world.resize(32, 32);
+    world.setCrowdHandling(false);
+    world.setTargetAt(px(28), px(28));
+    world.addMob(px(2), px(2));
+    const tick = plan(world, 1, 2);
+    expect(traceEndsAtTarget(world, 0)).toBe(true);
+
+    // Move the target, then step inside the planning interval so plan() skips
+    // the version check; the mob must still follow the new target.
+    expect(world.setTargetAt(px(4), px(28))).toBe(true);
+    world.step(0, tick * 100 - 50);
+
+    const target = world.getTarget()!;
+    expect(world.getMobs()[0]!.route?.getTarget()).toEqual({ ne: target.ne, se: target.se });
+  });
 });

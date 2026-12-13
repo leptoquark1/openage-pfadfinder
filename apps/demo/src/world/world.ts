@@ -1398,6 +1398,7 @@ export class World {
   private markDirty(): void {
     this.costDirty = true;
     this.version++;
+    this.directRoutes.clear();
   }
 
   /**
@@ -1419,6 +1420,7 @@ export class World {
     }
     this.costDirty = true;
     this.version++;
+    this.directRoutes.clear();
   }
 
   /** Mark the cells covered by an obstacle's bounding box as dirty. */
