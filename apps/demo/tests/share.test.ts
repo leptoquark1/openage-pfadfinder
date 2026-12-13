@@ -1,3 +1,4 @@
+import { COST_IMPASSABLE } from '@leptoquark1/openage-pfadfinder';
 import { describe, expect, it } from 'vitest';
 import { CrowdScene } from '../src/world/scene.js';
 import {
@@ -125,6 +126,27 @@ describe('scene sharing', () => {
     expect(restored.exportScene()).toEqual(shared);
     expect(restored.getTarget()).toEqual({ ne: 20, se: 12 });
     expect(restored.getMobs()).toHaveLength(2);
+  });
+
+  it('places imported mobs on the nearest free cell instead of dropping them', () => {
+    const sandbox = new World();
+    sandbox.resize(40, 24);
+    sandbox.paintWall(px(7), px(7));
+    const shared: SharedSandbox = {
+      ...(sandbox.exportScene() as SharedSandbox),
+      mobs: [
+        { x: 5, y: 5, speed: 3 },
+        { x: 5, y: 5, speed: 3 },
+        { x: 7, y: 7, speed: 3 },
+      ],
+    };
+    const restored = new World();
+    restored.importScene(shared);
+    restored.resize(40, 24);
+    const mobs = restored.getMobs();
+    expect(mobs).toHaveLength(3);
+    const wallCell = Math.floor(mobs[2]!.x / CELL_SIZE) + Math.floor(mobs[2]!.y / CELL_SIZE) * 40;
+    expect(restored.getStaticCost()[wallCell]).not.toBe(COST_IMPASSABLE);
   });
 
   it('keeps the sandbox variant in the shared scene', async () => {

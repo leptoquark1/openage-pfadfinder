@@ -913,10 +913,16 @@ export class World {
     this.target = target && !this.cellBlocked(target.ne, target.se) ? target : null;
     this.markDirty();
     for (const { x, y, speed } of shared.mobs) {
-      if (this.canPlaceMob(x * CELL_SIZE, y * CELL_SIZE)) {
-        const pxPerSecond = Math.min(MOB_SPEED_MAX, Math.max(MOB_SPEED_MIN, speed * CELL_SIZE));
-        this.spawnMob(x * CELL_SIZE, y * CELL_SIZE, pxPerSecond, -1);
+      // Occupancy by other mobs or the target must not drop an imported mob;
+      // only walls, obstacles and the view bounds can move it, and a fully
+      // enclosed spawn has nowhere to go.
+      const cell = this.cellAt(x * CELL_SIZE, y * CELL_SIZE);
+      const spawn = cell ? this.nearestFreeCell(cell) : null;
+      if (!spawn) {
+        continue;
       }
+      const pxPerSecond = Math.min(MOB_SPEED_MAX, Math.max(MOB_SPEED_MIN, speed * CELL_SIZE));
+      this.spawnMob(spawn.ne * CELL_SIZE + CELL_SIZE / 2, spawn.se * CELL_SIZE + CELL_SIZE / 2, pxPerSecond, -1);
     }
   }
 
