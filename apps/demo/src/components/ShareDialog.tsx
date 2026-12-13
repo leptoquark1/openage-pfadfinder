@@ -42,14 +42,22 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
     }
   }, [open, initialError, world]);
 
-  const copy = async (text: Promise<string>, done: string) => {
-    try {
-      await navigator.clipboard.writeText(await text);
+  const copy = (text: Promise<string>, done: string) => {
+    const succeed = () => {
       setError(null);
       setMessage(done);
-    } catch {
+    };
+    const fail = () => {
       setMessage(null);
       setError('The browser denied access to the clipboard.');
+    };
+    try {
+      // Safari only honours a clipboard write started inside the user
+      // gesture; a ClipboardItem carrying the pending promise keeps the
+      // gesture alive while the text is still being encoded.
+      navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]).then(succeed, fail);
+    } catch {
+      fail();
     }
   };
 
