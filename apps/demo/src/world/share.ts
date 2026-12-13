@@ -12,6 +12,7 @@ const MAX_GROUPS = 12;
 const MAX_MOBS = 2000;
 const MAX_GROUP_NAME = 40;
 const MAX_DECODED_BYTES = 1_000_000;
+const MAX_ENCODED_LENGTH = 2_000_000;
 
 const WALL_CHAR = '#';
 const FREE_CHAR = '.';
@@ -121,12 +122,12 @@ export async function encodeShareHash(scene: SharedScene): Promise<string> {
 
 export async function decodeShareHash(hash: string): Promise<SharedScene> {
   const encoded = hash.slice(hash.indexOf(SHARE_HASH_PREFIX) + SHARE_HASH_PREFIX.length);
+  if (encoded.length > MAX_ENCODED_LENGTH) {
+    throw new Error('The link is damaged or incomplete.');
+  }
   let value: unknown;
   try {
-    const bytes = await transform(fromBase64Url(encoded), new DecompressionStream('deflate-raw'));
-    if (bytes.length > MAX_DECODED_BYTES) {
-      throw new Error();
-    }
+    const bytes = await decompressCapped(fromBase64Url(encoded), MAX_DECODED_BYTES);
     value = JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     throw new Error('The link is damaged or incomplete.');
@@ -308,6 +309,30 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], name: st
 async function transform(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
   const output = new Blob([bytes as BlobPart]).stream().pipeThrough(stream);
   return new Uint8Array(await new Response(output).arrayBuffer());
+}
+
+async function decompressCapped(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
+  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const result = await reader.read();
+    if (result.done) {
+      break;
+    }
+    total += result.value.byteLength;
+    if (total > limit) {
+      throw new Error();
+    }
+    chunks.push(result.value);
+  }
+  const output = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
 }
 
 function toBase64Url(bytes: Uint8Array): string {

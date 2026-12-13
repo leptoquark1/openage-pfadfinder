@@ -178,4 +178,21 @@ describe('scene sharing', () => {
   it('rejects a damaged link', async () => {
     await expect(decodeShareHash(`${SHARE_HASH_PREFIX}not-a-scene`)).rejects.toThrow('damaged');
   });
+
+  it('rejects a decompression bomb before it buffers the expanded payload', async () => {
+    const bomb = new Uint8Array(4_000_000).fill(65);
+    const stream = new Blob([bomb as BlobPart]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+    const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+    const hash =
+      SHARE_HASH_PREFIX +
+      btoa(Array.from(compressed, byte => String.fromCharCode(byte)).join(''))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+    await expect(decodeShareHash(hash)).rejects.toThrow('damaged');
+  });
+
+  it('rejects a share link whose encoded part is too long', async () => {
+    await expect(decodeShareHash(`${SHARE_HASH_PREFIX}${'A'.repeat(3_000_000)}`)).rejects.toThrow('damaged');
+  });
 });
