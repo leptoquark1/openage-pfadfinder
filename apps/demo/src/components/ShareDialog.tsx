@@ -52,10 +52,18 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
       setError('The browser denied access to the clipboard.');
     };
     try {
+      if (typeof ClipboardItem === 'undefined') {
+        text.then(value => navigator.clipboard.writeText(value)).then(succeed, fail);
+        return;
+      }
       // Safari only honours a clipboard write started inside the user
       // gesture; a ClipboardItem carrying the pending promise keeps the
-      // gesture alive while the text is still being encoded.
-      navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]).then(succeed, fail);
+      // gesture alive while the text is still being encoded. Chromium
+      // before 133 accepts only a promise of a Blob, not of a string.
+      const item = new ClipboardItem({
+        'text/plain': text.then(value => new Blob([value], { type: 'text/plain' })),
+      });
+      navigator.clipboard.write([item]).then(succeed, fail);
     } catch {
       fail();
     }

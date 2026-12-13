@@ -918,15 +918,24 @@ export class World {
     this.markDirty();
     for (const { x, y, speed } of shared.mobs) {
       // Occupancy by other mobs or the target must not drop an imported mob;
-      // only walls, obstacles and the view bounds can move it, and a fully
-      // enclosed spawn has nowhere to go.
+      // walls and obstacles can move it to a free cell, a fully enclosed
+      // spawn has nowhere to go, and a mob outside the view is clipped.
       const cell = this.cellAt(x * CELL_SIZE, y * CELL_SIZE);
-      const spawn = cell ? this.nearestFreeCell(cell) : null;
+      if (!cell || cell.ne >= this.viewCols || cell.se >= this.viewRows) {
+        continue;
+      }
+      const spawn = this.nearestFreeCell(cell);
       if (!spawn) {
         continue;
       }
       const pxPerSecond = Math.min(MOB_SPEED_MAX, Math.max(MOB_SPEED_MIN, speed * CELL_SIZE));
-      this.spawnMob(spawn.ne * CELL_SIZE + CELL_SIZE / 2, spawn.se * CELL_SIZE + CELL_SIZE / 2, pxPerSecond, -1);
+      const sameCell = spawn.ne === cell.ne && spawn.se === cell.se;
+      this.spawnMob(
+        sameCell ? x * CELL_SIZE : spawn.ne * CELL_SIZE + CELL_SIZE / 2,
+        sameCell ? y * CELL_SIZE : spawn.se * CELL_SIZE + CELL_SIZE / 2,
+        pxPerSecond,
+        -1,
+      );
     }
   }
 

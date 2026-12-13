@@ -166,6 +166,48 @@ describe('scene sharing', () => {
     expect(restored.getStaticCost()[wallCell]).not.toBe(COST_IMPASSABLE);
   });
 
+  it('keeps off-center mob positions instead of snapping them to the cell center', () => {
+    const sandbox = new World();
+    sandbox.resize(40, 24);
+    const shared: SharedSandbox = {
+      ...(sandbox.exportScene() as SharedSandbox),
+      mobs: [
+        { x: 5.125, y: 5.875, speed: 3 },
+        { x: 5.8, y: 5.2, speed: 3 },
+      ],
+    };
+    const restored = new World();
+    restored.importScene(shared);
+    restored.resize(40, 24);
+    expect(restored.getMobs().map(({ x, y }) => ({ x, y }))).toEqual([
+      { x: 5.125 * CELL_SIZE, y: 5.875 * CELL_SIZE },
+      { x: 5.8 * CELL_SIZE, y: 5.2 * CELL_SIZE },
+    ]);
+    expect(restored.exportScene()).toEqual(shared);
+  });
+
+  it('clips sandbox mobs that fall outside the smaller view', () => {
+    const sandbox = new World();
+    sandbox.resize(40, 24);
+    const shared: SharedSandbox = {
+      ...(sandbox.exportScene() as SharedSandbox),
+      mobs: [
+        { x: 31.5, y: 5.5, speed: 3 },
+        { x: 34.5, y: 5.5, speed: 3 },
+        { x: 38.5, y: 6.5, speed: 3 },
+        { x: 41.5, y: 5.5, speed: 3 },
+        { x: 50.5, y: 5.5, speed: 3 },
+      ],
+    };
+    const restored = new World();
+    restored.importScene(shared);
+    restored.resize(33, 24);
+    const mobs = restored.getMobs();
+    expect(mobs).toHaveLength(1);
+    expect(mobs[0]!.x).toBe(31.5 * CELL_SIZE);
+    expect(mobs[0]!.y).toBe(5.5 * CELL_SIZE);
+  });
+
   it('keeps the sandbox variant in the shared scene', async () => {
     const sandbox = new World();
     sandbox.setCrowdHandling(false);
