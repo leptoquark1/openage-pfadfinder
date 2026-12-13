@@ -917,9 +917,6 @@ export class World {
     this.target = target && !this.cellBlocked(target.ne, target.se) ? target : null;
     this.markDirty();
     for (const { x, y, speed } of shared.mobs) {
-      // Occupancy by other mobs or the target must not drop an imported mob;
-      // walls and obstacles can move it to a free cell, a fully enclosed
-      // spawn has nowhere to go, and a mob outside the view is clipped.
       const cell = this.cellAt(x * CELL_SIZE, y * CELL_SIZE);
       if (!cell || cell.ne >= this.viewCols || cell.se >= this.viewRows) {
         continue;

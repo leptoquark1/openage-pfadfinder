@@ -118,7 +118,11 @@ export async function encodeShareHash(scene: SharedScene): Promise<string> {
     new TextEncoder().encode(JSON.stringify(scene)),
     new CompressionStream('deflate-raw'),
   );
-  return SHARE_HASH_PREFIX + toBase64Url(compressed);
+  const encoded = toBase64Url(compressed);
+  if (encoded.length > MAX_ENCODED_LENGTH) {
+    throw new Error('This scene is too large for a share link. Copy the JSON instead.');
+  }
+  return SHARE_HASH_PREFIX + encoded;
 }
 
 export async function decodeShareHash(hash: string): Promise<SharedScene> {

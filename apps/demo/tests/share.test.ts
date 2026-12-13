@@ -6,6 +6,7 @@ import {
   encodeShareHash,
   parseShareInput,
   parseSharedScene,
+  sharedSandbox,
   SHARE_HASH_PREFIX,
   type SharedSandbox,
   type SharedScene,
@@ -253,5 +254,20 @@ describe('scene sharing', () => {
 
   it('rejects a share link whose encoded part is too long', async () => {
     await expect(decodeShareHash(`${SHARE_HASH_PREFIX}${'A'.repeat(3_000_000)}`)).rejects.toThrow('damaged');
+  });
+
+  it('rejects encoding a scene whose link would exceed the length cap', async () => {
+    let seed = 1;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const map = Array.from({ length: 512 }, () =>
+      Array.from({ length: 512 }, () => String.fromCharCode(32 + Math.floor(rand() * 95))).join(''),
+    );
+    const scene = sharedSandbox('sandbox', { map, obstacles: [] }, null, []);
+    await expect(encodeShareHash(scene)).rejects.toThrow('too large');
   });
 });
