@@ -6,8 +6,8 @@ export type Scene = 'sandbox' | 'crowds';
 interface SceneSwitchProps {
   scene: Scene;
   onScene: (scene: Scene) => void;
-  crowdBehaviour: boolean;
-  onCrowdBehaviour: (enabled: boolean) => void;
+  crowdBehavior: boolean;
+  onCrowdBehavior: (enabled: boolean) => void;
 }
 
 const SCENES = [
@@ -15,12 +15,12 @@ const SCENES = [
   { id: 'crowds', label: 'Crowds', icon: Users },
 ] as const;
 
-const BEHAVIOURS = [
+const BEHAVIORS = [
   { crowd: false, label: 'Default' },
   { crowd: true, label: 'Crowd' },
 ] as const;
 
-export function SceneSwitch({ scene, onScene, crowdBehaviour, onCrowdBehaviour }: SceneSwitchProps) {
+export function SceneSwitch({ scene, onScene, crowdBehavior, onCrowdBehavior }: SceneSwitchProps) {
   return (
     <div className="absolute top-3.5 left-3.5 flex flex-col gap-1 rounded-lg border border-border bg-panel/85 p-1 font-mono text-xs text-muted backdrop-blur-sm">
       <div role="radiogroup" aria-label="Scene" className="flex">
@@ -41,13 +41,8 @@ export function SceneSwitch({ scene, onScene, crowdBehaviour, onCrowdBehaviour }
             aria-labelledby="behavior-label"
             className="flex rounded-md border border-border bg-bg p-0.5"
           >
-            {BEHAVIOURS.map(({ crowd, label }) => (
-              <SwitchButton
-                key={label}
-                active={crowdBehaviour === crowd}
-                compact
-                onClick={() => onCrowdBehaviour(crowd)}
-              >
+            {BEHAVIORS.map(({ crowd, label }) => (
+              <SwitchButton key={label} active={crowdBehavior === crowd} compact onClick={() => onCrowdBehavior(crowd)}>
                 {label}
               </SwitchButton>
             ))}

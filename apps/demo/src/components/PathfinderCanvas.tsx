@@ -45,8 +45,8 @@ interface PathfinderCanvasProps {
   world: World;
   scene: Scene;
   onScene: (scene: Scene) => void;
-  crowdBehaviour: boolean;
-  onCrowdBehaviour: (enabled: boolean) => void;
+  crowdBehavior: boolean;
+  onCrowdBehavior: (enabled: boolean) => void;
   mode: Mode | null;
   onMode: (mode: Mode) => void;
   mazeActive: boolean;
@@ -124,8 +124,8 @@ export function PathfinderCanvas({
   world,
   scene,
   onScene,
-  crowdBehaviour,
-  onCrowdBehaviour,
+  crowdBehavior,
+  onCrowdBehavior,
   mode,
   onMode,
   mazeActive,
@@ -449,12 +449,7 @@ export function PathfinderCanvas({
           </div>
         </div>
       </div>
-      <SceneSwitch
-        scene={scene}
-        onScene={onScene}
-        crowdBehaviour={crowdBehaviour}
-        onCrowdBehaviour={onCrowdBehaviour}
-      />
+      <SceneSwitch scene={scene} onScene={onScene} crowdBehavior={crowdBehavior} onCrowdBehavior={onCrowdBehavior} />
       <PaintPanel
         scene={scene}
         onReset={onReset}

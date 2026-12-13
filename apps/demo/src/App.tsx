@@ -27,7 +27,7 @@ export function App() {
   const [showFlow, setShowFlow] = useState(true);
   const [showTraces, setShowTraces] = useState(true);
   const [showAnchors, setShowAnchors] = useState(false);
-  const [crowdBehaviour, setCrowdBehaviour] = useState(false);
+  const [crowdBehavior, setCrowdBehavior] = useState(false);
   const [mazeActive, setMazeActive] = useState(false);
   // Obstacles the labyrinth would remove, while its confirmation is open.
   const [mazeConfirm, setMazeConfirm] = useState<{ walls: number; moving: number } | null>(null);
@@ -42,10 +42,10 @@ export function App() {
     setShareOpen(true);
   }, []);
 
-  const handleCrowdBehaviour = useCallback(
+  const handleCrowdBehavior = useCallback(
     (enabled: boolean) => {
       sandbox.setCrowdHandling(enabled);
-      setCrowdBehaviour(enabled);
+      setCrowdBehavior(enabled);
     },
     [sandbox],
   );
@@ -108,7 +108,7 @@ export function App() {
     (shared: SharedScene) => {
       const sharedScene = shared.scene === 'crowds' ? 'crowds' : 'sandbox';
       (sharedScene === 'crowds' ? crowds : sandbox).importScene(shared);
-      setCrowdBehaviour(sandbox.hasCrowdHandling());
+      setCrowdBehavior(sandbox.hasCrowdHandling());
       if (sharedScene !== scene) {
         handleScene(sharedScene);
       }
@@ -189,8 +189,8 @@ export function App() {
         world={world}
         scene={scene}
         onScene={handleScene}
-        crowdBehaviour={crowdBehaviour}
-        onCrowdBehaviour={handleCrowdBehaviour}
+        crowdBehavior={crowdBehavior}
+        onCrowdBehavior={handleCrowdBehavior}
         mode={mode}
         onMode={handleMode}
         mazeActive={mazeActive}

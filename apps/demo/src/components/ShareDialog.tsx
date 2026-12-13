@@ -106,7 +106,7 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
             <p className="leading-relaxed">
               {world instanceof CrowdScene
                 ? 'The Crowds scene: crowd settings, groups, walls, terrain and moving obstacles.'
-                : `The Sandbox${world.hasCrowdHandling() ? ' with crowd behaviour' : ''}: walls, terrain, moving obstacles, the target and the mobs.`}{' '}
+                : `The Sandbox${world.hasCrowdHandling() ? ' with crowd behavior' : ''}: walls, terrain, moving obstacles, the target and the mobs.`}{' '}
               A smaller screen clips what lies outside.
             </p>
             <div className="flex gap-2">
