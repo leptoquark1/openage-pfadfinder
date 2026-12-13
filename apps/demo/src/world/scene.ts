@@ -395,6 +395,7 @@ export class CrowdScene extends World {
       this.defaultFingerprint = this.fingerprint();
       return;
     }
+    const untouched = this.fingerprint() === this.defaultFingerprint;
     for (const group of this.groups) {
       const prevGoal = group.config.goal;
       group.config = {
@@ -408,6 +409,9 @@ export class CrowdScene extends World {
     }
     if (this.phase === 'setup') {
       this.placeMobs();
+    }
+    if (untouched) {
+      this.defaultFingerprint = this.fingerprint();
     }
   }
 

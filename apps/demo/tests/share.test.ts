@@ -106,6 +106,23 @@ describe('scene sharing', () => {
     expect(scene.isCustomized()).toBe(false);
   });
 
+  it('keeps an untouched scene un-customized when a resize clamps the template', () => {
+    const scene = new CrowdScene();
+    scene.resize(40, 24);
+    expect(scene.isCustomized()).toBe(false);
+    scene.resize(20, 12);
+    expect(scene.isCustomized()).toBe(false);
+  });
+
+  it('still reports a customized scene after a resize', () => {
+    const scene = new CrowdScene();
+    scene.resize(40, 24);
+    scene.setCrowdSettings({ options: { orca: { timeHorizon: 3.5 } } });
+    expect(scene.isCustomized()).toBe(true);
+    scene.resize(20, 12);
+    expect(scene.isCustomized()).toBe(true);
+  });
+
   it('shares the sandbox with its target and mobs', async () => {
     const sandbox = new World();
     sandbox.resize(40, 24);
