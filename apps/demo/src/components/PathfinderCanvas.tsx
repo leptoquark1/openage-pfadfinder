@@ -741,8 +741,13 @@ function drawTerrain(ctx: CanvasRenderingContext2D, world: World): void {
 
 const TERRAIN_ICON_SIZE = 18;
 const terrainSprites = new Map<string, HTMLCanvasElement>();
+let spriteDpr = 0;
 
 function terrainSprite(id: TerrainId): HTMLCanvasElement {
+  if (devicePixelRatio !== spriteDpr) {
+    terrainSprites.clear();
+    spriteDpr = devicePixelRatio;
+  }
   const key = `${id}@${devicePixelRatio}`;
   const cached = terrainSprites.get(key);
   if (cached) {
