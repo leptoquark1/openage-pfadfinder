@@ -25,11 +25,17 @@ describe('labyrinth generation', () => {
     }
     expect(walls).toBeGreaterThan(0);
 
-    // Every free cell reaches every other free cell — a single component.
+    // Every free cell inside the view reaches every other one — a single
+    // component. Cells past the view stay free and sealed off by the maze's
+    // last wall column, so they are not part of the scan.
+    const view = 33;
     const freeIdx: number[] = [];
-    for (let i = 0; i < costs.length; i++) {
-      if (costs[i] !== 255) {
-        freeIdx.push(i);
+    for (let se = 0; se < view; se++) {
+      for (let ne = 0; ne < view; ne++) {
+        const idx = ne + se * cols;
+        if (costs[idx] !== 255) {
+          freeIdx.push(idx);
+        }
       }
     }
     const visited = new Uint8Array(costs.length);
@@ -47,7 +53,7 @@ describe('labyrinth generation', () => {
       ] as const) {
         const nn = ne + dn;
         const ns = se + ds;
-        if (nn < 0 || ns < 0 || nn >= cols || ns >= world.getRows()) {
+        if (nn < 0 || ns < 0 || nn >= view || ns >= view) {
           continue;
         }
         const nIdx = nn + ns * cols;
@@ -59,6 +65,30 @@ describe('labyrinth generation', () => {
     }
     for (const idx of freeIdx) {
       expect(visited[idx]).toBe(1);
+    }
+  });
+
+  it('leaves the cells past the view free, so widening shows open ground', () => {
+    const world = new World();
+    world.resize(50, 30);
+    world.generateLabyrinth();
+
+    const costs = world.getStaticCost();
+    const cols = world.getCols();
+    const rows = world.getRows();
+    for (let se = 0; se < rows; se++) {
+      for (let ne = 50; ne < cols; ne++) {
+        expect(costs[ne + se * cols]).not.toBe(255);
+      }
+    }
+
+    world.resize(60, 30);
+    const widenedCols = world.getCols();
+    const widened = world.getStaticCost();
+    for (let se = 0; se < rows; se++) {
+      for (let ne = 50; ne < 60; ne++) {
+        expect(widened[ne + se * widenedCols]).not.toBe(255);
+      }
     }
   });
 

@@ -497,14 +497,18 @@ export class World {
       this.staticCost[ne + se * this.cols] = COST_MIN;
     };
 
-    // The labyrinth replaces every obstacle; painted walls go with the
-    // fill below.
+    // The labyrinth replaces every obstacle; painted walls inside the view
+    // go with the fill below.
     this.obstacles.length = 0;
     this.patrolAnchor = null;
 
-    // Everything is wall first; the walk carves corridors and the
-    // passages between them.
-    this.staticCost.fill(COST_IMPASSABLE);
+    // Everything in view is wall first; cells past the view stay free, so a
+    // widened window shows open ground instead of a wall band. The walk
+    // carves corridors and the passages between them.
+    this.staticCost.fill(COST_MIN);
+    for (let se = 0; se < this.viewRows; se++) {
+      this.staticCost.fill(COST_IMPASSABLE, se * this.cols, se * this.cols + this.viewCols);
+    }
 
     const carveLattice = (idx: number) => {
       const ne = ((idx % mazeW) * 2 + 1) | 0;
