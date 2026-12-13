@@ -43,19 +43,30 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
   }, [open, initialError, world]);
 
   const copy = (text: Promise<string>, done: string) => {
+    let encodingError: string | null = null;
     const succeed = () => {
       setError(null);
       setMessage(done);
     };
     const fail = () => {
       setMessage(null);
-      setError('The browser denied access to the clipboard.');
+      setError(encodingError ?? 'The browser denied access to the clipboard.');
     };
+    text.catch((cause: unknown) => {
+      encodingError = cause instanceof Error ? cause.message : String(cause);
+    });
     try {
-      // Safari only honours a clipboard write started inside the user
+      if (typeof ClipboardItem === 'undefined') {
+        text.then(value => navigator.clipboard.writeText(value)).then(succeed, fail);
+        return;
+      }
+      // Safari only honors a clipboard write started inside the user
       // gesture; a ClipboardItem carrying the pending promise keeps the
       // gesture alive while the text is still being encoded.
-      navigator.clipboard.write([new ClipboardItem({ 'text/plain': text })]).then(succeed, fail);
+      const item = new ClipboardItem({
+        'text/plain': text.then(value => new Blob([value], { type: 'text/plain' })),
+      });
+      navigator.clipboard.write([item]).then(succeed, fail);
     } catch {
       fail();
     }

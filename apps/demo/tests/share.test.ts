@@ -6,6 +6,7 @@ import {
   encodeShareHash,
   parseShareInput,
   parseSharedScene,
+  sharedSandbox,
   SHARE_HASH_PREFIX,
   type SharedSandbox,
   type SharedScene,
@@ -166,6 +167,48 @@ describe('scene sharing', () => {
     expect(restored.getStaticCost()[wallCell]).not.toBe(COST_IMPASSABLE);
   });
 
+  it('keeps off-center mob positions instead of snapping them to the cell center', () => {
+    const sandbox = new World();
+    sandbox.resize(40, 24);
+    const shared: SharedSandbox = {
+      ...(sandbox.exportScene() as SharedSandbox),
+      mobs: [
+        { x: 5.125, y: 5.875, speed: 3 },
+        { x: 5.8, y: 5.2, speed: 3 },
+      ],
+    };
+    const restored = new World();
+    restored.importScene(shared);
+    restored.resize(40, 24);
+    expect(restored.getMobs().map(({ x, y }) => ({ x, y }))).toEqual([
+      { x: 5.125 * CELL_SIZE, y: 5.875 * CELL_SIZE },
+      { x: 5.8 * CELL_SIZE, y: 5.2 * CELL_SIZE },
+    ]);
+    expect(restored.exportScene()).toEqual(shared);
+  });
+
+  it('clips sandbox mobs that fall outside the smaller view', () => {
+    const sandbox = new World();
+    sandbox.resize(40, 24);
+    const shared: SharedSandbox = {
+      ...(sandbox.exportScene() as SharedSandbox),
+      mobs: [
+        { x: 31.5, y: 5.5, speed: 3 },
+        { x: 34.5, y: 5.5, speed: 3 },
+        { x: 38.5, y: 6.5, speed: 3 },
+        { x: 41.5, y: 5.5, speed: 3 },
+        { x: 50.5, y: 5.5, speed: 3 },
+      ],
+    };
+    const restored = new World();
+    restored.importScene(shared);
+    restored.resize(33, 24);
+    const mobs = restored.getMobs();
+    expect(mobs).toHaveLength(1);
+    expect(mobs[0]!.x).toBe(31.5 * CELL_SIZE);
+    expect(mobs[0]!.y).toBe(5.5 * CELL_SIZE);
+  });
+
   it('keeps the sandbox variant in the shared scene', async () => {
     const sandbox = new World();
     sandbox.setCrowdHandling(false);
@@ -211,5 +254,20 @@ describe('scene sharing', () => {
 
   it('rejects a share link whose encoded part is too long', async () => {
     await expect(decodeShareHash(`${SHARE_HASH_PREFIX}${'A'.repeat(3_000_000)}`)).rejects.toThrow('damaged');
+  });
+
+  it('rejects encoding a scene whose link would exceed the length cap', async () => {
+    let seed = 1;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const map = Array.from({ length: 512 }, () =>
+      Array.from({ length: 512 }, () => String.fromCharCode(32 + Math.floor(rand() * 95))).join(''),
+    );
+    const scene = sharedSandbox('sandbox', { map, obstacles: [] }, null, []);
+    await expect(encodeShareHash(scene)).rejects.toThrow('too large');
   });
 });

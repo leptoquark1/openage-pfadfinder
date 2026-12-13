@@ -12,7 +12,8 @@ const MAX_GROUPS = 12;
 const MAX_MOBS = 2000;
 const MAX_GROUP_NAME = 40;
 const MAX_DECODED_BYTES = 1_000_000;
-const MAX_ENCODED_LENGTH = 2_000_000;
+const MAX_ENCODED_LENGTH = 200_000;
+const DECOMPRESS_INPUT_SLICE = 16_384;
 
 const WALL_CHAR = '#';
 const FREE_CHAR = '.';
@@ -117,7 +118,11 @@ export async function encodeShareHash(scene: SharedScene): Promise<string> {
     new TextEncoder().encode(JSON.stringify(scene)),
     new CompressionStream('deflate-raw'),
   );
-  return SHARE_HASH_PREFIX + toBase64Url(compressed);
+  const encoded = toBase64Url(compressed);
+  if (encoded.length > MAX_ENCODED_LENGTH) {
+    throw new Error('This scene is too large for a share link. Copy the JSON instead.');
+  }
+  return SHARE_HASH_PREFIX + encoded;
 }
 
 export async function decodeShareHash(hash: string): Promise<SharedScene> {
@@ -311,8 +316,20 @@ async function transform(bytes: Uint8Array, stream: CompressionStream | Decompre
   return new Uint8Array(await new Response(output).arrayBuffer());
 }
 
-async function decompressCapped(bytes: Uint8Array, limit: number): Promise<Uint8Array> {
-  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+async function decompressCapped(bytes: Uint8Array<ArrayBuffer>, limit: number): Promise<Uint8Array> {
+  let next = 0;
+  const input = new ReadableStream<BufferSource>({
+    pull(controller) {
+      if (next >= bytes.length) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(next + DECOMPRESS_INPUT_SLICE, bytes.length);
+      controller.enqueue(bytes.subarray(next, end));
+      next = end;
+    },
+  });
+  const reader = input.pipeThrough(new DecompressionStream('deflate-raw')).getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
@@ -322,6 +339,7 @@ async function decompressCapped(bytes: Uint8Array, limit: number): Promise<Uint8
     }
     total += result.value.byteLength;
     if (total > limit) {
+      await reader.cancel();
       throw new Error();
     }
     chunks.push(result.value);
@@ -342,6 +360,6 @@ function toBase64Url(bytes: Uint8Array): string {
     .replace(/=+$/, '');
 }
 
-function fromBase64Url(text: string): Uint8Array {
+function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), char => char.charCodeAt(0));
 }
