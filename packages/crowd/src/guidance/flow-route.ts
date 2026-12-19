@@ -195,26 +195,24 @@ export class FlowRouteGuidance implements GuidanceProvider {
     out.x = 0;
     out.y = 0;
     const { agents, navigation: nav } = ctx;
-    const goalNe = agents.goalNe(i);
-    const goalSe = agents.goalSe(i);
+    const goal: TileDelta = { ne: agents.goalNe(i), se: agents.goalSe(i) };
     const guide = this.guideOf(ctx, i);
-    if (nav.isBlocked(goalNe, goalSe)) {
+    if (nav.isBlocked(goal.ne, goal.se)) {
       return GuidanceStatus.UNREACHABLE;
     }
     if (this.isTargetAhead(agents, i) && seesOwnTarget(ctx, i)) {
       aimAt(agents, i, agents.targetX(i), agents.targetY(i), this.slowRadius, out);
       return GuidanceStatus.OK;
     }
-    const ne = Math.floor(agents.x(i));
-    const se = Math.floor(agents.y(i));
-    if (ne === goalNe && se === goalSe) {
-      aimAt(agents, i, goalNe + 0.5, goalSe + 0.5, this.slowRadius, out);
+    const cell: TileDelta = { ne: Math.floor(agents.x(i)), se: Math.floor(agents.y(i)) };
+    if (isSameCell(cell, goal)) {
+      aimAt(agents, i, goal.ne + 0.5, goal.se + 0.5, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
-    if (nav.isBlocked(ne, se)) {
+    if (nav.isBlocked(cell.ne, cell.se)) {
       return GuidanceStatus.OK;
     }
-    const rec = this.routeFor(guide, ne, se, { ne: goalNe, se: goalSe });
+    const rec = this.routeFor(guide, cell, goal);
     if (rec === 'unreachable') {
       return GuidanceStatus.UNREACHABLE;
     }
@@ -447,12 +445,12 @@ export class FlowRouteGuidance implements GuidanceProvider {
     return sector;
   }
 
-  private routeFor(guide: AgentGuide, ne: number, se: number, goal: TileDelta): RouteRecord | null | 'unreachable' {
+  private routeFor(guide: AgentGuide, cell: TileDelta, goal: TileDelta): RouteRecord | null | 'unreachable' {
     if (this.waitsForRetry(guide)) {
       return 'unreachable';
     }
     const own = guide.route;
-    const fresh = this.freshRouteFrom(guide, ne, se);
+    const fresh = this.freshRouteFrom(guide, cell);
     if (fresh) {
       guide.route = fresh;
       return fresh;
@@ -462,9 +460,9 @@ export class FlowRouteGuidance implements GuidanceProvider {
       if (!urgent) {
         this.budget--;
       }
-      return this.planFor(guide, ne, se, goal);
+      return this.planFor(guide, cell, goal);
     }
-    return own?.status === STALE && own.route.next(ne, se) ? own : null;
+    return own?.status === STALE && own.route.next(cell.ne, cell.se) ? own : null;
   }
 
   private waitsForRetry(guide: AgentGuide): boolean {
@@ -475,13 +473,13 @@ export class FlowRouteGuidance implements GuidanceProvider {
     );
   }
 
-  private freshRouteFrom({ key, route: own }: AgentGuide, ne: number, se: number): RouteRecord | undefined {
+  private freshRouteFrom({ key, route: own }: AgentGuide, { ne, se }: TileDelta): RouteRecord | undefined {
     const isFreshFromHere = (rec: RouteRecord) => rec.status === FRESH && rec.route.next(ne, se) !== null;
     return own && isFreshFromHere(own) ? own : this.routes.get(key)?.find(isFreshFromHere);
   }
 
-  private planFor(guide: AgentGuide, ne: number, se: number, goal: TileDelta): RouteRecord | null | 'unreachable' {
-    const planned = this.plan(guide.key, { ne, se }, goal);
+  private planFor(guide: AgentGuide, cell: TileDelta, goal: TileDelta): RouteRecord | null | 'unreachable' {
+    const planned = this.plan(guide.key, cell, goal);
     guide.route = planned;
     if (!planned) {
       guide.unreachableTick = this.tick;
@@ -489,7 +487,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
       return 'unreachable';
     }
     guide.unreachableTick = -1;
-    return planned.route.next(ne, se) ? planned : null;
+    return planned.route.next(cell.ne, cell.se) ? planned : null;
   }
 
   private plan(key: number, start: TileDelta, target: TileDelta): RouteRecord | null {
@@ -547,29 +545,40 @@ export class FlowRouteGuidance implements GuidanceProvider {
   }
 
   private aimAlong(nav: NavigationView, route: FlowRoute, x: number, y: number, radius: number): number {
-    const goal = route.getTarget();
     const canSweepTo = (cell: TileDelta) => isSweepClear(nav, x, y, cell.ne + 0.5, cell.se + 0.5, radius);
-    let previous: TileDelta = { ne: Math.floor(x), se: Math.floor(y) };
-    let current = route.next(previous.ne, previous.se)!;
-    if (!isNeighborCell(previous, current) && !canSweepTo(current)) {
-      return cellIndex(route.nextAlongFlow(previous.ne, previous.se)!, nav.width);
-    }
-    let aim = current;
-    for (let ahead = 1; ahead < this.lookahead && !isSameCell(current, goal); ahead++) {
+    const start: TileDelta = { ne: Math.floor(x), se: Math.floor(y) };
+    const first = route.next(start.ne, start.se)!;
+    const aim =
+      isNeighborCell(start, first) || canSweepTo(first)
+        ? this.furthestInSight(route, start, first, canSweepTo)
+        : route.nextAlongFlow(start.ne, start.se)!;
+    return cellIndex(aim, nav.width);
+  }
+
+  private furthestInSight(
+    route: FlowRoute,
+    start: TileDelta,
+    first: TileDelta,
+    canSweepTo: (cell: TileDelta) => boolean,
+  ): TileDelta {
+    let previous = start;
+    let current = first;
+    let aim = first;
+    for (let ahead = 1; ahead < this.lookahead; ahead++) {
       const further = route.next(current.ne, current.se);
       if (!further) {
         break;
       }
       if (turnsAt(previous, current, further) && !isSameCell(current, aim)) {
         if (!canSweepTo(current)) {
-          return cellIndex(aim, nav.width);
+          return aim;
         }
         aim = current;
       }
       previous = current;
       current = further;
     }
-    return cellIndex(canSweepTo(current) ? current : aim, nav.width);
+    return canSweepTo(current) ? current : aim;
   }
 
   private keyOf(group: number, ne: number, se: number, width: number, height: number): number {
