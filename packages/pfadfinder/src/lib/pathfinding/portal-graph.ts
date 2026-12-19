@@ -176,191 +176,186 @@ export function portalAStar(
     return { found: false, portals: [], partial: false };
   }
 
-  const reached: PortalNode[] = [];
+  const search = new PortalSearch(grid, nodeMap, targetPosGlobal);
   try {
-    return search(grid, startPortals, targetPortals, nodeMap, targetPosGlobal, startSectorId, startPosGlobal, reached);
-  } finally {
-    for (const node of reached) {
-      node.search = undefined;
+    for (const startPortal of startPortals) {
+      search.addStart(startPortal, startSectorId, startPosGlobal);
     }
+    // A start portal can be a target portal too (start and target sectors are
+    // neighbors); it is found like any other node once popped, so the best of
+    // several such portals wins, not the first one listed.
+    return search.run(new Set(targetPortals.map(p => p.getId())));
+  } finally {
+    search.release();
   }
 }
 
-function search(
-  grid: Grid,
-  startPortals: Portal[],
-  targetPortals: Portal[],
-  nodeMap: Map<PortalId, PortalNode>,
-  targetPosGlobal: TileDelta,
-  startSectorId: SectorId,
-  startPosGlobal: TileDelta | undefined,
-  reached: PortalNode[],
-): PortalStarResult {
-  // A start portal can be a target portal too (start and target sectors are
-  // neighbors); it is found like any other node once popped, so the best of
-  // several such portals wins, not the first one listed.
-  const targetIds = new Set(targetPortals.map(p => p.getId()));
+/**
+ * Whether reaching `node` with `entrySector` crosses a start portal that the
+ * search has not crossed internally yet. That represents genuinely crossing
+ * the portal — a different traversal state than "haven't moved yet" — so it
+ * must adopt the new path's cost, not silently keep its stale 0-cost/priority.
+ */
+function crossesUncrossedStart(node: PortalSearchNode, entrySector: SectorId): boolean {
+  return node.prev === undefined && node.entrySector !== entrySector;
+}
 
-  const openSet = new IntrusiveHeap<PortalSearchNode>();
+class PortalSearch {
+  private readonly nodeMap: Map<PortalId, PortalNode>;
+  private readonly targetPosGlobal: TileDelta;
+  private readonly gridWidth: number;
+  private readonly sectorSize: number;
+  private readonly openSet = new IntrusiveHeap<PortalSearchNode>();
+  private readonly reached: PortalNode[] = [];
+  /** Closest node to the target, for the partial-path fallback. */
+  private closestNode: PortalSearchNode | undefined;
 
-  // Portal centers in global coordinates and their distance costs, computed
-  // from numbers: PortalNode.localToGlobal() and heuristicCost() would make
-  // two objects per edge. Same formulas: sectors row-major, round(euclidean × 10).
-  const gridWidth = grid.getSize().width;
-  const sectorSize = grid.getSectorSize();
-  const centerNe = (portal: Portal, sector: SectorId): number =>
-    (sector % gridWidth) * sectorSize + portal.getEntryCenterNe(sector);
-  const centerSe = (portal: Portal, sector: SectorId): number =>
-    Math.floor(sector / gridWidth) * sectorSize + portal.getEntryCenterSe(sector);
-  const cost = (dNe: number, dSe: number): number => Math.round(Math.sqrt(dNe * dNe + dSe * dSe) * 10);
+  constructor(grid: Grid, nodeMap: Map<PortalId, PortalNode>, targetPosGlobal: TileDelta) {
+    this.nodeMap = nodeMap;
+    this.targetPosGlobal = targetPosGlobal;
+    this.gridWidth = grid.getSize().width;
+    this.sectorSize = grid.getSectorSize();
+  }
 
-  // Track closest node for partial-path fallback
-  let closestNode: PortalSearchNode | undefined;
-
-  // Initialize start nodes — use nodeMap's PortalNode for exit lookups
-  for (const startPortal of startPortals) {
-    const portalNode = nodeMap.get(startPortal.getId());
+  addStart(startPortal: Portal, startSectorId: SectorId, startPosGlobal: TileDelta | undefined): void {
+    const portalNode = this.nodeMap.get(startPortal.getId());
     if (!portalNode) {
-      continue;
+      return;
     }
-
     // After crossing the start portal, we arrive in the exit sector
     const entrySector = startPortal.getExitSector(startSectorId);
-    const ne = centerNe(startPortal, entrySector);
-    const se = centerSe(startPortal, entrySector);
-    const h = cost(ne - targetPosGlobal.ne, se - targetPosGlobal.se);
     // the walk from the start to the portal, when the start is known
-    const g = startPosGlobal ? cost(startPosGlobal.ne - ne, startPosGlobal.se - se) : 0;
+    const walkCost = startPosGlobal ? this.distanceToCenter(startPortal, entrySector, startPosGlobal) : 0;
+    const heuristicCost = this.distanceToCenter(startPortal, entrySector, this.targetPosGlobal);
+    this.open(portalNode, entrySector, walkCost, heuristicCost, undefined);
+  }
 
-    const sn: PortalSearchNode = {
-      portalNode,
-      entrySector,
-      currentCost: g,
-      heuristicCost: h,
-      priority: g + h,
-      index: 0,
-      prev: undefined,
-      closed: false,
-    };
-    portalNode.search = sn;
-    reached.push(portalNode);
-    openSet.push(sn, sn.priority);
+  run(targetIds: ReadonlySet<PortalId>): PortalStarResult {
+    while (!this.openSet.isEmpty) {
+      const current = this.openSet.pop()!;
+      if (targetIds.has(current.portalNode.portal.getId())) {
+        return { found: true, portals: backtrace(current), partial: false };
+      }
+      current.closed = true;
+      this.trackClosest(current);
+      this.expand(current);
+    }
 
-    if (!closestNode || h < closestNode.heuristicCost) {
-      closestNode = sn;
+    // No path found — return partial path to closest node if available
+    if (this.closestNode?.prev) {
+      return { found: false, portals: backtrace(this.closestNode), partial: true };
+    }
+    return { found: false, portals: [], partial: false };
+  }
+
+  release(): void {
+    for (const node of this.reached) {
+      node.search = undefined;
     }
   }
 
-  while (!openSet.isEmpty) {
-    const current = openSet.pop()!;
-
-    if (targetIds.has(current.portalNode.portal.getId())) {
-      return { found: true, portals: backtrace(current), partial: false };
-    }
-
-    current.closed = true;
-
-    // Update closest node (minimum heuristic to target)
-    if (!closestNode || current.heuristicCost < closestNode.heuristicCost) {
-      closestNode = current;
-    }
-
-    // entrySector is the sector we arrive in after crossing this portal.
-    // Exits are reachable from within this sector: the portals with a cost
-    // in this portal's row of the sector's exit table, in table order.
-    // Like `PortalNode.getExits()`, only exits with a node in the map the
-    // node's exits were initialized with count; none before `initExits()`.
+  /**
+   * Relax the exits of a node. entrySector is the sector we arrive in after
+   * crossing its portal. Exits are reachable from within this sector: the
+   * portals with a cost in this portal's row of the sector's exit table, in
+   * table order. Like `PortalNode.getExits()`, only exits with a node in the
+   * map the node's exits were initialized with count; none before `initExits()`.
+   */
+  private expand(current: PortalSearchNode): void {
     const portal = current.portalNode.portal;
     const exitNodes = current.portalNode.getExitNodes();
-    const row = exitNodes ? portal.getExitRow(current.entrySector) : -1;
-    const { portals: exits, costs: exitCosts } = portal.getExitTable(current.entrySector);
-    const exitCount = row < 0 ? 0 : exits.length;
-    const limited = exitNodes !== nodeMap;
-
-    for (let j = 0, at = row * exitCount; j < exitCount; j++, at++) {
-      const stored = exitCosts[at]!;
+    const row = portal.getExitRow(current.entrySector);
+    if (!exitNodes || row < 0) {
+      return;
+    }
+    const { portals: exits, costs } = portal.getExitTable(current.entrySector);
+    const limited = exitNodes !== this.nodeMap;
+    for (let j = 0, at = row * exits.length; j < exits.length; j++, at++) {
+      const stored = costs[at]!;
       if (stored === 0) {
         continue;
       }
-      const distanceCost = stored - 1;
       const exitId = exits[j]!.getId();
-      if (limited && !exitNodes!.has(exitId)) {
+      if (limited && !exitNodes.has(exitId)) {
         continue;
       }
-
-      const exitPortalNode = nodeMap.get(exitId);
-      if (!exitPortalNode) {
-        continue;
-      }
-      const existing = exitPortalNode.search;
-      if (existing?.closed) {
-        continue;
-      }
-      const exitPortal = exitPortalNode.portal;
-
-      // When we exit through this portal, we arrive in the other sector.
-      // We enter the exit portal from current.entrySector (where we are now),
-      // and arrive in exitPortal.getExitSector(current.entrySector).
-      const exitEntrySector = exitPortal.getExitSector(current.entrySector);
-      const newCost = current.currentCost + distanceCost;
-
-      // A node already reached at no higher cost stays as it is (but see the
-      // start node case below); skip the heuristic for it.
-      if (
-        existing &&
-        newCost >= existing.currentCost &&
-        !(existing.prev === undefined && existing.entrySector !== exitEntrySector)
-      ) {
-        continue;
-      }
-
-      const h = cost(
-        centerNe(exitPortal, current.entrySector) - targetPosGlobal.ne,
-        centerSe(exitPortal, current.entrySector) - targetPosGlobal.se,
-      );
-      const futureCost = newCost + h;
-
-      if (!existing) {
-        const sn: PortalSearchNode = {
-          portalNode: exitPortalNode,
-          entrySector: exitEntrySector,
-          currentCost: newCost,
-          heuristicCost: h,
-          priority: futureCost,
-          index: 0,
-          prev: current,
-          closed: false,
-        };
-        exitPortalNode.search = sn;
-        reached.push(exitPortalNode);
-        openSet.push(sn, futureCost);
-
-        if (!closestNode || h < closestNode.heuristicCost) {
-          closestNode = sn;
-        }
-      } else {
-        // Reached at a lower cost, or a start node reached internally via a
-        // sibling start portal, from a different sector side than its initial
-        // (uncrossed) state. That represents genuinely crossing the portal —
-        // a different traversal state than "haven't moved yet" — so it must
-        // adopt this path's cost, not silently keep its stale 0-cost/priority.
-        existing.currentCost = newCost;
-        existing.heuristicCost = h;
-        existing.prev = current;
-        existing.entrySector = exitEntrySector;
-        openSet.update(existing, futureCost);
-
-        if (!closestNode || h < closestNode.heuristicCost) {
-          closestNode = existing;
-        }
+      const exitNode = this.nodeMap.get(exitId);
+      if (exitNode) {
+        this.relax(current, exitNode, stored - 1);
       }
     }
   }
 
-  // No path found — return partial path to closest node if available
-  if (closestNode && closestNode.prev !== undefined) {
-    return { found: false, portals: backtrace(closestNode), partial: true };
+  private relax(current: PortalSearchNode, exitNode: PortalNode, distanceCost: number): void {
+    const existing = exitNode.search;
+    if (existing?.closed) {
+      return;
+    }
+    // When we exit through this portal, we arrive in the other sector.
+    // We enter the exit portal from current.entrySector (where we are now),
+    // and arrive in exitPortal.getExitSector(current.entrySector).
+    const exitPortal = exitNode.portal;
+    const entrySector = exitPortal.getExitSector(current.entrySector);
+    const newCost = current.currentCost + distanceCost;
+
+    // A node already reached at no higher cost stays as it is, unless it is
+    // an uncrossed start; skip the heuristic for it.
+    if (existing && newCost >= existing.currentCost && !crossesUncrossedStart(existing, entrySector)) {
+      return;
+    }
+
+    const heuristicCost = this.distanceToCenter(exitPortal, current.entrySector, this.targetPosGlobal);
+    if (!existing) {
+      this.open(exitNode, entrySector, newCost, heuristicCost, current);
+      return;
+    }
+    existing.currentCost = newCost;
+    existing.heuristicCost = heuristicCost;
+    existing.prev = current;
+    existing.entrySector = entrySector;
+    this.openSet.update(existing, newCost + heuristicCost);
+    this.trackClosest(existing);
   }
 
-  return { found: false, portals: [], partial: false };
+  private open(
+    portalNode: PortalNode,
+    entrySector: SectorId,
+    currentCost: number,
+    heuristicCost: number,
+    prev: PortalSearchNode | undefined,
+  ): void {
+    const node: PortalSearchNode = {
+      portalNode,
+      entrySector,
+      currentCost,
+      heuristicCost,
+      priority: currentCost + heuristicCost,
+      index: 0,
+      prev,
+      closed: false,
+    };
+    portalNode.search = node;
+    this.reached.push(portalNode);
+    this.openSet.push(node, node.priority);
+    this.trackClosest(node);
+  }
+
+  private trackClosest(node: PortalSearchNode): void {
+    if (!this.closestNode || node.heuristicCost < this.closestNode.heuristicCost) {
+      this.closestNode = node;
+    }
+  }
+
+  /**
+   * Distance cost from a position to the portal's center on one side, computed
+   * from numbers: PortalNode.localToGlobal() and heuristicCost() would make
+   * two objects per edge. Same formulas: sectors row-major, round(euclidean × 10).
+   */
+  private distanceToCenter(portal: Portal, sector: SectorId, position: TileDelta): number {
+    const ne = (sector % this.gridWidth) * this.sectorSize + portal.getEntryCenterNe(sector);
+    const se = Math.floor(sector / this.gridWidth) * this.sectorSize + portal.getEntryCenterSe(sector);
+    const dNe = ne - position.ne;
+    const dSe = se - position.se;
+    return Math.round(Math.sqrt(dNe * dNe + dSe * dSe) * 10);
+  }
 }
