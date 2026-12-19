@@ -140,12 +140,7 @@ export class CrowdSimulation {
     if (!grid) {
       throw new RangeError(`no grid ${gridId} in the pathfinder`);
     }
-    if (!(options.timestep > 0) || !Number.isFinite(options.timestep)) {
-      throw new RangeError(`timestep must be a positive number, got ${options.timestep}`);
-    }
-    if (options.math !== undefined && options.math !== 'native' && options.math !== 'strict') {
-      throw new RangeError(`math must be 'native' or 'strict', got ${options.math}`);
-    }
+    assertTiming(options);
     this.configure(options);
     const hashCellSize = positive('hashCellSize', options.hashCellSize ?? 2);
     this.timestep = options.timestep;
@@ -955,6 +950,13 @@ function restoreSectorCosts(sectorCosts: readonly SectorCosts[]): void {
 }
 
 const STUCK_PROGRESS = 0.25;
+
+function assertTiming({ timestep, math }: CrowdOptions): void {
+  positive('timestep', timestep);
+  if (math !== undefined && math !== 'native' && math !== 'strict') {
+    throw new RangeError(`math must be 'native' or 'strict', got ${math}`);
+  }
+}
 
 function assertBody(params: AgentParams): void {
   const maxAccel = params.maxAccel ?? Infinity;
