@@ -51,6 +51,15 @@ describe('BinaryHeap', () => {
     expect(heap.pop()).toBe('a');
   });
 
+  it('updatePriority reports an item that is not in the heap', () => {
+    const heap = new BinaryHeap<string>();
+    heap.push('a', 5);
+
+    expect(heap.updatePriority('missing', 1)).toBe(false);
+    expect(heap.updatePriority('a', 1)).toBe(true);
+    expect(heap.size).toBe(1);
+  });
+
   it('has checks membership', () => {
     const heap = new BinaryHeap<string>();
     heap.push('x', 1);
