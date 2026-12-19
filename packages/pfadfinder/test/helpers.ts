@@ -1,11 +1,13 @@
-import type { Grid } from '../src/lib/graph/grid.js';
+import { CostField } from '../src/lib/core/cost-field.js';
+import { Grid } from '../src/lib/graph/grid.js';
 import type { Portal } from '../src/lib/graph/portal.js';
+import { Sector } from '../src/lib/graph/sector.js';
 import type { FlowRoute } from '../src/lib/pathfinding/flow-route.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
-import { PortalNode } from '../src/lib/pathfinding/portal-graph.js';
+import { PortalNode, portalAStar } from '../src/lib/pathfinding/portal-graph.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
-import type { PortalId, SectorId, Waypoint } from '../src/shared/types.js';
+import type { PortalId, SectorId, TileDelta, Waypoint } from '../src/shared/types.js';
 
 /** Deterministic LCG so failures are reproducible. */
 export function makeRandom(seed: number): () => number {
@@ -36,10 +38,35 @@ export function openGridWithWalls(
   return buildGrid(costs, size, sectorSize);
 }
 
+export function gridWithoutPortalGraph(sectorSize: number, sectorsInRow: number): Grid {
+  const grid = new Grid(0, { width: sectorsInRow, height: 1 }, sectorSize);
+  for (let x = 0; x < sectorsInRow; x++) {
+    grid.addSector(new Sector(x, { x, y: 0 }, new CostField(sectorSize)));
+  }
+  grid.initPortals();
+  return grid;
+}
+
 export function pathfinderWith(grid: Grid): Pathfinder {
   const pathfinder = new Pathfinder();
   pathfinder.addGrid(grid);
   return pathfinder;
+}
+
+export function searchPortalsBetween(
+  startSector: Sector,
+  targetSector: Sector,
+  grid: Grid,
+  globalTarget: TileDelta,
+): ReturnType<typeof portalAStar> {
+  return portalAStar(
+    grid,
+    startSector.getPortals(),
+    targetSector.getPortals(),
+    grid.getPortalMap(),
+    globalTarget,
+    startSector.getId(),
+  );
 }
 
 export function floodFill(costs: Uint8Array, width: number, starts: Iterable<number>): Set<number> {

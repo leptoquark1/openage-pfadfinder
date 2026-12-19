@@ -10,7 +10,7 @@ import {
   INTEGRATED_COST_UNREACHABLE,
 } from '../src/shared/constants.js';
 import { FlowDir } from '../src/shared/types.js';
-import { makeRandom } from './helpers.js';
+import { floodFill, makeRandom } from './helpers.js';
 
 describe('IntegrationField', () => {
   it('creates field with correct size', () => {
@@ -280,24 +280,6 @@ describe('LOS integration on walled sectors', () => {
     return costs;
   }
 
-  /** 4-connected flood fill over passable cells. */
-  function reachableFrom(costs: Uint8Array, start: number): Set<number> {
-    const seen = new Set([start]);
-    const queue = [start];
-    for (let i = 0; i < queue.length; i++) {
-      const idx = queue[i]!;
-      const x = idx % SIZE;
-      const next = [x > 0 ? idx - 1 : -1, x < SIZE - 1 ? idx + 1 : -1, idx - SIZE, idx + SIZE];
-      for (const n of next) {
-        if (n >= 0 && n < costs.length && !seen.has(n) && costs[n] !== 255) {
-          seen.add(n);
-          queue.push(n);
-        }
-      }
-    }
-    return seen;
-  }
-
   // A shadow line from the target through a wall corner can pass diagonally
   // into a pocket the LOS wave never reaches; such cells must not seed the
   // cost wave with the "unreachable" sentinel.
@@ -312,7 +294,7 @@ describe('LOS integration on walled sectors', () => {
         cf,
         field.integrateLos(cf, { ne: target % SIZE, se: Math.floor(target / SIZE) }),
       );
-      const reachable = reachableFrom(costs, target);
+      const reachable = floodFill(costs, SIZE, [target]);
       for (let i = 0; i < costs.length; i++) {
         if (!reachable.has(i)) {
           expect(field.getCost(i), `seed ${seed} cell ${i % SIZE},${Math.floor(i / SIZE)}`).toBe(
