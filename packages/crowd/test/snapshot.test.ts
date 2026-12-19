@@ -220,13 +220,26 @@ describe('snapshot and restore', () => {
     const writer = new SnapshotWriter();
     writer.string('größe €');
     writer.boolean(true);
+    writer.boolean(false);
     writer.numbers(new Float64Array(400).fill(-0));
     writer.byteArray(new Uint8Array(5000).fill(7));
     const reader = new SnapshotReader(writer.finish());
     expect(reader.string()).toBe('größe €');
     expect(reader.boolean()).toBe(true);
+    expect(reader.boolean()).toBe(false);
     expect(Object.is(reader.numbers()[399], -0)).toBe(true);
     expect(reader.byteArray()).toEqual(new Uint8Array(5000).fill(7));
     reader.assertEnd();
+  });
+
+  it('rejects an invalid length', () => {
+    for (const length of [-1, 0.5, Number.NaN, Infinity]) {
+      const writer = new SnapshotWriter();
+      writer.number(length);
+      const snapshot = writer.finish();
+      expect(() => new SnapshotReader(snapshot).string()).toThrow(SnapshotError);
+      expect(() => new SnapshotReader(snapshot).numbers()).toThrow(/invalid length/);
+      expect(() => new SnapshotReader(snapshot).byteArray()).toThrow(/invalid length/);
+    }
   });
 });
