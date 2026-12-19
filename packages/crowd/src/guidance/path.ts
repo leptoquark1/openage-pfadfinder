@@ -8,12 +8,12 @@ import {
   type Waypoint,
 } from '@leptoquark1/openage-pfadfinder';
 import { isSweepClear } from '../collision/walls.js';
-import type { CrowdContext } from '../context.js';
+import type { AgentView, CrowdContext } from '../context.js';
 import { integer, nonNegative, positive } from '../options.js';
 import type { SnapshotReader, SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
-import { aimAt, isOwnTarget } from './aim.js';
+import { aimAt, seesOwnTarget } from './aim.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './types.js';
 
 export interface PathGuidanceOptions {
@@ -40,6 +40,8 @@ interface AgentPath {
   unreachableTick: number;
   unreachableEpoch: number;
 }
+
+type PathReadiness = 'ready' | 'waiting' | 'unreachable';
 
 /**
  * Guidance along a path of its own for every agent, from
@@ -148,99 +150,114 @@ export class PathGuidance implements GuidanceProvider {
   preferredVelocity(ctx: CrowdContext, i: number, out: Vec2): GuidanceStatus {
     out.x = 0;
     out.y = 0;
-    const agents = ctx.agents;
-    const nav = ctx.navigation;
-    const goalNe = agents.goalNe(i);
-    const goalSe = agents.goalSe(i);
-    const targetX = agents.targetX(i);
-    const targetY = agents.targetY(i);
-    const destNe = Math.floor(targetX);
-    const destSe = Math.floor(targetY);
-    const id = agents.id(i);
-    let path = this.paths.get(id);
-    if (!path || path.destNe !== destNe || path.destSe !== destSe) {
-      path = {
-        destNe,
-        destSe,
-        waypoints: [],
-        index: 0,
-        sectors: new Set(),
-        plannedTick: -1,
-        stale: false,
-        unreachableTick: -1,
-        unreachableEpoch: -1,
-      };
-      this.paths.set(id, path);
-    }
-
-    const x = agents.x(i);
-    const y = agents.y(i);
-    const ne = Math.floor(x);
-    const se = Math.floor(y);
-    const radius = agents.radius(i);
-
-    if (goalNe < 0 || goalSe < 0 || goalNe >= nav.width || goalSe >= nav.height || nav.isBlocked(goalNe, goalSe)) {
+    const { agents, navigation: nav } = ctx;
+    const path = this.pathOf(agents, i);
+    if (nav.isBlocked(agents.goalNe(i), agents.goalSe(i))) {
       return GuidanceStatus.UNREACHABLE;
     }
-    if (isOwnTarget(targetX, targetY, goalNe, goalSe) && isSweepClear(nav, x, y, targetX, targetY, radius)) {
-      aimAt(agents, i, targetX, targetY, this.slowRadius, out);
+    if (seesOwnTarget(ctx, i)) {
+      aimAt(agents, i, agents.targetX(i), agents.targetY(i), this.slowRadius, out);
       return GuidanceStatus.OK;
     }
-    if (ne === destNe && se === destSe) {
-      aimAt(agents, i, destNe + 0.5, destSe + 0.5, this.slowRadius, out);
+    const ne = Math.floor(agents.x(i));
+    const se = Math.floor(agents.y(i));
+    if (ne === path.destNe && se === path.destSe) {
+      aimAt(agents, i, path.destNe + 0.5, path.destSe + 0.5, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
     if (nav.isBlocked(ne, se)) {
       return GuidanceStatus.OK;
     }
-    if (
+    const readiness = this.ensurePlanned(path, i, ne, se);
+    if (readiness === 'ready') {
+      const waypoint = this.advance(ctx, i, path);
+      aimAt(agents, i, waypoint.ne + 0.5, waypoint.se + 0.5, this.slowRadius, out);
+    }
+    return readiness === 'unreachable' ? GuidanceStatus.UNREACHABLE : GuidanceStatus.OK;
+  }
+
+  private pathOf(agents: AgentView, i: number): AgentPath {
+    const id = agents.id(i);
+    const destNe = Math.floor(agents.targetX(i));
+    const destSe = Math.floor(agents.targetY(i));
+    const existing = this.paths.get(id);
+    if (existing && existing.destNe === destNe && existing.destSe === destSe) {
+      return existing;
+    }
+    const path: AgentPath = {
+      destNe,
+      destSe,
+      waypoints: [],
+      index: 0,
+      sectors: new Set(),
+      plannedTick: -1,
+      stale: false,
+      unreachableTick: -1,
+      unreachableEpoch: -1,
+    };
+    this.paths.set(id, path);
+    return path;
+  }
+
+  private ensurePlanned(path: AgentPath, i: number, ne: number, se: number): PathReadiness {
+    if (this.waitsForRetry(path)) {
+      return 'unreachable';
+    }
+    const planned = path.waypoints.length > 0;
+    const blocked = planned && !this.lineClear(ne, se, path.waypoints[path.index]!);
+    const usable = planned && !blocked;
+    if (usable && !this.isReplanDue(path)) {
+      return 'ready';
+    }
+    if (this.takeBudget(i, blocked)) {
+      return this.plan(path, ne, se) ? 'ready' : 'unreachable';
+    }
+    return usable ? 'ready' : 'waiting';
+  }
+
+  private waitsForRetry(path: AgentPath): boolean {
+    return (
       path.unreachableTick >= 0 &&
       path.unreachableEpoch === this.epoch &&
       this.tick - path.unreachableTick < this.retryInterval
-    ) {
-      return GuidanceStatus.UNREACHABLE;
-    }
+    );
+  }
 
-    const has = path.waypoints.length > 0;
-    const blocked = has && !this.lineClear(ne, se, path.waypoints[path.index]!);
-    const due =
-      has &&
-      (path.stale || (this.replanInterval > 0 && (this.tick - path.plannedTick) * this.dt >= this.replanInterval));
-    if (!has || blocked || due) {
-      const urgent = blocked && this.urgentBudget > 0;
-      if (urgent || (this.budget > 0 && i >= this.cursor)) {
-        if (urgent) {
-          this.urgentBudget--;
-        } else {
-          this.budget--;
-          this.lastServed = i;
-        }
-        if (!this.plan(path, ne, se)) {
-          return GuidanceStatus.UNREACHABLE;
-        }
-      } else if (!has || blocked) {
-        return GuidanceStatus.OK;
-      }
-    }
+  private isReplanDue(path: AgentPath): boolean {
+    return path.stale || (this.replanInterval > 0 && (this.tick - path.plannedTick) * this.dt >= this.replanInterval);
+  }
 
-    const wps = path.waypoints;
-    let wp = wps[path.index]!;
-    const waypointDx = wp.ne + 0.5 - x;
-    const waypointDy = wp.se + 0.5 - y;
+  private takeBudget(i: number, urgent: boolean): boolean {
+    if (urgent && this.urgentBudget > 0) {
+      this.urgentBudget--;
+      return true;
+    }
+    if (this.budget > 0 && i >= this.cursor) {
+      this.budget--;
+      this.lastServed = i;
+      return true;
+    }
+    return false;
+  }
+
+  private advance({ agents, navigation }: CrowdContext, i: number, path: AgentPath): Waypoint {
+    const x = agents.x(i);
+    const y = agents.y(i);
+    const current = path.waypoints[path.index]!;
+    const dx = current.ne + 0.5 - x;
+    const dy = current.se + 0.5 - y;
+    if (path.index < path.waypoints.length - 1 && dx * dx + dy * dy < this.waypointRadius * this.waypointRadius) {
+      path.index++;
+    }
+    const after = path.waypoints[path.index + 1];
     if (
-      path.index < wps.length - 1 &&
-      waypointDx * waypointDx + waypointDy * waypointDy < this.waypointRadius * this.waypointRadius
+      after &&
+      this.lineClear(Math.floor(x), Math.floor(y), after) &&
+      isSweepClear(navigation, x, y, after.ne + 0.5, after.se + 0.5, agents.radius(i))
     ) {
       path.index++;
-      wp = wps[path.index]!;
     }
-    const after = wps[path.index + 1];
-    if (after && this.lineClear(ne, se, after) && isSweepClear(nav, x, y, after.ne + 0.5, after.se + 0.5, radius)) {
-      path.index++;
-      wp = wps[path.index]!;
-    }
-    aimAt(agents, i, wp.ne + 0.5, wp.se + 0.5, this.slowRadius, out);
-    return GuidanceStatus.OK;
+    return path.waypoints[path.index]!;
   }
 
   invalidate(sectors: ReadonlySet<SectorId>, level: Invalidation): void {
