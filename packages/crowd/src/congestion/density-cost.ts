@@ -246,6 +246,10 @@ export class DensityCostModel implements CongestionModel {
       effective.push(state ? this.changeBase(state, found.idx, change) : change);
     }
     grid.updateCosts(effective);
+    return this.acceptVersions(before);
+  }
+
+  private acceptVersions(before: ReadonlyMap<Sector, number>): Set<SectorId> {
     const changed = new Set<SectorId>();
     for (const [sector, version] of before) {
       const now = sector.getCostField().getVersion();
