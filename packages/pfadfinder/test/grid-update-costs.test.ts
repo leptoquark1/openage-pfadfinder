@@ -1,11 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Grid } from '../src/lib/graph/grid.js';
+import type { FlowRoute } from '../src/lib/pathfinding/flow-route.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { PortalNode } from '../src/lib/pathfinding/portal-graph.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
-import { PathResult, type Waypoint } from '../src/shared/types.js';
-import { followRoute, freshPortalGraphOf, makeRandom, portalGraphOf, portalLayoutOf } from './helpers.js';
+import { type PathRequest, PathResult, type Waypoint } from '../src/shared/types.js';
+import {
+  columnOf,
+  followRoute,
+  freshPortalGraphOf,
+  makeRandom,
+  pathfinderWith,
+  portalGraphOf,
+  portalLayoutOf,
+} from './helpers.js';
 
 const SECTOR = 8;
 const SIZE = SECTOR * 2;
@@ -31,6 +40,30 @@ function crosses(waypoints: readonly Waypoint[], ne: number, se: number): boolea
     }
   }
   return false;
+}
+
+function expectConsistentPortalGraph(grid: Grid, label: string): void {
+  const portals = new Set(grid.getSectors().flatMap(s => s.getPortals()));
+  const ids = new Set([...portals].map(p => p.getId()));
+  expect(ids.size, label).toBe(portals.size);
+  expect(grid.getPortalMap().size, label).toBe(portals.size);
+  // Only the changed sectors' nodes were refreshed; the rest must still be right.
+  expect(portalGraphOf(grid.getPortalMap()), label).toEqual(freshPortalGraphOf(grid));
+}
+
+/** The route must actually lead to the target, over passable cells only. */
+function expectWalkToTarget(
+  route: FlowRoute,
+  { start, target }: PathRequest,
+  costs: Uint8Array,
+  cells: number,
+  label: string,
+): void {
+  const walked = followRoute(route, start, cells * cells);
+  expect(walked.at(-1), label).toEqual(target);
+  for (const { ne, se } of walked) {
+    expect(costs[ne + se * cells], `${label} at ${ne},${se}`).not.toBe(COST_IMPASSABLE);
+  }
 }
 
 describe('Grid.updateCosts', () => {
@@ -174,45 +207,36 @@ describe('Grid.updateCosts', () => {
   it('matches a freshly built grid after hundreds of random updates', () => {
     const sectors = 4;
     const cells = SECTOR * sectors;
+    const size = { width: cells, height: cells };
     const rand = makeRandom(4242);
     const pick = (n: number) => Math.floor(rand() * n);
 
     const costs = new Uint8Array(cells * cells).fill(COST_MIN);
-    const grid = buildGrid(costs.slice(), { width: cells, height: cells }, SECTOR, 0);
-    const pf = new Pathfinder();
-    pf.addGrid(grid);
+    const grid = buildGrid(costs.slice(), size, SECTOR, 0);
+    const pf = pathfinderWith(grid);
 
-    for (let step = 0; step < 300; step++) {
-      // a short wall piece on a random sector border
+    const changeWallOnSectorBorder = () => {
       const vertical = rand() < 0.5;
       const border = (1 + pick(sectors - 1)) * SECTOR - pick(2);
       const from = pick(cells);
-      const length = 1 + pick(3);
+      const to = Math.min(cells - 1, from + pick(3));
       const cost = rand() < 0.55 ? COST_IMPASSABLE : COST_MIN;
-      const changes: { ne: number; se: number; cost: number }[] = [];
-      for (let i = 0; i < length && from + i < cells; i++) {
-        const [ne, se] = vertical ? [border, from + i] : [from + i, border];
+      return columnOf(border, from, to).map(([across, along]) => {
+        const [ne, se] = vertical ? [across, along] : [along, across];
         costs[ne + se * cells] = cost;
-        changes.push({ ne, se, cost });
-      }
-      grid.updateCosts(changes);
+        return { ne, se, cost };
+      });
+    };
 
-      const ids = grid
-        .getSectors()
-        .flatMap(s => s.getPortals())
-        .map(p => p.getId());
-      const portals = new Set(grid.getSectors().flatMap(s => s.getPortals()));
-      expect(new Set(ids).size, `step ${step}`).toBe(portals.size);
-      expect(grid.getPortalMap().size, `step ${step}`).toBe(portals.size);
-      // Only the changed sectors' nodes were refreshed; the rest must still be right.
-      expect(portalGraphOf(grid.getPortalMap()), `step ${step}`).toEqual(freshPortalGraphOf(grid));
+    for (let step = 0; step < 300; step++) {
+      grid.updateCosts(changeWallOnSectorBorder());
+      expectConsistentPortalGraph(grid, `step ${step}`);
 
-      const freshGrid = buildGrid(costs, { width: cells, height: cells }, SECTOR, 0);
+      const freshGrid = buildGrid(costs, size, SECTOR, 0);
       // Same portals in the same order: routes must not depend on the edits that led here.
       expect(portalLayoutOf(grid), `step ${step}`).toEqual(portalLayoutOf(freshGrid));
 
-      const fresh = new Pathfinder();
-      fresh.addGrid(freshGrid);
+      const fresh = pathfinderWith(freshGrid);
       for (let k = 0; k < 4; k++) {
         const request = {
           gridId: 0,
@@ -224,14 +248,8 @@ describe('Grid.updateCosts', () => {
         expect(route !== null, label).toBe(fresh.getFlowRoute(request) !== null);
         expect(pf.getPath(request), label).toEqual(fresh.getPath(request));
         // A start on a wall has nowhere to walk from.
-        if (!route || costs[request.start.ne + request.start.se * cells] === COST_IMPASSABLE) {
-          continue;
-        }
-        // The route must actually lead there, over passable cells only.
-        const walked = followRoute(route, request.start, cells * cells);
-        expect(walked.at(-1), label).toEqual(request.target);
-        for (const { ne, se } of walked) {
-          expect(costs[ne + se * cells], `${label} at ${ne},${se}`).not.toBe(COST_IMPASSABLE);
+        if (route && costs[request.start.ne + request.start.se * cells] !== COST_IMPASSABLE) {
+          expectWalkToTarget(route, request, costs, cells, label);
         }
       }
     }

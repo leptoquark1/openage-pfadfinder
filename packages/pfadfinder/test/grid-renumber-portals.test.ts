@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { CostField } from '../src/lib/core/cost-field.js';
-import { Grid } from '../src/lib/graph/grid.js';
+import type { Grid } from '../src/lib/graph/grid.js';
 import { Portal } from '../src/lib/graph/portal.js';
-import { Sector } from '../src/lib/graph/sector.js';
-import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
 import { PortalDirection } from '../src/shared/types.js';
-import { makeRandom, portalGraphOf, portalLayoutOf } from './helpers.js';
+import {
+  type Cell,
+  gridWithoutPortalGraph,
+  makeRandom,
+  pathfinderWith,
+  portalGraphOf,
+  portalLayoutOf,
+} from './helpers.js';
 
 const SECTOR = 8;
 
@@ -18,68 +22,80 @@ function portalIdsOf(grid: Grid): [string, number][][] {
   );
 }
 
-describe('Grid.renumberPortals', () => {
-  it('matches a fresh build in portals, ids and routes along fog-like reveals', () => {
-    const sectors = 5;
-    const cells = SECTOR * sectors;
-    const rand = makeRandom(3434);
-    const pick = (n: number) => Math.floor(rand() * n);
-
-    // The true map: walls in clumps and scattered, with costlier terrain.
-    const truth = new Uint8Array(cells * cells).map(() => (rand() < 0.08 ? COST_IMPASSABLE : COST_MIN));
-    for (let n = 0; n < 25; n++) {
-      const [cx, cy, r] = [pick(cells), pick(cells), 1 + pick(4)];
-      for (let se = 0; se < cells; se++) {
-        for (let ne = 0; ne < cells; ne++) {
-          if ((ne - cx) ** 2 + (se - cy) ** 2 <= r * r) {
-            truth[ne + se * cells] = rand() < 0.2 ? 3 : COST_IMPASSABLE;
-          }
-        }
+function cellsInCircle(cells: number, centerNe: number, centerSe: number, radius: number): Cell[] {
+  const inside: Cell[] = [];
+  for (let se = Math.max(0, centerSe - radius); se <= Math.min(cells - 1, centerSe + radius); se++) {
+    for (let ne = Math.max(0, centerNe - radius); ne <= Math.min(cells - 1, centerNe + radius); ne++) {
+      if ((ne - centerNe) ** 2 + (se - centerSe) ** 2 <= radius * radius) {
+        inside.push([ne, se]);
       }
     }
+  }
+  return inside;
+}
+
+/** Walls in clumps and scattered, with costlier terrain. */
+function costsWithWallClumps(cells: number, rand: () => number): Uint8Array {
+  const pick = (n: number) => Math.floor(rand() * n);
+  const costs = new Uint8Array(cells * cells).map(() => (rand() < 0.08 ? COST_IMPASSABLE : COST_MIN));
+  for (let n = 0; n < 25; n++) {
+    for (const [ne, se] of cellsInCircle(cells, pick(cells), pick(cells), 1 + pick(4))) {
+      costs[ne + se * cells] = rand() < 0.2 ? 3 : COST_IMPASSABLE;
+    }
+  }
+  return costs;
+}
+
+function expectSamePortalsAndIds(grid: Grid, freshGrid: Grid, label: string): void {
+  expect(portalIdsOf(grid), label).toEqual(portalIdsOf(freshGrid));
+  expect([...grid.getPortalMap().keys()], label).toEqual([...freshGrid.getPortalMap().keys()]);
+  expect(portalGraphOf(grid.getPortalMap()), label).toEqual(portalGraphOf(freshGrid.getPortalMap()));
+  for (const [id, node] of grid.getPortalMap()) {
+    expect(node.portal.getId(), label).toBe(id);
+  }
+}
+
+describe('Grid.renumberPortals', () => {
+  it('matches a fresh build in portals, ids and routes along fog-like reveals', () => {
+    const cells = SECTOR * 5;
+    const rand = makeRandom(3434);
+    const pick = (n: number) => Math.floor(rand() * n);
+    const truth = costsWithWallClumps(cells, rand);
 
     // What the player knows: unexplored cells cost COST_MIN.
     const known = new Uint8Array(cells * cells).fill(COST_MIN);
     const size = { width: cells, height: cells };
     const grid = buildGrid(known.slice(), size, SECTOR, 0);
-    const pf = new Pathfinder();
-    pf.addGrid(grid);
+    const pf = pathfinderWith(grid);
+
+    // a unit stops on a cell and moves on later: costs also go back down
+    const toggleUnit = ([ne, se]: Cell) => {
+      const idx = ne + se * cells;
+      known[idx] = known[idx] === COST_IMPASSABLE ? truth[idx]! : COST_IMPASSABLE;
+      return [{ ne, se, cost: known[idx]! }];
+    };
+    // a sight radius reveals the true costs, across sector borders too
+    const reveal = (revealed: Cell[]) =>
+      revealed.map(([ne, se]) => {
+        known[ne + se * cells] = truth[ne + se * cells]!;
+        return { ne, se, cost: truth[ne + se * cells]! };
+      });
 
     for (let step = 0; step < 120; step++) {
-      const changes: { ne: number; se: number; cost: number }[] = [];
-      if (step % 7 === 6) {
-        // a unit stops on a cell and moves on later: costs also go back down
-        const [ne, se] = [pick(cells), pick(cells)];
-        known[ne + se * cells] = known[ne + se * cells] === COST_IMPASSABLE ? truth[ne + se * cells]! : COST_IMPASSABLE;
-        changes.push({ ne, se, cost: known[ne + se * cells]! });
-      } else {
-        // a sight radius reveals the true costs, across sector borders too
-        const [cx, cy, r] = [pick(cells), pick(cells), 2 + pick(6)];
-        for (let se = Math.max(0, cy - r); se <= Math.min(cells - 1, cy + r); se++) {
-          for (let ne = Math.max(0, cx - r); ne <= Math.min(cells - 1, cx + r); ne++) {
-            if ((ne - cx) ** 2 + (se - cy) ** 2 <= r * r) {
-              known[ne + se * cells] = truth[ne + se * cells]!;
-              changes.push({ ne, se, cost: truth[ne + se * cells]! });
-            }
-          }
-        }
-      }
-      grid.updateCosts(changes);
+      grid.updateCosts(
+        step % 7 === 6
+          ? toggleUnit([pick(cells), pick(cells)])
+          : reveal(cellsInCircle(cells, pick(cells), pick(cells), 2 + pick(6))),
+      );
 
       const freshGrid = buildGrid(known.slice(), size, SECTOR, 0);
-      const fresh = new Pathfinder();
-      fresh.addGrid(freshGrid);
+      const fresh = pathfinderWith(freshGrid);
       const label = `step ${step}`;
       // Without renumbering, only the ids may differ.
       expect(portalLayoutOf(grid), label).toEqual(portalLayoutOf(freshGrid));
 
       grid.renumberPortals();
-      expect(portalIdsOf(grid), label).toEqual(portalIdsOf(freshGrid));
-      expect([...grid.getPortalMap().keys()], label).toEqual([...freshGrid.getPortalMap().keys()]);
-      expect(portalGraphOf(grid.getPortalMap()), label).toEqual(portalGraphOf(freshGrid.getPortalMap()));
-      for (const [id, node] of grid.getPortalMap()) {
-        expect(node.portal.getId(), label).toBe(id);
-      }
+      expectSamePortalsAndIds(grid, freshGrid, label);
 
       for (let k = 0; k < 4; k++) {
         const request = {
@@ -127,13 +143,7 @@ describe('Grid.renumberPortals', () => {
   });
 
   it('numbers portals a full build would not make after all others', () => {
-    const grid = new Grid(0, { width: 2, height: 1 }, SECTOR);
-    for (let x = 0; x < 2; x++) {
-      const field = new CostField(SECTOR);
-      field.setCosts(new Uint8Array(SECTOR * SECTOR).fill(COST_MIN));
-      grid.addSector(new Sector(x, { x, y: 0 }, field));
-    }
-    grid.initPortals();
+    const grid = gridWithoutPortalGraph(SECTOR, 2);
     const stray = new Portal(77, 9, 0, PortalDirection.EAST_WEST, { ne: 0, se: 0 }, { ne: 0, se: 1 });
     grid.getSector(0)!.addPortal(stray);
     const [border] = grid.getSector(1)!.getPortals();
