@@ -5,7 +5,7 @@ import { Portal } from '../src/lib/graph/portal.js';
 import { Sector } from '../src/lib/graph/sector.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { COST_IMPASSABLE } from '../src/shared/constants.js';
-import { buildGrid } from '../src/shared/cost-map/cost-map.js';
+import { buildGrid } from '../src/shared/cost-map.js';
 import { PathResult, PortalDirection } from '../src/shared/types.js';
 import { columnOf, openGridWithWalls, pathfinderWith } from './helpers.js';
 

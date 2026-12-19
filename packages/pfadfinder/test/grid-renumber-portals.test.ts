@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Grid } from '../src/lib/graph/grid.js';
 import { Portal } from '../src/lib/graph/portal.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
-import { buildGrid } from '../src/shared/cost-map/cost-map.js';
+import { buildGrid } from '../src/shared/cost-map.js';
 import { PortalDirection } from '../src/shared/types.js';
 import {
   type Cell,

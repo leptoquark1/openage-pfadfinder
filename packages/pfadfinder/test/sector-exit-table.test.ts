@@ -3,7 +3,7 @@ import { Portal } from '../src/lib/graph/portal.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { PortalNode, portalAStar } from '../src/lib/pathfinding/portal-graph.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
-import { buildGrid } from '../src/shared/cost-map/cost-map.js';
+import { buildGrid } from '../src/shared/cost-map.js';
 import { PathResult, PortalDirection, type PortalId } from '../src/shared/types.js';
 import { gridWithoutPortalGraph, makeRandom } from './helpers.js';
 
