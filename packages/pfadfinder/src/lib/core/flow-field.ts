@@ -13,6 +13,18 @@ import { FlowDir, PortalDirection, type SectorId } from '../../shared/types.js';
 import type { Portal } from '../graph/portal.js';
 import type { IntegrationField } from './integration-field.js';
 
+const DIRS_IN_TIE_ORDER: readonly FlowDir[] = [
+  FlowDir.NORTH,
+  FlowDir.EAST,
+  FlowDir.SOUTH,
+  FlowDir.WEST,
+  FlowDir.NORTH_EAST,
+  FlowDir.SOUTH_EAST,
+  FlowDir.SOUTH_WEST,
+  FlowDir.NORTH_WEST,
+];
+const TIE_RANKS = DIRS_IN_TIE_ORDER.length;
+
 /**
  * Flow field storing per-cell movement direction (4-bit) and flags (4-bit).
  * Built from an integration field — each cell points toward the neighbor
@@ -62,104 +74,56 @@ export class FlowField {
   build(integrationField: IntegrationField): void {
     const integrateCosts = integrationField.getCosts();
     const integrateFlags = integrationField.getFlagsArray();
-    const size = this.size;
 
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const idx = y * size + x;
-
-        if (integrateCosts[idx] === INTEGRATED_COST_UNREACHABLE) {
-          continue;
+    for (let y = 0; y < this.size; y++) {
+      for (let x = 0; x < this.size; x++) {
+        const idx = xyToIndex(x, y, this.size);
+        if (integrateCosts[idx] !== INTEGRATED_COST_UNREACHABLE) {
+          this.buildReachableCell(integrateCosts, integrateFlags[idx]!, x, y);
         }
-
-        // Transfer LOS/TARGET flags from integration field
-        const transferFlags = integrateFlags[idx]! & FLOW_FLAGS_MASK;
-        this.cells[idx] = setFlag(this.cells[idx]!, transferFlags);
-
-        if (hasFlag(this.cells[idx]!, FLOW_TARGET_MASK)) {
-          this.cells[idx] = setFlag(this.cells[idx]!, FLOW_PATHABLE_MASK);
-          continue;
-        }
-
-        // Track which cardinal directions are unreachable
-        // north=0x01, east=0x02, south=0x04, west=0x08
-        let directionsUnreachable = 0x00;
-
-        let direction = this.cells[idx]! & FLOW_DIR_MASK;
-        let smallestCost = INTEGRATED_COST_UNREACHABLE;
-
-        // Cardinal directions
-        if (y > 0) {
-          const cost = integrateCosts[idx - size]!;
-          if (cost === INTEGRATED_COST_UNREACHABLE) {
-            directionsUnreachable |= 0x01;
-          } else if (cost < smallestCost) {
-            smallestCost = cost;
-            direction = FlowDir.NORTH;
-          }
-        }
-        if (x < size - 1) {
-          const cost = integrateCosts[idx + 1]!;
-          if (cost === INTEGRATED_COST_UNREACHABLE) {
-            directionsUnreachable |= 0x02;
-          } else if (cost < smallestCost) {
-            smallestCost = cost;
-            direction = FlowDir.EAST;
-          }
-        }
-        if (y < size - 1) {
-          const cost = integrateCosts[idx + size]!;
-          if (cost === INTEGRATED_COST_UNREACHABLE) {
-            directionsUnreachable |= 0x04;
-          } else if (cost < smallestCost) {
-            smallestCost = cost;
-            direction = FlowDir.SOUTH;
-          }
-        }
-        if (x > 0) {
-          const cost = integrateCosts[idx - 1]!;
-          if (cost === INTEGRATED_COST_UNREACHABLE) {
-            directionsUnreachable |= 0x08;
-          } else if (cost < smallestCost) {
-            smallestCost = cost;
-            direction = FlowDir.WEST;
-          }
-        }
-
-        // Diagonal directions (only if both adjacent cardinals are passable)
-        if (x < size - 1 && y > 0 && !(directionsUnreachable & 0x01) && !(directionsUnreachable & 0x02)) {
-          const cost = integrateCosts[idx - size + 1]!;
-          if (cost < smallestCost) {
-            smallestCost = cost;
-            direction = FlowDir.NORTH_EAST;
-          }
-        }
-        if (x < size - 1 && y < size - 1 && !(directionsUnreachable & 0x02) && !(directionsUnreachable & 0x04)) {
-          const cost = integrateCosts[idx + size + 1]!;
-          if (cost < smallestCost) {
-            smallestCost = cost;
-            direction = FlowDir.SOUTH_EAST;
-          }
-        }
-        if (x > 0 && y < size - 1 && !(directionsUnreachable & 0x04) && !(directionsUnreachable & 0x08)) {
-          const cost = integrateCosts[idx + size - 1]!;
-          if (cost < smallestCost) {
-            smallestCost = cost;
-            direction = FlowDir.SOUTH_WEST;
-          }
-        }
-        if (x > 0 && y > 0 && !(directionsUnreachable & 0x01) && !(directionsUnreachable & 0x08)) {
-          const cost = integrateCosts[idx - size - 1]!;
-          if (cost < smallestCost) {
-            smallestCost = cost;
-            direction = FlowDir.NORTH_WEST;
-          }
-        }
-
-        this.cells[idx] = setFlag(this.cells[idx]!, FLOW_PATHABLE_MASK);
-        this.cells[idx] = (this.cells[idx]! & ~FLOW_DIR_MASK) | direction;
       }
     }
+  }
+
+  private buildReachableCell(integrateCosts: Uint16Array, integrateFlags: number, x: number, y: number): void {
+    const idx = xyToIndex(x, y, this.size);
+    // Transfer LOS/TARGET flags from integration field
+    const cell = setFlag(this.cells[idx]!, (integrateFlags & FLOW_FLAGS_MASK) | FLOW_PATHABLE_MASK);
+    if (hasFlag(cell, FLOW_TARGET_MASK)) {
+      this.cells[idx] = cell;
+      return;
+    }
+    const direction = this.directionToCheapestNeighbor(integrateCosts, x, y) ?? cell & FLOW_DIR_MASK;
+    this.cells[idx] = (cell & ~FLOW_DIR_MASK) | direction;
+  }
+
+  private directionToCheapestNeighbor(integrateCosts: Uint16Array, x: number, y: number): FlowDir | undefined {
+    const size = this.size;
+    const idx = xyToIndex(x, y, size);
+
+    const north = costInsideField(y > 0, integrateCosts, idx - size);
+    const east = costInsideField(x < size - 1, integrateCosts, idx + 1);
+    const south = costInsideField(y < size - 1, integrateCosts, idx + size);
+    const west = costInsideField(x > 0, integrateCosts, idx - 1);
+
+    const northEast = diagonalCostBetween(north, east, integrateCosts, idx - size + 1);
+    const southEast = diagonalCostBetween(south, east, integrateCosts, idx + size + 1);
+    const southWest = diagonalCostBetween(south, west, integrateCosts, idx + size - 1);
+    const northWest = diagonalCostBetween(north, west, integrateCosts, idx - size - 1);
+
+    const cheapestRankedCost = Math.min(
+      north * TIE_RANKS,
+      east * TIE_RANKS + 1,
+      south * TIE_RANKS + 2,
+      west * TIE_RANKS + 3,
+      northEast * TIE_RANKS + 4,
+      southEast * TIE_RANKS + 5,
+      southWest * TIE_RANKS + 6,
+      northWest * TIE_RANKS + 7,
+    );
+    return cheapestRankedCost < INTEGRATED_COST_UNREACHABLE * TIE_RANKS
+      ? DIRS_IN_TIE_ORDER[cheapestRankedCost % TIE_RANKS]
+      : undefined;
   }
 
   /**
@@ -229,4 +193,19 @@ export class FlowField {
       }
     }
   }
+}
+
+function costInsideField(isInsideField: boolean, integrateCosts: Uint16Array, idx: number): number {
+  return isInsideField ? integrateCosts[idx]! : INTEGRATED_COST_UNREACHABLE;
+}
+
+/** Diagonal directions (only if both adjacent cardinals are passable) */
+function diagonalCostBetween(
+  cardinalCost: number,
+  otherCardinalCost: number,
+  integrateCosts: Uint16Array,
+  diagonalIdx: number,
+): number {
+  const cutsCorner = cardinalCost === INTEGRATED_COST_UNREACHABLE || otherCardinalCost === INTEGRATED_COST_UNREACHABLE;
+  return cutsCorner ? INTEGRATED_COST_UNREACHABLE : integrateCosts[diagonalIdx]!;
 }
