@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { portalAStar } from '../src/lib/pathfinding/portal-graph.js';
-import { columnOf, openGridWithWalls } from './helpers.js';
+import { columnOf, openGridWithWalls, searchPortalsBetween } from './helpers.js';
 
 describe('portalAStar partial-path fallback', () => {
   it('returns no portals when sectors are completely disconnected', () => {
@@ -21,14 +20,7 @@ describe('portalAStar partial-path fallback', () => {
     const s0 = grid.getSector(0)!;
     const s2 = grid.getSector(2)!;
     // target position as global tile coords: sector 2 starts at ne=10, local (2,2) → global (12,2)
-    const result = portalAStar(
-      grid,
-      s0.getPortals(),
-      s2.getPortals(),
-      grid.getPortalMap(),
-      { ne: 12, se: 2 },
-      s0.getId(),
-    );
+    const result = searchPortalsBetween(s0, s2, grid, { ne: 12, se: 2 });
 
     // Either found is false (no path through blocked portal)
     expect(result.found).toBe(false);

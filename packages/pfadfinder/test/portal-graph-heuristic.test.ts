@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Grid } from '../src/lib/graph/grid.js';
-import { PortalNode, portalAStar } from '../src/lib/pathfinding/portal-graph.js';
+import { PortalNode } from '../src/lib/pathfinding/portal-graph.js';
 import { PathResult } from '../src/shared/types.js';
-import { columnOf, openGridWithWalls, pathfinderWith } from './helpers.js';
+import { columnOf, openGridWithWalls, pathfinderWith, searchPortalsBetween } from './helpers.js';
 
 /**
  * Regression test for the cross-sector heuristic bug.
@@ -40,14 +40,7 @@ describe('portalAStar cross-sector heuristic', () => {
     const s3 = grid.getSector(3)!;
 
     // Target at sector 3, local (3,3) → GLOBAL (7, 7).
-    const result = portalAStar(
-      grid,
-      s0.getPortals(),
-      s3.getPortals(),
-      grid.getPortalMap(),
-      { ne: 7, se: 7 },
-      s0.getId(),
-    );
+    const result = searchPortalsBetween(s0, s3, grid, { ne: 7, se: 7 });
     expect(result.found).toBe(true);
 
     // Sectors 0→3 in a 2×2 layout require crossing at least 2 portals
@@ -76,14 +69,7 @@ describe('portalAStar cross-sector heuristic', () => {
     const s1 = grid.getSector(1)!;
 
     // Target in sector 1, local (3, 2) → global (8, 2).
-    const result = portalAStar(
-      grid,
-      s0.getPortals(),
-      s1.getPortals(),
-      grid.getPortalMap(),
-      { ne: 8, se: 2 },
-      s0.getId(),
-    );
+    const result = searchPortalsBetween(s0, s1, grid, { ne: 8, se: 2 });
     expect(result.found).toBe(true);
     expect(result.portals.length).toBeGreaterThanOrEqual(1);
 

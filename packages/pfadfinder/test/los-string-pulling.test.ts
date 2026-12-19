@@ -6,11 +6,7 @@ describe('LOS string-pulling waypoint extraction', () => {
   it('single-sector path on open grid produces few waypoints', () => {
     const pf = pathfinderWith(openGridWithWalls(8, 1, 1));
 
-    const path = pf.getPath({
-      gridId: 0,
-      start: { ne: 0, se: 0 },
-      target: { ne: 7, se: 7 },
-    });
+    const path = pf.getPath({ gridId: 0, start: { ne: 0, se: 0 }, target: { ne: 7, se: 7 } });
 
     expect(path.result).toBe(PathResult.FOUND);
     // On an open grid with LOS, string-pulling should produce very few waypoints
