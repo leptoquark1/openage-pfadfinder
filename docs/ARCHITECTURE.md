@@ -946,15 +946,17 @@ flowchart TD
 - Changes to `packages/pfadfinder/src/` or `packages/pfadfinder/package.json` require a changeset, see
   [RELEASING.md](RELEASING.md).
 
-Tests are organized by topic:
+Tests mirror the folders of `src`. Tests that cover behavior across several modules live in `integration`:
 
-| Area             | Tests in `packages/pfadfinder/test/`                                                  |
-| ---------------- | ------------------------------------------------------------------------------------- |
-| Fields           | `cost-field*`, `integration-field`, `integrator-*`, `los-string-pulling`              |
-| Graph            | `grid-*`, `sector-*`, `portal-entry-frames`                                           |
-| Search and routes | `pathfinder`, `multi-sector`, `transit-sectors`, `partial-path`, `portal-graph-heuristic`, `portal-search-state`, `waypoints-walkable` |
-| Cache            | `field-cache*`                                                                        |
-| Utilities        | `binary-heap`, `bresenham`, `cost-map`, `index`                                       |
+| Folder in `packages/pfadfinder/test/` | Tests                                                                                                              |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `lib/core`                            | `cost-field*`, `flow-field`, `integration-field`, `integrator-*`                                                   |
+| `lib/graph`                           | `grid-*`, `sector-*`                                                                                               |
+| `lib/internal`                        | `binary-heap`, `bresenham`                                                                                         |
+| `lib/pathfinding`                     | `field-cache`, `flow-route`, `path-result`, `pathfinder`, `portal-graph-*`, `portal-search-state`                  |
+| `shared`                              | `bit-ops`, `coordinates`, `cost-map`                                                                               |
+| `integration`                         | `field-cache-*`, `los-string-pulling`, `multi-sector`, `partial-path`, `portal-entry-frames`, `waypoints-walkable` |
+| `.`                                   | `index`, shared setup in `helpers.ts`                                                                              |
 
 ## 12. Where does a change belong?
 
