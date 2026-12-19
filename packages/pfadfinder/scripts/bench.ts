@@ -273,6 +273,16 @@ const pick = (costs: Uint8Array, size: number, n: number): Tile[] => {
   return out;
 };
 
+const setCosts = (grid: Grid, tiles: Tile[], cost: number, batched: boolean) => {
+  if (batched) {
+    grid.updateCosts(tiles.map(p => ({ ...p, cost })));
+    return;
+  }
+  for (const p of tiles) {
+    grid.updateCosts([{ ...p, cost }]);
+  }
+};
+
 const run = (grid: Grid, costs: Uint8Array, size: number, n: number, batched: boolean): number => {
   let t = 0;
 
@@ -281,13 +291,7 @@ const run = (grid: Grid, costs: Uint8Array, size: number, n: number, batched: bo
     const t0 = performance.now();
 
     for (const cost of [COST_IMPASSABLE, COST_MIN]) {
-      if (batched) {
-        grid.updateCosts(tiles.map(p => ({ ...p, cost })));
-      } else {
-        for (const p of tiles) {
-          grid.updateCosts([{ ...p, cost }]);
-        }
-      }
+      setCosts(grid, tiles, cost, batched);
     }
 
     t += performance.now() - t0;
@@ -614,16 +618,11 @@ const legend = then
   ? `Time per update pass, ${ROUNDS} rounds · Speedup = Then / Now`
   : `Time per update pass, ${ROUNDS} rounds · Factor = Single / Batched`;
 
-/**
- * Box-drawn terminal matrix: a spanning header per number of changes above
- * the compared values, right-aligned numbers and ratios colored by who wins.
- */
-const prettyMatrix = (): string => {
-  const cells = rows.map(row => columns.map(c => c.cell(row)));
-  const widths = columns.map((c, i) => Math.max(c.header.length, ...cells.map(r => r[i]!.text.length)));
+type ColumnGroup = { label: string; cols: number[] };
 
-  // Consecutive columns of the same group share one spanning header.
-  const groups: { label: string; cols: number[] }[] = [];
+/** Consecutive columns of the same group share one spanning header. */
+const groupColumns = (): ColumnGroup[] => {
+  const groups: ColumnGroup[] = [];
   columns.forEach((c, i) => {
     const prev = groups.at(-1);
     if (!isLabel(c) && prev && columns[prev.cols[0]!]!.changes === c.changes) {
@@ -632,53 +631,98 @@ const prettyMatrix = (): string => {
       groups.push({ label: isLabel(c) ? '' : `${c.changes} changes`, cols: [i] });
     }
   });
-  const span = (cols: number[]) => cols.reduce((sum, i) => sum + widths[i]! + 3, -3);
-  for (const { label, cols } of groups) {
-    const extra = label.length - span(cols);
-    if (extra > 0) {
-      widths[cols.at(-1)!] = widths[cols.at(-1)!]! + extra;
-    }
-  }
-  const groupStart = new Set(groups.map(g => g.cols[0]!));
+  return groups;
+};
 
-  const line = (left: string, join: (i: number) => string, right: string, fill: (i: number) => string = () => '─') =>
-    dim(left + columns.map((_, i) => (i ? join(i) : '') + fill(i).repeat(widths[i]! + 2)).join('') + right);
+const spanWidth = (widths: number[], cols: number[]) => cols.reduce((sum, i) => sum + widths[i]! + 3, -3);
+
+/** Column widths that fit headers, values and the spanning group headers. */
+const matrixWidths = (cells: Cell[][], groups: ColumnGroup[]): number[] => {
+  const widths = columns.map((c, i) => Math.max(c.header.length, ...cells.map(r => r[i]!.text.length)));
+  for (const { label, cols } of groups) {
+    const missing = label.length - spanWidth(widths, cols);
+    widths[cols.at(-1)!]! += Math.max(0, missing);
+  }
+  return widths;
+};
+
+const center = (s: string, w: number) => s.padStart(s.length + Math.floor((w - s.length) / 2)).padEnd(w);
+
+const matrixRow = (widths: number[], values: string[], style: (i: number) => Style): string => {
   const bar = dim('│');
-  const center = (s: string, w: number) => s.padStart(s.length + Math.floor((w - s.length) / 2)).padEnd(w);
   // Pad before styling, ANSI codes would break the width calculation.
   const pad = (s: string, i: number) => (isLabel(columns[i]!) ? s.padEnd(widths[i]!) : s.padStart(widths[i]!));
-  const row = (values: string[], style: (i: number) => Style) =>
-    bar + values.map((v, i) => ` ${style(i)(pad(v, i))} `).join(bar) + bar;
+  return bar + values.map((v, i) => ` ${style(i)(pad(v, i))} `).join(bar) + bar;
+};
 
-  const out = [
-    line('┌', i => (groupStart.has(i) ? '┬' : '─'), '┐'),
-    bar + groups.map(g => ` ${bold(center(g.label, span(g.cols)))} `).join(bar) + bar,
-    line(
-      '│',
-      i => (isLabel(columns[i]!) ? '│' : isLabel(columns[i - 1]!) ? '├' : groupStart.has(i) ? '┼' : '┬'),
-      '┤',
-      i => (isLabel(columns[i]!) ? ' ' : '─'),
-    ),
-    row(
+type Line = { left: string; join: (i: number) => string; right: string; fill?: (i: number) => string };
+
+const matrixLine = (widths: number[], { left, join, right, fill = () => '─' }: Line): string =>
+  dim(left + widths.map((w, i) => (i ? join(i) : '') + fill(i).repeat(w + 2)).join('') + right);
+
+const joinBelowGroupHeader = (i: number, isGroupStart: boolean): string => {
+  if (isLabel(columns[i]!)) {
+    return '│';
+  }
+  if (isLabel(columns[i - 1]!)) {
+    return '├';
+  }
+  return isGroupStart ? '┼' : '┬';
+};
+
+const matrixHead = (widths: number[], groups: ColumnGroup[]): string[] => {
+  const bar = dim('│');
+  const groupStart = new Set(groups.map(g => g.cols[0]!));
+  const groupLabels = groups.map(g => ` ${bold(center(g.label, spanWidth(widths, g.cols)))} `);
+
+  return [
+    matrixLine(widths, { left: '┌', join: i => (groupStart.has(i) ? '┬' : '─'), right: '┐' }),
+    bar + groupLabels.join(bar) + bar,
+    matrixLine(widths, {
+      left: '│',
+      join: i => joinBelowGroupHeader(i, groupStart.has(i)),
+      right: '┤',
+      fill: i => (isLabel(columns[i]!) ? ' ' : '─'),
+    }),
+    matrixRow(
+      widths,
       columns.map(c => c.header),
       () => bold,
     ),
-    line('├', () => '┼', '┤'),
+    matrixLine(widths, { left: '├', join: () => '┼', right: '┤' }),
   ];
+};
 
-  rows.forEach((_, i) => {
-    if (then && i > 0 && firstOfMap(i)) {
-      out.push(line('├', () => '┼', '┤'));
-    }
-    const values = cells[i]!.map(c => c.text);
-    out.push(row(then && !firstOfMap(i) ? ['', ...values.slice(1)] : values, c => cells[i]![c]!.style));
-  });
+/** When comparing, each map is a block of rows that names the map only once. */
+const matrixBodyRow = (widths: number[], cells: Cell[], i: number): string[] => {
+  const values = cells.map(c => c.text);
+  const style = (c: number) => cells[c]!.style;
+  if (!then) {
+    return [matrixRow(widths, values, style)];
+  }
+  if (!firstOfMap(i)) {
+    return [matrixRow(widths, ['', ...values.slice(1)], style)];
+  }
+  const separator = i > 0 ? [matrixLine(widths, { left: '├', join: () => '┼', right: '┤' })] : [];
+  return [...separator, matrixRow(widths, values, style)];
+};
 
-  out.push(line('└', () => '┴', '┘'));
-  out.push(bold(colorRatio(MEDIAN)(summary)));
-  out.push(dim(legend));
+/**
+ * Box-drawn terminal matrix: a spanning header per number of changes above
+ * the compared values, right-aligned numbers and ratios colored by who wins.
+ */
+const prettyMatrix = (): string => {
+  const cells = rows.map(row => columns.map(c => c.cell(row)));
+  const groups = groupColumns();
+  const widths = matrixWidths(cells, groups);
 
-  return out.join('\n');
+  return [
+    ...matrixHead(widths, groups),
+    ...cells.flatMap((rowCells, i) => matrixBodyRow(widths, rowCells, i)),
+    matrixLine(widths, { left: '└', join: () => '┴', right: '┘' }),
+    bold(colorRatio(MEDIAN)(summary)),
+    dim(legend),
+  ].join('\n');
 };
 
 const us = (v: number): Cell => ({
