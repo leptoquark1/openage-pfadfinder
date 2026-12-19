@@ -2,6 +2,7 @@ import type { CrowdContext, NeighborList } from '../context.js';
 import { nonNegative, positive } from '../options.js';
 import { nativeMath } from '../strict-math.js';
 import type { Vec2 } from '../vec2.js';
+import { timeToCollision } from './ttc.js';
 import type { SteeringForce } from './types.js';
 
 export interface PowerLawOptions {
@@ -108,24 +109,14 @@ export class PowerLawAvoidance implements SteeringForce {
     r: number,
     exp: (x: number) => number = nativeMath.exp,
   ): Vec2 | null {
-    const c = x * x + y * y - r * r;
-    if (c < 0) {
+    const distanceSq = x * x + y * y;
+    const tau = timeToCollision(x, y, vx, vy, r);
+    if (distanceSq < r * r || tau > this.horizon) {
       return null;
     }
     const a = vx * vx + vy * vy;
     const b = x * vx + y * vy;
-    if (a < 1e-12 || b >= 0) {
-      return null;
-    }
-    const d = b * b - a * c;
-    if (d <= 0) {
-      return null;
-    }
-    const sd = Math.sqrt(d);
-    const tau = (-b - sd) / a;
-    if (tau > this.horizon) {
-      return null;
-    }
+    const sd = Math.sqrt(b * b - a * (distanceSq - r * r));
     const t = Math.max(tau, this.tauMin);
     const mag = ((this.k * exp(-t / this.tau0)) / (a * t * t)) * (2 / t + 1 / this.tau0);
     this.scratch.x = -mag * (vx - (a * x - b * vx) / sd);
