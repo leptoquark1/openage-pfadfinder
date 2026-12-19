@@ -8,12 +8,13 @@ import { ChapterMenu, StepDock } from './navigation.js';
 import { ApiCall, InspectorTip, Legend, OpenSet, StepStory, TryIt } from './panels.js';
 import { Player } from './player.js';
 import { COLS, ROWS, SCENARIOS, type Scenario } from './scenarios.js';
+import { useGuideShortcuts, useMeasured } from './hooks.js';
 import { buildTimeline } from './story/timeline.js';
 import type { ChapterId } from './story/chapters.js';
 import { inspectCell } from './story/inspect.js';
 import { type ReaderPlace, readerPlace, stepForPlace } from './story/place.js';
-import type { Timeline, Tool } from './story/types.js';
-import { INTRO_SLIDES, tourSceneStep, tourStopsFor } from './tour.js';
+import type { GuideStep, Timeline, Tool } from './story/types.js';
+import { tourPosition, tourSceneStep, tourStopsFor } from './tour.js';
 
 const NO_TOOLS: readonly Tool[] = [];
 
@@ -30,13 +31,37 @@ function chapterStep(timeline: Timeline, index: number, direction: 1 | -1): numb
   return index > first ? first : (timeline.chapters[at - 1]?.first ?? 0);
 }
 
+interface ChosenTool {
+  readonly tool: Tool;
+  readonly chapter: ChapterId;
+}
+
+/** A chosen tool stays active within its chapter, as long as the step offers it. */
+const activeTool = (chosen: ChosenTool | null, chapter: ChapterId, offered: readonly Tool[]): Tool =>
+  chosen?.chapter === chapter && offered.includes(chosen.tool) ? chosen.tool : 'inspect';
+
+const heightOf = (element: HTMLElement) => element.offsetHeight;
+
+/** Measured, not read from the window: mobile toolbars make the two heights differ. */
+const innerSizeOf = (element: HTMLElement) => ({ width: element.clientWidth, height: element.clientHeight });
+
+interface CellInspectorProps {
+  timeline: Timeline;
+  step: GuideStep;
+  hover: HoverPoint;
+  view: { width: number; height: number };
+}
+
+function CellInspector({ timeline, step, hover, view }: CellInspectorProps) {
+  const info = inspectCell(timeline.model, step.scene, hover.cell);
+  return info && <InspectorTip info={info} x={hover.x} y={hover.y} view={view} />;
+}
+
 export function GuideApp() {
   const player = useMemo(() => new Player(), []);
   const [scenario, setScenario] = useState<Scenario>(SCENARIOS[0]!);
-  const [chosen, setChosen] = useState<{ tool: Tool; chapter: ChapterId } | null>(null);
+  const [chosen, setChosen] = useState<ChosenTool | null>(null);
   const [hover, setHover] = useState<HoverPoint | null>(null);
-  const [viewport, setViewport] = useState({ width: window.innerWidth, height: window.innerHeight });
-  const [cardHeight, setCardHeight] = useState(0);
   const [settled, setSettled] = useState(false);
   // While the tour runs, `resume` is the step to return to afterwards.
   const [tour, setTour] = useState<{ at: number; resume: number } | null>(() =>
@@ -54,6 +79,8 @@ export function GuideApp() {
   const displaced = useRef<{ place: ReaderPlace; landed: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
+  const cardHeight = useMeasured(cardRef, heightOf, 0);
+  const viewport = useMeasured(rootRef, innerSizeOf, { width: window.innerWidth, height: window.innerHeight });
   const tourRef = useRef(tour);
   tourRef.current = tour;
   const userTimelineRef = useRef(userTimeline);
@@ -77,25 +104,6 @@ export function GuideApp() {
     }
     loaded.current = { player, timeline: userTimeline };
   }, [player, userTimeline, tourTimeline]);
-
-  useLayoutEffect(() => {
-    const card = cardRef.current!;
-    const measure = () => setCardHeight(card.offsetHeight);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(card);
-    return () => observer.disconnect();
-  }, []);
-
-  // Measured, not read from the window: mobile toolbars make the two heights differ.
-  useLayoutEffect(() => {
-    const root = rootRef.current!;
-    const measure = () => setViewport({ width: root.clientWidth, height: root.clientHeight });
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(root);
-    return () => observer.disconnect();
-  }, []);
 
   useEffect(() => {
     // The card only glides between steps, not into its first position.
@@ -133,53 +141,18 @@ export function GuideApp() {
   const index = Math.min(player.index, timeline.steps.length - 1);
   const step = timeline.steps[index]!;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || tourRef.current) {
-        return;
-      }
-      switch (e.key) {
-        case ' ':
-          // A focused button handles Space itself.
-          if (e.target instanceof Element && e.target.closest('button')) {
-            return;
-          }
-          player.stepForward();
-          break;
-        case 'ArrowRight':
-          e.shiftKey ? seekChapter(1) : player.stepForward();
-          break;
-        case 'ArrowLeft':
-          e.shiftKey ? seekChapter(-1) : player.stepBack();
-          break;
-        case 'Home':
-          player.seek(0);
-          break;
-        case 'End':
-          player.seek(player.last);
-          break;
-        default:
-          return;
-      }
-      e.preventDefault();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [player, seekChapter]);
+  useGuideShortcuts(player, seekChapter, tourRef);
 
   const { interaction } = step;
   const tools = interaction?.tools ?? NO_TOOLS;
-  const tool = chosen?.chapter === step.chapter && tools.includes(chosen.tool) ? chosen.tool : 'inspect';
+  const tool = activeTool(chosen, step.chapter, tools);
   const chooseTool = (next: Tool) => setChosen({ tool: next === tool ? 'inspect' : next, chapter: step.chapter });
 
   const layout = layoutGuide(viewport.width, viewport.height, step.side, step.focus, step.scene.camera, cardHeight);
-  const inspected = interaction?.inspect && tool === 'inspect' && !tour ? hover : null;
-  const info = inspected ? inspectCell(timeline.model, step.scene, inspected.cell) : null;
+  const inspects = interaction?.inspect === true && tool === 'inspect' && !tour;
 
   const tourStops = tourStopsFor(viewport.width);
-  const tourAt = tour ? Math.min(tour.at, INTRO_SLIDES.length + tourStops.length - 1) : 0;
-  const inIntro = tour !== null && tourAt < INTRO_SLIDES.length;
-  const tourStop = tour && !inIntro ? tourStops[tourAt - INTRO_SLIDES.length] : undefined;
+  const { at: tourAt, slide, stop: tourStop } = tourPosition(tour, tourStops);
   const mapView = makeView(viewport.width, viewport.height, step.scene.camera, layout.insets);
 
   return (
@@ -194,10 +167,10 @@ export function GuideApp() {
         tool={tool}
         tools={tools}
         interactive={interaction !== null && !tour}
-        insets={inIntro ? introInsets(viewport.width, viewport.height) : layout.insets}
-        reveal={inIntro ? (INTRO_SLIDES[tourAt]!.reveal ?? null) : null}
-        plainMap={inIntro && INTRO_SLIDES[tourAt]!.plainMap === true}
-        slide={inIntro ? tourAt : null}
+        insets={slide ? introInsets(viewport.width, viewport.height) : layout.insets}
+        reveal={slide?.reveal ?? null}
+        plainMap={slide?.plainMap === true}
+        slide={slide && tourAt}
         onEdit={handleEdit}
         onHover={setHover}
       />
@@ -214,7 +187,7 @@ export function GuideApp() {
       <div
         data-guide-interface
         className={`transition-opacity duration-500 motion-reduce:transition-none ${
-          inIntro ? 'invisible opacity-0' : 'opacity-100 delay-200'
+          slide ? 'invisible opacity-0' : 'opacity-100 delay-200'
         }`}
       >
         <a
@@ -264,7 +237,7 @@ export function GuideApp() {
         />
       </div>
 
-      {info && inspected && <InspectorTip info={info} x={inspected.x} y={inspected.y} view={viewport} />}
+      {inspects && hover && <CellInspector timeline={timeline} step={step} hover={hover} view={viewport} />}
 
       {tour && <GuideTour timeline={timeline} stops={tourStops} at={tourAt} onMove={moveTour} onDone={endTour} />}
     </div>
