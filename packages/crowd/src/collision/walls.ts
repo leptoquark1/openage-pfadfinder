@@ -32,17 +32,26 @@ export function moveWithWalls(
     const y = pos.y;
     pos.x += sx;
     pos.y += sy;
-    if (nav.isBlocked(Math.floor(pos.x), Math.floor(pos.y)) && !nav.isBlocked(Math.floor(x), Math.floor(y))) {
-      pos.y = y;
-      if (nav.isBlocked(Math.floor(pos.x), Math.floor(pos.y))) {
-        pos.x = x;
-        pos.y = y + sy;
-        if (nav.isBlocked(Math.floor(pos.x), Math.floor(pos.y))) {
-          pos.y = y;
-        }
-      }
+    if (isInWall(nav, pos.x, pos.y) && !isInWall(nav, x, y)) {
+      undoAxesIntoWall(nav, pos, x, y, sy);
     }
     resolveWalls(nav, pos, vel, radius);
+  }
+}
+
+function isInWall(nav: NavigationView, x: number, y: number): boolean {
+  return nav.isBlocked(Math.floor(x), Math.floor(y));
+}
+
+function undoAxesIntoWall(nav: NavigationView, pos: Vec2, x: number, y: number, sy: number): void {
+  pos.y = y;
+  if (!isInWall(nav, pos.x, pos.y)) {
+    return;
+  }
+  pos.x = x;
+  pos.y = y + sy;
+  if (isInWall(nav, pos.x, pos.y)) {
+    pos.y = y;
   }
 }
 
@@ -54,11 +63,10 @@ export function moveWithWalls(
  */
 export function resolveWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, radius: number): boolean {
   let touched = false;
-  if (nav.isBlocked(Math.floor(pos.x), Math.floor(pos.y))) {
+  if (isInWall(nav, pos.x, pos.y)) {
     pushOut(nav, pos);
     touched = true;
   }
-  const r2 = radius * radius;
   for (let pass = 0; pass < PASSES; pass++) {
     let hit = false;
     const ne0 = Math.floor(pos.x - radius);
@@ -67,47 +75,9 @@ export function resolveWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, r
     const se1 = Math.floor(pos.y + radius);
     for (let se = se0; se <= se1; se++) {
       for (let ne = ne0; ne <= ne1; ne++) {
-        if (!nav.isBlocked(ne, se)) {
-          continue;
+        if (nav.isBlocked(ne, se) && pushOffCell(nav, pos, vel, radius, ne, se)) {
+          hit = true;
         }
-        const cx = pos.x < ne ? ne : Math.min(pos.x, ne + 1);
-        const cy = pos.y < se ? se : Math.min(pos.y, se + 1);
-        const ox = pos.x - cx;
-        const oy = pos.y - cy;
-        const d2 = ox * ox + oy * oy;
-        if (d2 >= r2) {
-          continue;
-        }
-        let nx: number;
-        let ny: number;
-        let d: number;
-        if (d2 > 0) {
-          d = Math.sqrt(d2);
-          nx = ox / d;
-          ny = oy / d;
-        } else {
-          nx = pos.x >= ne + 1 ? 1 : pos.x <= ne ? -1 : 0;
-          ny = pos.y >= se + 1 ? 1 : pos.y <= se ? -1 : 0;
-          const len = Math.sqrt(nx * nx + ny * ny);
-          if (len === 0) {
-            pushOut(nav, pos);
-            hit = true;
-            continue;
-          }
-          nx /= len;
-          ny /= len;
-          d = 0;
-        }
-        pos.x += nx * (radius - d);
-        pos.y += ny * (radius - d);
-        if (vel) {
-          const vn = vel.x * nx + vel.y * ny;
-          if (vn < 0) {
-            vel.x -= vn * nx;
-            vel.y -= vn * ny;
-          }
-        }
-        hit = true;
       }
     }
     if (!hit) {
@@ -116,6 +86,53 @@ export function resolveWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, r
     touched = true;
   }
   return touched;
+}
+
+function pushOffCell(
+  nav: NavigationView,
+  pos: Vec2,
+  vel: Vec2 | null,
+  radius: number,
+  ne: number,
+  se: number,
+): boolean {
+  const ox = pos.x - clamp(pos.x, ne, ne + 1);
+  const oy = pos.y - clamp(pos.y, se, se + 1);
+  const d2 = ox * ox + oy * oy;
+  if (d2 >= radius * radius) {
+    return false;
+  }
+  if (d2 > 0) {
+    const d = Math.sqrt(d2);
+    pushAlong(pos, vel, ox / d, oy / d, radius - d);
+    return true;
+  }
+  const nx = borderNormal(pos.x, ne);
+  const ny = borderNormal(pos.y, se);
+  const len = Math.sqrt(nx * nx + ny * ny);
+  if (len === 0) {
+    pushOut(nav, pos);
+  } else {
+    pushAlong(pos, vel, nx / len, ny / len, radius);
+  }
+  return true;
+}
+
+function borderNormal(v: number, lo: number): number {
+  return v >= lo + 1 ? 1 : v <= lo ? -1 : 0;
+}
+
+function pushAlong(pos: Vec2, vel: Vec2 | null, nx: number, ny: number, distance: number): void {
+  pos.x += nx * distance;
+  pos.y += ny * distance;
+  if (!vel) {
+    return;
+  }
+  const vn = vel.x * nx + vel.y * ny;
+  if (vn < 0) {
+    vel.x -= vn * nx;
+    vel.y -= vn * ny;
+  }
 }
 
 /**
@@ -145,9 +162,7 @@ export function pushOut(nav: NavigationView, pos: Vec2): boolean {
       break;
     }
     if (!nav.isBlocked(ne, se)) {
-      const dx = pos.x - clamp(pos.x, ne, ne + 1);
-      const dy = pos.y - clamp(pos.y, se, se + 1);
-      const d2 = dx * dx + dy * dy;
+      const d2 = distanceSqToCell(pos, ne, se);
       if (d2 < bestD2) {
         bestD2 = d2;
         bestNe = ne;
@@ -158,18 +173,7 @@ export function pushOut(nav: NavigationView, pos: Vec2): boolean {
       }
       continue;
     }
-    for (const [dNe, dSe] of NEIGHBORS) {
-      const n = ne + dNe;
-      const s = se + dSe;
-      if (n < 0 || s < 0 || n >= nav.width || s >= nav.height) {
-        continue;
-      }
-      const key = n + s * nav.width;
-      if (!seen.has(key)) {
-        seen.add(key);
-        queue.push(n, s, depth + 1);
-      }
-    }
+    enqueueNeighbors(nav, queue, seen, ne, se, depth + 1);
   }
   if (bestD2 === Infinity) {
     return false;
@@ -177,6 +181,31 @@ export function pushOut(nav: NavigationView, pos: Vec2): boolean {
   pos.x = clamp(pos.x, bestNe + PUSH_OUT_INSET, bestNe + 1 - PUSH_OUT_INSET);
   pos.y = clamp(pos.y, bestSe + PUSH_OUT_INSET, bestSe + 1 - PUSH_OUT_INSET);
   return true;
+}
+
+function distanceSqToCell(pos: Readonly<Vec2>, ne: number, se: number): number {
+  const dx = pos.x - clamp(pos.x, ne, ne + 1);
+  const dy = pos.y - clamp(pos.y, se, se + 1);
+  return dx * dx + dy * dy;
+}
+
+function enqueueNeighbors(
+  nav: NavigationView,
+  queue: number[],
+  seen: Set<number>,
+  ne: number,
+  se: number,
+  depth: number,
+): void {
+  for (const [dNe, dSe] of NEIGHBORS) {
+    const n = ne + dNe;
+    const s = se + dSe;
+    const key = n + s * nav.width;
+    if (n >= 0 && s >= 0 && n < nav.width && s < nav.height && !seen.has(key)) {
+      seen.add(key);
+      queue.push(n, s, depth);
+    }
+  }
 }
 
 export function isSweepClear(
