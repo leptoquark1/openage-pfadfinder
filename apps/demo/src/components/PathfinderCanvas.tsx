@@ -38,6 +38,7 @@ import { FooterBar } from './FooterBar.js';
 import { PaintPanel } from './PaintPanel.js';
 import { type Scene, SceneSwitch } from './SceneSwitch.js';
 import { ShareButton } from './ShareButton.js';
+import { type CanvasPoint, glidePreview, type HintPreference, placeHint } from './canvasPointer.js';
 import { drawCanvasTitle } from './canvasTitle.js';
 import { ViewPanel } from './ViewPanel.js';
 
@@ -88,15 +89,11 @@ const PREVIEW_BAD_FILL = 'rgba(229, 72, 77, 0.18)';
 /** Opacity of the terrain fill, low enough to keep the flow strokes readable. */
 const TERRAIN_ALPHA = 0.32;
 
-const PREVIEW_GLIDE_MS = 35;
-
 const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="25" height="25"><path d="M12.5 2v8M12.5 15v8M2 12.5h8M15 12.5h8" stroke="#fff" stroke-opacity="0.5"/></svg>',
 )}") 12 12, crosshair`;
 
 const HINT_REST_MS = 1500;
-const HINT_GAP = 20;
-const HINT_TAIL_INSET = 15;
 
 const PLACEMENT_HINTS: Record<Exclude<Mode, TerrainId>, readonly [verb: string, thing: string, erased: string]> = {
   target: ['Set', 'target', ''],
@@ -197,13 +194,12 @@ export function PathfinderCanvas({
     let painting = false;
     let erasing = false;
     // Last pointer position in canvas pixels; null while the pointer is off-canvas.
-    let cursor: { x: number; y: number } | null = null;
+    let cursor: CanvasPoint | null = null;
     let lastPointerActivity = 0;
     let shownHint: string | null = null;
-    let hintPrefersAbove = false;
-    let hintPrefersLeft = false;
+    let hintPreference: HintPreference = { above: false, left: false };
 
-    const toCanvasPos = (e: PointerEvent): { x: number; y: number } => {
+    const toCanvasPos = (e: PointerEvent): CanvasPoint => {
       const rect = canvas.getBoundingClientRect();
       return { x: e.clientX - rect.left, y: e.clientY - rect.top };
     };
@@ -330,10 +326,64 @@ export function PathfinderCanvas({
     let raf = 0;
     let lastFrame = performance.now();
     let lastStats: WorldStats | null = null;
-    let glide: { x: number; y: number } | null = null;
+    let glide: CanvasPoint | null = null;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
     const perf = world.getPerf();
+
+    const updatePreviewOffset = (dt: number): CanvasPoint => {
+      if (!cursor) {
+        glide = null;
+        return { x: 0, y: 0 };
+      }
+      const cell = {
+        x: Math.floor(cursor.x / CELL_SIZE) * CELL_SIZE,
+        y: Math.floor(cursor.y / CELL_SIZE) * CELL_SIZE,
+      };
+      glide = glidePreview(glide, cell, dt, reducedMotion.matches);
+      return { x: glide.x - cell.x, y: glide.y - cell.y };
+    };
+
+    const hintFor = (preview: Preview | null, now: number): string | null => {
+      const resting = !painting && !erasing && now - lastPointerActivity > HINT_REST_MS;
+      return resting && preview ? previewHint(preview, world instanceof CrowdScene) : null;
+    };
+
+    const showHint = (nextHint: string | null, preview: Preview | null) => {
+      if (!shownHint) {
+        hintPreference = { above: Math.random() < 0.5, left: Math.random() < 0.5 };
+      }
+      shownHint = nextHint;
+      hintText.textContent = nextHint;
+      hint.style.opacity = nextHint ? '1' : '0';
+      if (nextHint) {
+        hint.dataset.click = preview?.eraseCandidate ? 'right' : 'left';
+      } else {
+        delete hint.dataset.click;
+      }
+    };
+
+    const updateHint = (preview: Preview | null, now: number) => {
+      const nextHint = hintFor(preview, now);
+      if (nextHint !== shownHint) {
+        showHint(nextHint, preview);
+      }
+      if (nextHint && cursor) {
+        const hintSize = { width: hint.offsetWidth, height: hint.offsetHeight };
+        const { vertical, horizontal, transform } = placeHint(cursor, hintSize, { width, height }, hintPreference);
+        hint.dataset.vertical = vertical;
+        hint.dataset.horizontal = horizontal;
+        hint.style.transform = transform;
+      }
+    };
+
+    const reportStats = () => {
+      const stats = world.getStats();
+      if (!lastStats || !isSameStats(stats, lastStats)) {
+        lastStats = stats;
+        onStatsRef.current(stats);
+      }
+    };
 
     const frame = (now: number) => {
       const dt = now - lastFrame;
@@ -345,14 +395,7 @@ export function PathfinderCanvas({
       perf.end('Sim');
 
       const preview = cursor && modeRef.current ? evaluatePreview(world, modeRef.current, cursor.x, cursor.y) : null;
-      const cell = cursor && {
-        x: Math.floor(cursor.x / CELL_SIZE) * CELL_SIZE,
-        y: Math.floor(cursor.y / CELL_SIZE) * CELL_SIZE,
-      };
-      const follow = reducedMotion.matches ? 1 : 1 - Math.exp(-dt / PREVIEW_GLIDE_MS);
-      glide =
-        cell && (glide ? { x: glide.x + (cell.x - glide.x) * follow, y: glide.y + (cell.y - glide.y) * follow } : cell);
-      const previewOffset = cell && glide ? { x: glide.x - cell.x, y: glide.y - cell.y } : { x: 0, y: 0 };
+      const previewOffset = updatePreviewOffset(dt);
 
       perf.begin('Draw');
       draw(
@@ -368,54 +411,9 @@ export function PathfinderCanvas({
       );
       perf.end('Draw');
 
-      // Pointer over an object right-click removes, not-allowed when placing is impossible.
-      canvas.style.cursor = preview?.eraseCandidate
-        ? 'pointer'
-        : preview && !preview.valid
-          ? 'not-allowed'
-          : CROSSHAIR_CURSOR;
-
-      const resting = cursor && !painting && !erasing && now - lastPointerActivity > HINT_REST_MS;
-      const nextHint = resting && preview ? previewHint(preview, world instanceof CrowdScene) : null;
-      if (nextHint !== shownHint) {
-        if (!shownHint) {
-          hintPrefersAbove = Math.random() < 0.5;
-          hintPrefersLeft = Math.random() < 0.5;
-        }
-        shownHint = nextHint;
-        hintText.textContent = nextHint;
-        hint.style.opacity = nextHint ? '1' : '0';
-        if (nextHint) {
-          hint.dataset.click = preview?.eraseCandidate ? 'right' : 'left';
-        } else {
-          delete hint.dataset.click;
-        }
-      }
-      if (nextHint && cursor) {
-        const fitsAbove = cursor.y - HINT_GAP - hint.offsetHeight > 0;
-        const fitsBelow = cursor.y + HINT_GAP + hint.offsetHeight < height;
-        const fitsLeft = cursor.x + HINT_TAIL_INSET - hint.offsetWidth > 0;
-        const fitsRight = cursor.x - HINT_TAIL_INSET + hint.offsetWidth < width;
-        const above = hintPrefersAbove ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove;
-        const left = hintPrefersLeft ? fitsLeft || !fitsRight : !fitsRight && fitsLeft;
-        hint.dataset.vertical = above ? 'above' : 'below';
-        hint.dataset.horizontal = left ? 'left' : 'right';
-        const x = left ? `calc(${cursor.x + HINT_TAIL_INSET}px - 100%)` : `${cursor.x - HINT_TAIL_INSET}px`;
-        const y = above ? `calc(${cursor.y - HINT_GAP}px - 100%)` : `${cursor.y + HINT_GAP}px`;
-        hint.style.transform = `translate(${x}, ${y})`;
-      }
-
-      const stats = world.getStats();
-      if (
-        !lastStats ||
-        stats.mobs !== lastStats.mobs ||
-        stats.obstacles !== lastStats.obstacles ||
-        stats.blocked !== lastStats.blocked ||
-        stats.hasTarget !== lastStats.hasTarget
-      ) {
-        lastStats = stats;
-        onStatsRef.current(stats);
-      }
+      canvas.style.cursor = cursorStyle(preview);
+      updateHint(preview, now);
+      reportStats();
 
       raf = requestAnimationFrame(frame);
     };
@@ -531,6 +529,18 @@ function previewHint({ mode, valid, eraseCandidate, patrolAnchor }: Preview, cro
   return `${verb} ${thing}`;
 }
 
+/** Pointer over an object right-click removes, not-allowed when placing is impossible. */
+function cursorStyle(preview: Preview | null): string {
+  if (preview?.eraseCandidate) {
+    return 'pointer';
+  }
+  return preview && !preview.valid ? 'not-allowed' : CROSSHAIR_CURSOR;
+}
+
+function isSameStats(a: WorldStats, b: WorldStats): boolean {
+  return a.mobs === b.mobs && a.obstacles === b.obstacles && a.blocked === b.blocked && a.hasTarget === b.hasTarget;
+}
+
 function evaluatePreview(world: World, mode: Mode, x: number, y: number): Preview | null {
   let valid = false;
   let eraseCandidate: Preview['eraseCandidate'] = null;
@@ -577,7 +587,7 @@ function draw(
   showTraces: boolean,
   showAnchors: boolean,
   preview: Preview | null,
-  previewOffset: { x: number; y: number },
+  previewOffset: CanvasPoint,
 ): void {
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = COLORS.bg;
