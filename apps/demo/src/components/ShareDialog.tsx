@@ -1,5 +1,7 @@
 import { Share2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { copyToClipboard } from '../clipboard.js';
+import { errorMessage } from '../errorMessage.js';
 import { CrowdScene } from '../world/scene.js';
 import { encodeShareHash, parseShareInput, type SharedScene } from '../world/share.js';
 import type { World } from '../world/world.js';
@@ -14,6 +16,49 @@ interface ShareDialogProps {
 
 const buttonClass =
   'rounded-md border border-border-strong bg-bg px-3 py-1.5 text-fg transition-colors hover:border-mob disabled:pointer-events-none disabled:opacity-40';
+
+interface ShareSectionProps {
+  world: World;
+  loadOpen: boolean;
+  loadSectionId: string;
+  onToggleLoad: () => void;
+  onCopyLink: () => void;
+  onCopyJson: () => void;
+}
+
+function describeScene(world: World): string {
+  if (world instanceof CrowdScene) {
+    return 'The Crowds scene: crowd settings, groups, walls, terrain and moving obstacles.';
+  }
+  const crowdBehavior = world.hasCrowdHandling() ? ' with crowd behavior' : '';
+  return `The Sandbox${crowdBehavior}: walls, terrain, moving obstacles, the target and the mobs.`;
+}
+
+function ShareSection({ world, loadOpen, loadSectionId, onToggleLoad, onCopyLink, onCopyJson }: ShareSectionProps) {
+  return (
+    <>
+      <p className="leading-relaxed">{describeScene(world)} A smaller screen clips what lies outside.</p>
+      <div className="flex gap-2">
+        <button type="button" className={buttonClass} onClick={onCopyLink}>
+          Copy link
+        </button>
+        <button type="button" className={buttonClass} onClick={onCopyJson}>
+          Copy JSON
+        </button>
+      </div>
+      <button
+        type="button"
+        aria-expanded={loadOpen}
+        aria-controls={loadSectionId}
+        onClick={onToggleLoad}
+        className="flex justify-between border-t border-border pt-2.5 text-left hover:text-fg"
+      >
+        Load a link or JSON
+        <span>{loadOpen ? '−' : '+'}</span>
+      </button>
+    </>
+  );
+}
 
 export function ShareDialog({ open, world, initialError, onImport, onClose }: ShareDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -42,35 +87,17 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
     }
   }, [open, initialError, world]);
 
-  const copy = (text: Promise<string>, done: string) => {
-    let encodingError: string | null = null;
-    const succeed = () => {
-      setError(null);
-      setMessage(done);
-    };
-    const fail = () => {
-      setMessage(null);
-      setError(encodingError ?? 'The browser denied access to the clipboard.');
-    };
-    text.catch((cause: unknown) => {
-      encodingError = cause instanceof Error ? cause.message : String(cause);
-    });
-    try {
-      if (typeof ClipboardItem === 'undefined') {
-        text.then(value => navigator.clipboard.writeText(value)).then(succeed, fail);
-        return;
-      }
-      // Safari only honors a clipboard write started inside the user
-      // gesture; a ClipboardItem carrying the pending promise keeps the
-      // gesture alive while the text is still being encoded.
-      const item = new ClipboardItem({
-        'text/plain': text.then(value => new Blob([value], { type: 'text/plain' })),
-      });
-      navigator.clipboard.write([item]).then(succeed, fail);
-    } catch {
-      fail();
-    }
-  };
+  const copy = (text: Promise<string>, done: string) =>
+    copyToClipboard(text).then(
+      () => {
+        setError(null);
+        setMessage(done);
+      },
+      (cause: unknown) => {
+        setMessage(null);
+        setError(errorMessage(cause));
+      },
+    );
 
   const copyLink = () => {
     const { origin, pathname, search } = window.location;
@@ -88,7 +115,7 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
       onClose();
     } catch (cause) {
       setMessage(null);
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorMessage(cause));
     }
   };
 
@@ -113,32 +140,14 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
           <span>{customized ? 'Share scene' : 'Load scene'}</span>
         </div>
         {customized ? (
-          <>
-            <p className="leading-relaxed">
-              {world instanceof CrowdScene
-                ? 'The Crowds scene: crowd settings, groups, walls, terrain and moving obstacles.'
-                : `The Sandbox${world.hasCrowdHandling() ? ' with crowd behavior' : ''}: walls, terrain, moving obstacles, the target and the mobs.`}{' '}
-              A smaller screen clips what lies outside.
-            </p>
-            <div className="flex gap-2">
-              <button type="button" className={buttonClass} onClick={copyLink}>
-                Copy link
-              </button>
-              <button type="button" className={buttonClass} onClick={copyJson}>
-                Copy JSON
-              </button>
-            </div>
-            <button
-              type="button"
-              aria-expanded={loadOpen}
-              aria-controls={loadSectionId}
-              onClick={() => setLoadOpen(shown => !shown)}
-              className="flex justify-between border-t border-border pt-2.5 text-left hover:text-fg"
-            >
-              Load a link or JSON
-              <span>{loadOpen ? '−' : '+'}</span>
-            </button>
-          </>
+          <ShareSection
+            world={world}
+            loadOpen={loadOpen}
+            loadSectionId={loadSectionId}
+            onToggleLoad={() => setLoadOpen(shown => !shown)}
+            onCopyLink={copyLink}
+            onCopyJson={copyJson}
+          />
         ) : (
           <p className="leading-relaxed">Paste a shared link or JSON to load its scene.</p>
         )}
