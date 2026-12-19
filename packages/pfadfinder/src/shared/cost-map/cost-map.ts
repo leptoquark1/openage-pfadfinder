@@ -52,10 +52,10 @@ export function buildGrid(costs: Uint8Array, size: Size2s, sectorSize: number, g
 export function reachableFrom(costs: Uint8Array, size: Size2s, start: TileDelta): Uint8Array {
   const { width, height } = size;
   const seen = new Uint8Array(width * height);
-  const startIdx = start.ne + start.se * width;
-  if (!isInsideMap(size, start) || costs[startIdx] === COST_IMPASSABLE) {
+  if (!isPassable(costs, size, start)) {
     return seen;
   }
+  const startIdx = start.ne + start.se * width;
 
   const queue = new Int32Array(width * height);
   let head = 0;
@@ -79,6 +79,10 @@ export function reachableFrom(costs: Uint8Array, size: Size2s, start: TileDelta)
 function neighborsWithinRowEnds(idx: number, width: number): number[] {
   const x = idx % width;
   return [x > 0 ? idx - 1 : -1, x < width - 1 ? idx + 1 : -1, idx - width, idx + width];
+}
+
+function isPassable(costs: Uint8Array, size: Size2s, cell: TileDelta): boolean {
+  return isInsideMap(size, cell) && costs[cell.ne + cell.se * size.width] !== COST_IMPASSABLE;
 }
 
 function isInsideMap(size: Size2s, cell: TileDelta): boolean {
