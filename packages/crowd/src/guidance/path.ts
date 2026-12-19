@@ -210,7 +210,7 @@ export class PathGuidance implements GuidanceProvider {
       return 'ready';
     }
     if (this.takeBudget(i, blocked)) {
-      return this.plan(path, ne, se) ? 'ready' : 'unreachable';
+      return this.plan(path, ne, se);
     }
     return usable ? 'ready' : 'waiting';
   }
@@ -342,7 +342,7 @@ export class PathGuidance implements GuidanceProvider {
     }
   }
 
-  private plan(path: AgentPath, ne: number, se: number): boolean {
+  private plan(path: AgentPath, ne: number, se: number): PathReadiness {
     this.plans++;
     const result = this.pathfinder.getPath({
       gridId: this.gridId,
@@ -357,13 +357,13 @@ export class PathGuidance implements GuidanceProvider {
       path.sectors.clear();
       path.unreachableTick = this.tick;
       path.unreachableEpoch = this.epoch;
-      return false;
+      return 'unreachable';
     }
     path.waypoints = result.waypoints;
     path.index = Math.min(1, result.waypoints.length - 1);
     this.collectSectors(path);
     path.unreachableTick = -1;
-    return true;
+    return 'ready';
   }
 
   private collectSectors(path: AgentPath): void {
