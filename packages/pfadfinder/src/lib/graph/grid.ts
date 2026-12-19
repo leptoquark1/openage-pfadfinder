@@ -10,6 +10,12 @@ import { PortalNode } from '../pathfinding/portal-graph.js';
 import type { Portal } from './portal.js';
 import type { Sector } from './sector.js';
 
+interface SectorEdge {
+  readonly sector: Sector;
+  readonly other: Sector;
+  readonly direction: PortalDirection;
+}
+
 /**
  * Grid — top-level structure containing sectors and managing portals.
  * Each grid can have a different sector size.
@@ -104,71 +110,10 @@ export class Grid {
    * `rebuildPortalNodes()` afterwards to sync the portal graph.
    */
   rebuildPortals(dirtySectors: Sector[]): Set<SectorId> {
-    if (dirtySectors.length === 0) {
-      return new Set<SectorId>();
-    }
-
-    // Every edge with at least one dirty endpoint, deduplicated. The
-    // lower/left sector of each edge identifies it.
-    const edgeKeys = new Set<string>();
-    for (const sector of dirtySectors) {
-      const { x, y } = sector.getPosition();
-      if (y < this.size.height - 1) {
-        edgeKeys.add(`${x}:${y}:0`);
-      }
-      if (y > 0) {
-        edgeKeys.add(`${x}:${y - 1}:0`);
-      }
-      if (x < this.size.width - 1) {
-        edgeKeys.add(`${x}:${y}:1`);
-      }
-      if (x > 0) {
-        edgeKeys.add(`${x - 1}:${y}:1`);
-      }
-    }
-
     const changed = new Set<SectorId>(dirtySectors.map(s => s.getId()));
 
-    for (const key of edgeKeys) {
-      const [x, y, dir] = key.split(':').map(Number) as [number, number, number];
-      const sector = this.getSector(x, y);
-      const other = dir === 0 ? this.getSector(x, y + 1) : this.getSector(x + 1, y);
-      if (!sector || !other) {
-        continue;
-      }
-
-      const oldPortals = sector
-        .getPortals()
-        .filter(p => this.isEdgePortal(p.getSector0(), p.getSector1(), sector.getId(), other.getId()));
-
-      // Ranges an old portal already spans keep that portal (identity and
-      // exits); only new ranges take an id. Vanished ones are dropped below.
-      const survivors = sector.findPortals(
-        other,
-        dir === 0 ? PortalDirection.NORTH_SOUTH : PortalDirection.EAST_WEST,
-        this.allocatePortalId,
-        oldPortals,
-      );
-
-      for (const portal of oldPortals) {
-        if (!survivors.includes(portal)) {
-          sector.removePortal(portal);
-          other.removePortal(portal);
-          changed.add(sector.getId());
-          changed.add(other.getId());
-        }
-      }
-
-      for (const portal of survivors) {
-        if (!sector.getPortals().includes(portal)) {
-          sector.addPortal(portal);
-          changed.add(sector.getId());
-        }
-        if (!other.getPortals().includes(portal)) {
-          other.addPortal(portal);
-          changed.add(other.getId());
-        }
-      }
+    for (const edge of this.edgesTouching(dirtySectors)) {
+      this.rebuildEdgePortals(edge, changed);
     }
 
     for (const id of changed) {
@@ -176,6 +121,65 @@ export class Grid {
     }
 
     return changed;
+  }
+
+  private edgeFrom(x: number, y: number, direction: PortalDirection): SectorEdge | undefined {
+    const northSouth = direction === PortalDirection.NORTH_SOUTH;
+    const position = northSouth ? y : x;
+    const lastPosition = (northSouth ? this.size.height : this.size.width) - 1;
+    if (position < 0 || position >= lastPosition) {
+      return undefined;
+    }
+    const sector = this.getSector(x, y);
+    const other = northSouth ? this.getSector(x, y + 1) : this.getSector(x + 1, y);
+    return sector && other ? { sector, other, direction } : undefined;
+  }
+
+  /**
+   * Every edge with at least one dirty endpoint, deduplicated. The
+   * lower/left sector of each edge identifies it.
+   */
+  private edgesTouching(dirtySectors: readonly Sector[]): Iterable<SectorEdge> {
+    const edges = new Map<string, SectorEdge>();
+    for (const dirtySector of dirtySectors) {
+      const { x, y } = dirtySector.getPosition();
+      const candidates = [
+        this.edgeFrom(x, y, PortalDirection.NORTH_SOUTH),
+        this.edgeFrom(x, y - 1, PortalDirection.NORTH_SOUTH),
+        this.edgeFrom(x, y, PortalDirection.EAST_WEST),
+        this.edgeFrom(x - 1, y, PortalDirection.EAST_WEST),
+      ];
+      for (const edge of candidates) {
+        if (edge) {
+          edges.set(`${edge.sector.getId()}:${edge.direction}`, edge);
+        }
+      }
+    }
+    return edges.values();
+  }
+
+  private rebuildEdgePortals({ sector, other, direction }: SectorEdge, changed: Set<SectorId>): void {
+    const oldPortals = sector
+      .getPortals()
+      .filter(p => this.isEdgePortal(p.getSector0(), p.getSector1(), sector.getId(), other.getId()));
+
+    // Ranges an old portal already spans keep that portal (identity and
+    // exits); only new ranges take an id. Vanished ones are dropped below.
+    const survivors = sector.findPortals(other, direction, this.allocatePortalId, oldPortals);
+    const dropped = oldPortals.filter(p => !survivors.includes(p));
+
+    for (const side of [sector, other]) {
+      const added = survivors.filter(p => !side.getPortals().includes(p));
+      for (const portal of dropped) {
+        side.removePortal(portal);
+      }
+      for (const portal of added) {
+        side.addPortal(portal);
+      }
+      if (dropped.length > 0 || added.length > 0) {
+        changed.add(side.getId());
+      }
+    }
   }
 
   /** True when the portal links exactly this pair of sectors. */
@@ -200,40 +204,40 @@ export class Grid {
       return;
     }
     const only = this.portalGraphBuilt ? changedSectors : undefined;
-    const sectors = only ? [...only].map(id => this.getSector(id)) : this.sectors;
-    // A dropped portal was removed from both its sectors, and
-    // rebuildPortals() reports both as changed.
-    const touched = (node: PortalNode): boolean =>
-      !only || only.has(node.portal.getSector0()) || only.has(node.portal.getSector1());
+    const sectors = only ? [...only].map(id => this.getSector(id)).filter(s => s !== undefined) : this.sectors;
 
-    const live = new Set<PortalId>();
-    const refresh: PortalNode[] = [];
+    const live = this.ensurePortalNodes(sectors);
+    this.evictPortalNodes(live, only);
+    for (const node of live.values()) {
+      node.initExits(this.portalNodes);
+    }
+    this.portalGraphBuilt = true;
+  }
+
+  private ensurePortalNodes(sectors: readonly Sector[]): Map<PortalId, PortalNode> {
+    const nodes = new Map<PortalId, PortalNode>();
     for (const sector of sectors) {
-      for (const portal of sector?.getPortals() ?? []) {
+      for (const portal of sector.getPortals()) {
         const id = portal.getId();
-        if (live.has(id)) {
-          continue;
-        }
-        live.add(id);
-        let node = this.portalNodes.get(id);
-        if (!node) {
-          node = new PortalNode(portal);
-          this.portalNodes.set(id, node);
-        }
-        refresh.push(node);
+        const node = this.portalNodes.get(id) ?? new PortalNode(portal);
+        this.portalNodes.set(id, node);
+        nodes.set(id, node);
       }
     }
+    return nodes;
+  }
+
+  private evictPortalNodes(live: ReadonlyMap<PortalId, PortalNode>, only?: ReadonlySet<SectorId>): void {
+    // A dropped portal was removed from both its sectors, and
+    // rebuildPortals() reports both as changed.
+    const touched = ({ portal }: PortalNode): boolean =>
+      !only || only.has(portal.getSector0()) || only.has(portal.getSector1());
 
     for (const [id, node] of this.portalNodes) {
       if (!live.has(id) && touched(node)) {
         this.portalNodes.delete(id);
       }
     }
-
-    for (const node of refresh) {
-      node.initExits(this.portalNodes);
-    }
-    this.portalGraphBuilt = true;
   }
 
   /**
@@ -248,32 +252,21 @@ export class Grid {
           continue;
         }
 
-        // North-South: connect with sector below
-        if (y < this.size.height - 1) {
-          const below = this.getSector(x, y + 1);
-          if (below) {
-            const portals = sector.findPortals(below, PortalDirection.NORTH_SOUTH, this.allocatePortalId);
-            for (const portal of portals) {
-              sector.addPortal(portal);
-              below.addPortal(portal);
-            }
-          }
-        }
-
-        // East-West: connect with sector to the right
-        if (x < this.size.width - 1) {
-          const right = this.getSector(x + 1, y);
-          if (right) {
-            const portals = sector.findPortals(right, PortalDirection.EAST_WEST, this.allocatePortalId);
-            for (const portal of portals) {
-              sector.addPortal(portal);
-              right.addPortal(portal);
-            }
-          }
-        }
-
+        this.addEdgePortals(this.edgeFrom(x, y, PortalDirection.NORTH_SOUTH));
+        this.addEdgePortals(this.edgeFrom(x, y, PortalDirection.EAST_WEST));
         sector.connectExits();
       }
+    }
+  }
+
+  private addEdgePortals(edge: SectorEdge | undefined): void {
+    if (!edge) {
+      return;
+    }
+    const { sector, other, direction } = edge;
+    for (const portal of sector.findPortals(other, direction, this.allocatePortalId)) {
+      sector.addPortal(portal);
+      other.addPortal(portal);
     }
   }
 
@@ -281,16 +274,7 @@ export class Grid {
    * Build the portal graph nodes with exit connections and distance costs.
    */
   initPortalNodes(): void {
-    for (const sector of this.sectors) {
-      for (const portal of sector.getPortals()) {
-        if (this.portalNodes.has(portal.getId())) {
-          continue;
-        }
-
-        const node = new PortalNode(portal);
-        this.portalNodes.set(portal.getId(), node);
-      }
-    }
+    this.ensurePortalNodes(this.sectors);
 
     // Initialize exits for each node
     for (const [, node] of this.portalNodes) {
@@ -317,34 +301,7 @@ export class Grid {
    * Returns the ids that changed, old → new. O(portals).
    */
   renumberPortals(): Map<PortalId, PortalId> {
-    const order: Portal[] = [];
-    const taken = new Set<Portal>();
-    const take = (portal: Portal): void => {
-      if (!taken.has(portal)) {
-        taken.add(portal);
-        order.push(portal);
-      }
-    };
-    // A sector lists its portals in edge order (see Sector.getPortals()):
-    // those it numbers itself lie on its bottom and right edge, in the
-    // order initPortals() finds them.
-    for (let y = 0; y < this.size.height; y++) {
-      for (let x = 0; x < this.size.width; x++) {
-        const sector = this.getSector(x, y);
-        for (const portal of sector?.getPortals() ?? []) {
-          if (portal.getSector0() === sector!.getId()) {
-            take(portal);
-          }
-        }
-      }
-    }
-    // portals initPortals() would not make, e.g. ones added by hand
-    for (const sector of this.sectors) {
-      for (const portal of sector.getPortals()) {
-        take(portal);
-      }
-    }
-
+    const order = this.portalsInBuildOrder();
     const changed = new Map<PortalId, PortalId>();
     for (const [id, portal] of order.entries()) {
       if (portal.getId() !== id) {
@@ -353,22 +310,35 @@ export class Grid {
       }
     }
     this.nextPortalId = order.length;
+    this.rekeyPortalNodes();
+    return changed;
+  }
 
+  private portalsInBuildOrder(): Portal[] {
+    // A sector lists its portals in edge order (see Sector.getPortals()):
+    // those it numbers itself lie on its bottom and right edge, in the
+    // order initPortals() finds them.
+    const numberedByOwnSector = this.sectors.flatMap(sector =>
+      sector.getPortals().filter(portal => portal.getSector0() === sector.getId()),
+    );
+    // includes portals initPortals() would not make, e.g. ones added by hand
+    const allPortals = this.sectors.flatMap(sector => sector.getPortals());
+    return [...new Set([...numberedByOwnSector, ...allPortals])];
+  }
+
+  private rekeyPortalNodes(): void {
     const nodes = new Map<Portal, PortalNode>();
     for (const node of this.portalNodes.values()) {
       nodes.set(node.portal, node);
     }
     // Refilled in place: the nodes refer to this map (PortalNode.initExits()).
     this.portalNodes.clear();
-    for (const sector of this.sectors) {
-      for (const portal of sector.getPortals()) {
-        const node = nodes.get(portal);
-        if (node && !this.portalNodes.has(portal.getId())) {
-          this.portalNodes.set(portal.getId(), node);
-        }
+    for (const portal of this.sectors.flatMap(sector => sector.getPortals())) {
+      const node = nodes.get(portal);
+      if (node) {
+        this.portalNodes.set(portal.getId(), node);
       }
     }
-    return changed;
   }
 
   getPortalMap(): Map<PortalId, PortalNode> {
