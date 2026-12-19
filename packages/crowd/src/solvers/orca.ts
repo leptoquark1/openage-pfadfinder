@@ -9,6 +9,11 @@ export interface OrcaSolverOptions {
   readonly obstacleTimeHorizon?: number;
 }
 
+interface LineRange {
+  left: number;
+  right: number;
+}
+
 const RVO_EPSILON = 0.00001;
 const SYMMETRY_BREAKING_TURN = 0.01;
 
@@ -216,39 +221,40 @@ export function linearProgram1(
     return false;
   }
   const sqrtDiscriminant = Math.sqrt(discriminant);
-  let tLeft = -dotProduct - sqrtDiscriminant;
-  let tRight = -dotProduct + sqrtDiscriminant;
+  const range: LineRange = { left: -dotProduct - sqrtDiscriminant, right: -dotProduct + sqrtDiscriminant };
   for (let k = 0; k < lineNo; k++) {
     const otherDirectionX = lines.directionX[k]!;
     const otherDirectionY = lines.directionY[k]!;
     const denominator = directionX * otherDirectionY - directionY * otherDirectionX;
     const numerator = otherDirectionX * (pointY - lines.pointY[k]!) - otherDirectionY * (pointX - lines.pointX[k]!);
-    if (Math.abs(denominator) <= RVO_EPSILON) {
-      if (numerator < 0) {
-        return false;
-      }
-      continue;
-    }
-    const t = numerator / denominator;
-    if (denominator >= 0) {
-      tRight = Math.min(tRight, t);
-    } else {
-      tLeft = Math.max(tLeft, t);
-    }
-    if (tLeft > tRight) {
+    clipRange(range, numerator, denominator);
+    if (range.left > range.right) {
       return false;
     }
   }
   let t: number;
   if (directionOpt) {
-    t = optX * directionX + optY * directionY > 0 ? tRight : tLeft;
+    t = optX * directionX + optY * directionY > 0 ? range.right : range.left;
   } else {
     t = directionX * (optX - pointX) + directionY * (optY - pointY);
-    t = Math.max(tLeft, Math.min(t, tRight));
+    t = Math.max(range.left, Math.min(t, range.right));
   }
   result.x = pointX + t * directionX;
   result.y = pointY + t * directionY;
   return true;
+}
+
+function clipRange(range: LineRange, numerator: number, denominator: number): void {
+  if (Math.abs(denominator) > RVO_EPSILON) {
+    const t = numerator / denominator;
+    if (denominator >= 0) {
+      range.right = Math.min(range.right, t);
+    } else {
+      range.left = Math.max(range.left, t);
+    }
+  } else if (numerator < 0) {
+    range.right = Number.NEGATIVE_INFINITY;
+  }
 }
 
 export function linearProgram2(
