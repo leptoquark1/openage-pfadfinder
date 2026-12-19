@@ -10,6 +10,7 @@ describe('CrowdSimulation', () => {
     expect(() => new CrowdSimulation(world.pathfinder, 7, { timestep: 0.05 })).toThrow(RangeError);
     expect(() => new CrowdSimulation(world.pathfinder, 0, { timestep: 0 })).toThrow(RangeError);
     expect(() => new CrowdSimulation(world.pathfinder, 0, { timestep: Infinity })).toThrow(RangeError);
+    expect(() => simulation(world, { math: 'fast' as 'native' })).toThrow(/math must be/);
     const sim = simulation(world);
     const ok = { position: { x: 1, y: 1 }, radius: 0.4, maxSpeed: 1 };
     expect(() => sim.addAgent({ ...ok, radius: 0 })).toThrow(RangeError);
@@ -34,6 +35,16 @@ describe('CrowdSimulation', () => {
     ]) {
       expect(() => simulation(world, invalid)).toThrow(RangeError);
     }
+  });
+
+  it('makes room in the neighbor search for a body wider than its buckets', () => {
+    const sim = simulation(openWorld(16, 16), { hashCellSize: 1 });
+    const wide = sim.addAgent({ position: { x: 8, y: 8 }, radius: 1.5, maxSpeed: 1 });
+    const inside = sim.addAgent({ position: { x: 9.2, y: 8 }, radius: 0.3, maxSpeed: 1 });
+    runUntil(sim, () => false, 60);
+    const a = sim.getPosition(wide);
+    const b = sim.getPosition(inside);
+    expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(1.75);
   });
 
   it('changes nothing when an agent or a goal is rejected', () => {

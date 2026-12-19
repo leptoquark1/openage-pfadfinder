@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { AgentStore } from '../src/agents.ts';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
 import { crowdPresets } from '../src/presets.ts';
 import { FlowRouteGuidance } from '../src/guidance/flow-route.ts';
@@ -241,5 +242,35 @@ describe('snapshot and restore', () => {
       expect(() => new SnapshotReader(snapshot).numbers()).toThrow(/invalid length/);
       expect(() => new SnapshotReader(snapshot).byteArray()).toThrow(/invalid length/);
     }
+  });
+
+  it('rejects flow routes and agents that do not fit the grid or each other', () => {
+    const { pathfinder } = corridorWorld();
+    const loadRoutes = (writeRest: (writer: SnapshotWriter) => void) => () => {
+      const writer = new SnapshotWriter();
+      for (const counter of [0, 0, 0, 0]) {
+        writer.number(counter);
+      }
+      writer.numbers([]);
+      writeRest(writer);
+      new FlowRouteGuidance(pathfinder, 0).loadState(new SnapshotReader(writer.finish()));
+    };
+    expect(loadRoutes(writer => writer.numbers([99, 0]))).toThrow(/no sector 99/);
+    expect(
+      loadRoutes(writer => {
+        writer.numbers([]);
+        writer.numbers([]);
+        writer.number(1);
+        writer.number(8);
+        writer.byteArray(new Uint8Array(63));
+      }),
+    ).toThrow(/flow field size/);
+
+    const writer = new SnapshotWriter();
+    for (const header of [2, 2, 0.4]) {
+      writer.number(header);
+    }
+    writer.numbers([0]);
+    expect(() => new AgentStore().loadState(new SnapshotReader(writer.finish()))).toThrow(/expected 2 agent values/);
   });
 });
