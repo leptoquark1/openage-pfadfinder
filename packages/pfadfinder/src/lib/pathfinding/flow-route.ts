@@ -74,20 +74,14 @@ export class FlowRoute {
   }
 
   private stepFrom(ne: number, se: number, jumpToTargetInSight: boolean): TileDelta | null {
-    if (ne === this.target.ne && se === this.target.se) {
+    if (this.isTarget(ne, se)) {
       return null;
     }
-    const sector = this.grid.getSectorAt(ne, se);
     // the first of the sector's steps whose field reaches the cell; the
     // others belong to a part of the sector behind a wall
-    for (const step of (sector && this.stepsOfSector.get(sector.getId())) ?? []) {
+    for (const step of this.stepsAt(ne, se)) {
       const cell = this.cellAt(step, ne, se);
-      if (
-        jumpToTargetInSight &&
-        this.isLastStep(step) &&
-        hasFlag(cell, FLOW_LOS_MASK) &&
-        isLineWalkable(this.grid, ne, se, this.target.ne, this.target.se)
-      ) {
+      if (jumpToTargetInSight && this.isTargetInClearSight(step, cell, ne, se)) {
         return { ne: this.target.ne, se: this.target.se };
       }
       if (this.isPathable(step, cell)) {
@@ -119,21 +113,13 @@ export class FlowRoute {
     const maxSteps = total.width * total.height * 2;
 
     for (let n = 0; n < maxSteps; n++) {
-      if (ne === target.ne && se === target.se) {
+      if (this.isTarget(ne, se)) {
         pushWaypoint(waypoints, ne, se);
         return pathFound(waypoints);
       }
 
-      const { sector } = this.steps[step]!;
       const cell = this.cellAt(step, ne, se);
-
-      // The LOS flags come from corner shadowcasting, which can graze an
-      // obstacle corner; only shortcut when the straight line is clear.
-      if (
-        this.isLastStep(step) &&
-        hasFlag(cell, FLOW_LOS_MASK) &&
-        isLineWalkable(this.grid, ne, se, target.ne, target.se)
-      ) {
+      if (this.isTargetInClearSight(step, cell, ne, se)) {
         pushWaypoint(waypoints, ne, se);
         pushWaypoint(waypoints, target.ne, target.se);
         return pathFound(waypoints);
@@ -152,20 +138,45 @@ export class FlowRoute {
       const [dNe, dSe] = DIR_DELTAS[dir]!;
       ne += dNe;
       se += dSe;
-      if (ne < 0 || se < 0 || ne >= total.width || se >= total.height) {
+
+      const enteredStep = this.stepEnteredFrom(step, ne, se);
+      if (enteredStep === null) {
         return pathNotFound();
       }
-
-      const next = this.grid.getSectorAt(ne, se);
-      if (next !== sector) {
-        step++;
-        if (step >= this.steps.length || this.steps[step]!.sector !== next) {
-          return pathNotFound();
-        }
-      }
+      step = enteredStep;
     }
 
     return pathNotFound();
+  }
+
+  private stepEnteredFrom(step: number, ne: number, se: number): number | null {
+    const sector = this.grid.getSectorAt(ne, se);
+    if (sector === this.steps[step]!.sector) {
+      return step;
+    }
+    const nextStep = this.steps[step + 1];
+    return nextStep && nextStep.sector === sector ? step + 1 : null;
+  }
+
+  private stepsAt(ne: number, se: number): readonly number[] {
+    const sector = this.grid.getSectorAt(ne, se);
+    return (sector && this.stepsOfSector.get(sector.getId())) ?? [];
+  }
+
+  private isTarget(ne: number, se: number): boolean {
+    return ne === this.target.ne && se === this.target.se;
+  }
+
+  /**
+   * The LOS flags come from corner shadowcasting, which can graze an
+   * obstacle corner; only shortcut when the straight line is clear.
+   */
+  private isTargetInClearSight(step: number, cell: number, ne: number, se: number): boolean {
+    return (
+      this.isLastStep(step) &&
+      hasFlag(cell, FLOW_LOS_MASK) &&
+      isLineWalkable(this.grid, ne, se, this.target.ne, this.target.se)
+    );
   }
 
   private isLastStep(step: number): boolean {
@@ -203,8 +214,8 @@ export function isLineWalkable(grid: Grid, fromNe: number, fromSe: number, toNe:
   const stepNe = Math.sign(dNe);
   const stepSe = Math.sign(dSe);
   // Parametric distance (0..1) between successive cell borders per axis
-  const tDeltaNe = dNe === 0 ? Infinity : 1 / Math.abs(dNe);
-  const tDeltaSe = dSe === 0 ? Infinity : 1 / Math.abs(dSe);
+  const tDeltaNe = 1 / Math.abs(dNe);
+  const tDeltaSe = 1 / Math.abs(dSe);
   let tMaxNe = tDeltaNe / 2;
   let tMaxSe = tDeltaSe / 2;
   let ne = fromNe;
