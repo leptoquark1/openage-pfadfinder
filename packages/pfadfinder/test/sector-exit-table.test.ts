@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { CostField } from '../src/lib/core/cost-field.js';
 import { Grid } from '../src/lib/graph/grid.js';
-import type { Portal } from '../src/lib/graph/portal.js';
+import { Portal } from '../src/lib/graph/portal.js';
 import { Sector } from '../src/lib/graph/sector.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { PortalNode, portalAStar } from '../src/lib/pathfinding/portal-graph.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
-import { PathResult, type PortalId } from '../src/shared/types.js';
+import { PathResult, PortalDirection, type PortalId } from '../src/shared/types.js';
 import { makeRandom } from './helpers.js';
 
 /** A row of open sectors with portals but no portal graph yet. */
@@ -78,6 +78,19 @@ describe('sector exit tables', () => {
       new Map([[p12.getId(), PortalNode.distanceCost(p01.getEntryCenter(1), p12.getEntryCenter(1))]]),
     );
     expect(pf.getPath(request).result).toBe(PathResult.FOUND);
+  });
+
+  it('are empty before the exits were set and for a sector the portal does not connect', () => {
+    const portal = new Portal(0, 0, 1, PortalDirection.EAST_WEST, { ne: 3, se: 0 }, { ne: 3, se: 3 });
+    expect(portal.getConnected(0)).toEqual([]);
+
+    const exit = new Portal(1, 0, 2, PortalDirection.NORTH_SOUTH, { ne: 0, se: 3 }, { ne: 3, se: 3 });
+    portal.setExits(0, [exit]);
+    portal.setExits(9, [exit]);
+    expect(portal.getExits(0)).toEqual([exit]);
+    expect(portal.getExits(1)).toEqual([]);
+    expect(portal.getExits(9)).toEqual([]);
+    expect(portal.getExitSector(9)).toBe(-1);
   });
 
   it('limit the exits of a node to the node map given to initExits()', () => {

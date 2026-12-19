@@ -40,6 +40,10 @@ describe('buildGrid', () => {
   it('rejects sizes that are not a multiple of the sector size', () => {
     expect(() => buildGrid(new Uint8Array(30), { width: 6, height: 5 }, 4)).toThrow(/multiple/);
   });
+
+  it('rejects a cost map that does not match the size', () => {
+    expect(() => buildGrid(new Uint8Array(63), SIZE, 4)).toThrow('cost map has 63 cells, expected 64');
+  });
 });
 
 describe('reachableFrom', () => {
@@ -69,6 +73,16 @@ describe('nearestReachable', () => {
       ne: 3,
       se: 7,
     });
+  });
+
+  it('breaks ties in favor of the cell closer to the start', () => {
+    const size = { width: 3, height: 1 };
+    const aroundWall = { width: 3, height: 2 };
+    const costs = new Uint8Array([COST_MIN, COST_IMPASSABLE, COST_MIN, COST_MIN, COST_MIN, COST_MIN]);
+
+    expect(nearestReachable(costs.subarray(0, 3), size, { ne: 2, se: 0 }, { ne: 1, se: 0 })).toEqual({ ne: 2, se: 0 });
+    expect(nearestReachable(costs, aroundWall, { ne: 2, se: 0 }, { ne: 1, se: -1 })).toEqual({ ne: 2, se: 0 });
+    expect(nearestReachable(costs, aroundWall, { ne: 0, se: 0 }, { ne: 1, se: -1 })).toEqual({ ne: 0, se: 0 });
   });
 
   it('returns null when nothing is reachable', () => {

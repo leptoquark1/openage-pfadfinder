@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Integrator } from '../src/lib/core/integrator.js';
 import { FieldCache } from '../src/lib/pathfinding/field-cache.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
-import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
+import { COST_IMPASSABLE, COST_MIN, INTEGRATE_LOS_MASK } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
 
 const SECTOR = 8;
@@ -19,6 +19,20 @@ const cellsOf = (pair: ReturnType<Integrator['get']>) => ({
   costs: [...pair.integrationField.getCosts()],
   flags: [...pair.integrationField.getFlagsArray()],
   flow: [...pair.flowField.getCells()],
+});
+
+describe('Integrator.integrate', () => {
+  it('computes the same costs without line of sight, but no line-of-sight marks', () => {
+    const { costField, integrator } = setup();
+    const target = { ne: 6, se: 6 };
+    const withLos = integrator.integrate(costField, target);
+    const withoutLos = integrator.integrate(costField, target, false);
+    const hasLosMark = (flags: number) => (flags & INTEGRATE_LOS_MASK) !== 0;
+
+    expect(withoutLos.getCosts()).toEqual(withLos.getCosts());
+    expect(withLos.getFlagsArray().some(hasLosMark)).toBe(true);
+    expect(withoutLos.getFlagsArray().some(hasLosMark)).toBe(false);
+  });
 });
 
 describe('Integrator.getTargetShared', () => {

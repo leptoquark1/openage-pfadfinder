@@ -117,6 +117,48 @@ describe('bounded field cache', () => {
     expect(intoRight()).toBe(rightField);
   });
 
+  it('does not count the target fields of a changed cost field against the bound', () => {
+    const size = { width: SECTOR, height: SECTOR };
+    const costFieldOfNewGrid = () =>
+      buildGrid(new Uint8Array(SECTOR * SECTOR).fill(COST_MIN), size, SECTOR)
+        .getSector(0)!
+        .getCostField();
+    const changing = costFieldOfNewGrid();
+    const unchanged = costFieldOfNewGrid();
+    const integrator = new Integrator({ maxTargetFields: 2 });
+
+    const unchangedFields = integrator.getTargetShared(unchanged, { ne: 0, se: 0 });
+    integrator.getTargetShared(changing, { ne: 0, se: 0 });
+    changing.setCost(3, 3, COST_IMPASSABLE);
+    integrator.getTargetShared(changing, { ne: 1, se: 0 });
+
+    expect(integrator.getCachedTargetFieldCount()).toBe(2);
+    expect(integrator.getTargetShared(unchanged, { ne: 0, se: 0 })).toBe(unchangedFields);
+  });
+
+  it('stops counting the fields of a garbage-collected cost field', () => {
+    let isCollected = false;
+    vi.stubGlobal(
+      'WeakRef',
+      class {
+        constructor(private readonly target: object) {}
+        deref(): object | undefined {
+          return isCollected ? undefined : this.target;
+        }
+      },
+    );
+    const size = { width: SECTOR, height: SECTOR };
+    const grid = buildGrid(new Uint8Array(SECTOR * SECTOR).fill(COST_MIN), size, SECTOR);
+    const integrator = new Integrator();
+    integrator.getTargetShared(grid.getSector(0)!.getCostField(), { ne: 0, se: 0 });
+    expect(integrator.getCachedTargetFieldCount()).toBe(1);
+
+    isCollected = true;
+    expect(integrator.getCachedTargetFieldCount()).toBe(0);
+    isCollected = false;
+    expect(integrator.getCachedTargetFieldCount()).toBe(0);
+  });
+
   it('accepts no bound, Infinity and zero, and rejects others', () => {
     expect(() => new Pathfinder({})).not.toThrow();
     expect(() => new Pathfinder({ maxPortalFields: Number.POSITIVE_INFINITY })).not.toThrow();
@@ -138,4 +180,5 @@ describe('bounded field cache', () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
