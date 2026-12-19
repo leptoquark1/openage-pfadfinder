@@ -13,8 +13,6 @@ import {
   lerp,
   type Point,
   portalPoint,
-  px,
-  py,
   rgba,
   ring,
   segment,
@@ -170,57 +168,79 @@ function expandingPortal(model: GuideModel, astar: number): number | null {
   return null;
 }
 
-function drawNode(pass: GraphPass, portal: PortalView, inChain: boolean, expanding: boolean): void {
-  const { ctx, model, scene, v, now, alpha, states, searching, radius } = pass;
-  const x = px(v, portal.x);
-  const y = py(v, portal.y);
-  const state = states.get(portal.id);
-  const isChain = scene.chain > 0.5 && inChain;
-  const reach = scene.reach > 0 && (model.startPortals.includes(portal.id) || model.targetPortals.includes(portal.id));
+type NodeStatus = 'chain' | 'closed' | 'open' | 'unreached';
 
-  if (reach && !isChain) {
-    const isStart = model.startPortals.includes(portal.id);
-    ctx.strokeStyle = rgba(isStart ? INK.chain : INK.open, scene.reach);
-    ctx.lineWidth = 2.5;
-    ring(ctx, x, y, radius + 4 + Math.sin(now / 240) * 1.5);
+function nodeStatus(state: AStarNodeState | undefined, onShownChain: boolean): NodeStatus {
+  if (onShownChain) {
+    return 'chain';
   }
+  if (!state) {
+    return 'unreached';
+  }
+  return state.closed ? 'closed' : 'open';
+}
 
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  if (isChain) {
-    ctx.fillStyle = model.search?.found ? INK.chain : INK.shadow;
-  } else if (state?.closed) {
-    ctx.fillStyle = INK.closed;
-  } else if (state) {
-    ctx.fillStyle = COLORS.bg;
-  } else {
-    ctx.fillStyle = searching ? '#2A3138' : INK.portal;
+function nodeFill({ model, searching }: GraphPass, status: NodeStatus): string {
+  switch (status) {
+    case 'chain':
+      return model.search?.found ? INK.chain : INK.shadow;
+    case 'closed':
+      return INK.closed;
+    case 'open':
+      return COLORS.bg;
+    case 'unreached':
+      return searching ? '#2A3138' : INK.portal;
   }
-  ctx.fill();
-  if (state && !state.closed && !isChain) {
+}
+
+/** Marks the portals that the start or the target reaches directly. */
+function drawReachRing({ ctx, model, scene, now, radius }: GraphPass, id: number, { x, y }: Point): void {
+  const isStart = model.startPortals.includes(id);
+  if (scene.reach <= 0 || !(isStart || model.targetPortals.includes(id))) {
+    return;
+  }
+  ctx.strokeStyle = rgba(isStart ? INK.chain : INK.open, scene.reach);
+  ctx.lineWidth = 2.5;
+  ring(ctx, x, y, radius + 4 + Math.sin(now / 240) * 1.5);
+}
+
+function drawNodeDisc(pass: GraphPass, status: NodeStatus, { x, y }: Point): void {
+  const { ctx, radius } = pass;
+  ctx.fillStyle = nodeFill(pass, status);
+  disc(ctx, x, y, radius);
+  if (status === 'open') {
     ctx.strokeStyle = INK.open;
     ctx.lineWidth = 2.5;
     ctx.stroke();
   }
+}
+
+function drawExpandingRing({ ctx, now, radius }: GraphPass, { x, y }: Point): void {
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ring(ctx, x, y, radius + 3 + Math.sin(now / 130) * 1.5);
+}
+
+function drawNode(pass: GraphPass, id: number, inChain: boolean, expanding: boolean): void {
+  const { ctx, scene, v, alpha, states, radius } = pass;
+  const center = pass.point(id);
+  const { x, y } = center;
+  const state = states.get(id);
+  const status = nodeStatus(state, scene.chain > 0.5 && inChain);
+
+  if (status !== 'chain') {
+    drawReachRing(pass, id, center);
+  }
+  drawNodeDisc(pass, status, center);
   if (expanding && scene.chain < 1) {
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 2;
-    ring(ctx, x, y, radius + 3 + Math.sin(now / 130) * 1.5);
+    drawExpandingRing(pass, center);
   }
   if (v.s >= 18 && alpha > 0.5) {
-    text(
-      ctx,
-      String(portal.id),
-      x,
-      y + 0.5,
-      Math.max(7.5, radius * 0.92),
-      state && !state.closed && !isChain ? INK.open : COLORS.bg,
-      'center',
-      700,
-    );
+    const color = status === 'open' ? INK.open : COLORS.bg;
+    text(ctx, String(id), x, y + 0.5, Math.max(7.5, radius * 0.92), color, 'center', 700);
   }
-  if (state && !state.closed && !isChain && scene.chain < 0.5 && v.s >= 22) {
-    tag(ctx, `f ${state.f}`, x, y - radius - v.s * 0.28, Math.max(8.5, v.s * 0.24), INK.open);
+  if (status === 'open' && scene.chain < 0.5 && v.s >= 22) {
+    tag(ctx, `f ${state!.f}`, x, y - radius - v.s * 0.28, Math.max(8.5, v.s * 0.24), INK.open);
   }
 }
 
@@ -267,8 +287,8 @@ export function drawGraph(
 
   const inChain = new Set(chain);
   const expanding = expandingPortal(model, scene.astar);
-  for (const portal of model.portals.values()) {
-    drawNode(pass, portal, inChain.has(portal.id), portal.id === expanding);
+  for (const id of model.portals.keys()) {
+    drawNode(pass, id, inChain.has(id), id === expanding);
   }
   ctx.restore();
 }
