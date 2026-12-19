@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { CostField } from '../src/lib/core/cost-field.js';
-import { Grid } from '../src/lib/graph/grid.js';
-import { Sector } from '../src/lib/graph/sector.js';
-import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
+import type { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
+import { buildGrid } from '../src/shared/cost-map/cost-map.js';
 import { PathResult, type Waypoint } from '../src/shared/types.js';
-import { followRoute, makeRandom } from './helpers.js';
+import { floodFill, followRoute, makeRandom, pathfinderWith } from './helpers.js';
 
 const SECTOR_SIZE = 16;
 const SECTORS = 4;
@@ -44,50 +42,12 @@ function makeCosts(seed: number): Uint8Array {
   return costs;
 }
 
-function makeGrid(costs: Uint8Array): Grid {
-  const grid = new Grid(0, { width: SECTORS, height: SECTORS }, SECTOR_SIZE);
-  let sid = 0;
-  for (let sy = 0; sy < SECTORS; sy++) {
-    for (let sx = 0; sx < SECTORS; sx++) {
-      const local = new Uint8Array(SECTOR_SIZE * SECTOR_SIZE);
-      for (let y = 0; y < SECTOR_SIZE; y++) {
-        for (let x = 0; x < SECTOR_SIZE; x++) {
-          local[x + y * SECTOR_SIZE] = costs[sx * SECTOR_SIZE + x + (sy * SECTOR_SIZE + y) * CELLS]!;
-        }
-      }
-      const cf = new CostField(SECTOR_SIZE);
-      cf.setCosts(local);
-      grid.addSector(new Sector(sid++, { x: sx, y: sy }, cf));
-    }
-  }
-  grid.initPortals();
-  grid.initPortalNodes();
-  return grid;
+function pathfinderOn(costs: Uint8Array): Pathfinder {
+  return pathfinderWith(buildGrid(costs, { width: CELLS, height: CELLS }, SECTOR_SIZE));
 }
 
-/** 4-connected BFS distance map from `from` over walkable cells. */
-function reachable(costs: Uint8Array, from: Waypoint): Uint8Array {
-  const seen = new Uint8Array(CELLS * CELLS);
-  const queue = [from.ne + from.se * CELLS];
-  seen[queue[0]!] = 1;
-  for (let i = 0; i < queue.length; i++) {
-    const idx = queue[i]!;
-    const x = idx % CELLS;
-    const y = (idx - x) / CELLS;
-    const next = [
-      x > 0 ? idx - 1 : -1,
-      x < CELLS - 1 ? idx + 1 : -1,
-      y > 0 ? idx - CELLS : -1,
-      y < CELLS - 1 ? idx + CELLS : -1,
-    ];
-    for (const n of next) {
-      if (n >= 0 && !seen[n] && costs[n] !== COST_IMPASSABLE) {
-        seen[n] = 1;
-        queue.push(n);
-      }
-    }
-  }
-  return seen;
+function canReach(costs: Uint8Array, start: Waypoint, target: Waypoint): boolean {
+  return floodFill(costs, CELLS, [start.ne + start.se * CELLS]).has(target.ne + target.se * CELLS);
 }
 
 /** First impassable cell touched by the straight segment between two cell centers, or null. */
@@ -120,18 +80,16 @@ describe('getPath() waypoints stay on walkable cells', () => {
   for (const seed of [1, 7, 42, 1337, 9001]) {
     it(`seed ${seed}: every segment avoids impassable cells`, () => {
       const costs = makeCosts(seed);
-      const pf = new Pathfinder();
-      pf.addGrid(makeGrid(costs));
+      const pf = pathfinderOn(costs);
       const rand = makeRandom(seed * 31 + 5);
 
       for (let q = 0; q < 40; q++) {
         const start = randomWalkable(costs, rand);
         const target = randomWalkable(costs, rand);
-        const canReach = reachable(costs, start)[target.ne + target.se * CELLS] === 1;
         const path = pf.getPath({ gridId: 0, start, target });
         const label = `seed=${seed} start=${start.ne},${start.se} target=${target.ne},${target.se}`;
 
-        if (!canReach) {
+        if (!canReach(costs, start, target)) {
           expect(path.result, label).not.toBe(PathResult.FOUND);
           continue;
         }
@@ -152,8 +110,7 @@ describe('getFlowRoute() leads every unit on the route to the target', () => {
   for (const seed of [1, 7, 42, 1337, 9001]) {
     it(`seed ${seed}: next() reaches the target over walkable cells, also from other cells of the route`, () => {
       const costs = makeCosts(seed);
-      const pf = new Pathfinder();
-      pf.addGrid(makeGrid(costs));
+      const pf = pathfinderOn(costs);
       const rand = makeRandom(seed * 17 + 3);
 
       for (let q = 0; q < 25; q++) {
@@ -161,7 +118,7 @@ describe('getFlowRoute() leads every unit on the route to the target', () => {
         const target = randomWalkable(costs, rand);
         const route = pf.getFlowRoute({ gridId: 0, start, target });
         const label = `seed=${seed} start=${start.ne},${start.se} target=${target.ne},${target.se}`;
-        if (reachable(costs, start)[target.ne + target.se * CELLS] !== 1) {
+        if (!canReach(costs, start, target)) {
           expect(route, label).toBeNull();
           continue;
         }

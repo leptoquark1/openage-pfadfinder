@@ -5,7 +5,7 @@ import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
 import { PathResult } from '../src/shared/types.js';
-import { followRoute, makeRandom } from './helpers.js';
+import { floodFill, followRoute, makeRandom } from './helpers.js';
 
 const SIZE = 6;
 
@@ -14,23 +14,6 @@ function sectorOf(rows: string[]): Sector {
   const field = new CostField(rows.length);
   field.setCosts(Uint8Array.from(rows.join(''), cell => (cell === '#' ? COST_IMPASSABLE : COST_MIN)));
   return new Sector(0, { x: 0, y: 0 }, field);
-}
-
-/** Cells a flood fill over 4-connected passable cells reaches from `start`. */
-function flood(costs: Uint8Array, size: number, start: number): Set<number> {
-  const seen = new Set([start]);
-  const open = [start];
-  while (open.length > 0) {
-    const idx = open.pop()!;
-    const x = idx % size;
-    for (const next of [idx - size, x > 0 ? idx - 1 : -1, idx + size, x < size - 1 ? idx + 1 : -1]) {
-      if (next >= 0 && next < costs.length && !seen.has(next) && costs[next] !== COST_IMPASSABLE) {
-        seen.add(next);
-        open.push(next);
-      }
-    }
-  }
-  return seen;
 }
 
 describe('Sector.getAreas', () => {
@@ -87,7 +70,7 @@ describe('Sector.getAreas', () => {
           expect(areas[start], `round ${round} cell ${start}`).toBe(0);
           continue;
         }
-        const reached = flood(costs, size, start);
+        const reached = floodFill(costs, size, [start]);
         for (let idx = 0; idx < costs.length; idx++) {
           expect(areas[idx] === areas[start], `round ${round} from ${start} to ${idx}`).toBe(reached.has(idx));
         }
