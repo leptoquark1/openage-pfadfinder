@@ -7,6 +7,7 @@ import {
   FLOW_LOS_MASK,
   INTEGRATED_COST_UNREACHABLE,
   INTEGRATE_LOS_MASK,
+  INTEGRATE_WAVEFRONT_BLOCKED_MASK,
 } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
 
@@ -144,5 +145,53 @@ describe('Integrator.integratePortal with line of sight', () => {
     );
 
     expect(field.getCosts().filter(cost => cost < INTEGRATED_COST_UNREACHABLE).length).toBe(CELLS);
+  });
+
+  /** The left sector as `o` in sight, `x` on a shadow edge, `.` neither, with one expensive cell in the grid. */
+  function sightMapWithRoughCell(ne: number, se: number): string[] {
+    const width = SECTOR * 2;
+    const target = { ne: 3, se: 3 };
+    const costs = new Uint8Array(width * SECTOR).fill(COST_MIN);
+    costs[ne + se * width] = 10;
+    const [left, right] = buildGrid(costs, { width, height: SECTOR }, SECTOR).getSectors();
+    const integrator = new Integrator();
+    const field = integrator.integratePortal(
+      left!.getCostField(),
+      integrator.integrate(right!.getCostField(), target, true),
+      right!.getId(),
+      left!.getPortals()[0]!,
+      { ne: SECTOR + target.ne, se: target.se },
+    );
+    const symbol = (flags: number): string =>
+      flags & INTEGRATE_LOS_MASK ? 'o' : flags & INTEGRATE_WAVEFRONT_BLOCKED_MASK ? 'x' : '.';
+    return Array.from({ length: SECTOR }, (_, y) =>
+      Array.from({ length: SECTOR }, (_, x) => symbol(field.getFlags(x + y * SECTOR))).join(''),
+    );
+  }
+
+  it('casts a shadow from an expensive portal cell', () => {
+    expect(sightMapWithRoughCell(SECTOR - 1, 3)).toEqual([
+      'oooooooo',
+      'xooooooo',
+      'xxxxxxxx',
+      '.......o',
+      'xxxxxxxo',
+      'xooooooo',
+      'oooooooo',
+      'oooooooo',
+    ]);
+  });
+
+  it('continues a shadow of the other sector through the portal', () => {
+    expect(sightMapWithRoughCell(SECTOR + 1, 4)).toEqual([
+      'oooooooo',
+      'oooooooo',
+      'oooooooo',
+      'oooooooo',
+      'xxxxxxxx',
+      '...xxxxx',
+      'xxxx.xxx',
+      'x..xxxoo',
+    ]);
   });
 });

@@ -99,22 +99,7 @@ export class IntegrationField {
       this.flags[targetIdx] = setFlag(this.flags[targetIdx]!, INTEGRATE_FOUND_MASK);
       this.flags[targetIdx] = setFlag(this.flags[targetIdx]!, INTEGRATE_LOS_MASK);
 
-      const tx = indexToX(targetIdx, this.size);
-      const ty = indexToY(targetIdx, this.size);
-
-      if (ty > 0) {
-        startCells.push(targetIdx - this.size);
-      }
-      if (tx > 0) {
-        startCells.push(targetIdx - 1);
-      }
-      if (ty < this.size - 1) {
-        startCells.push(targetIdx + this.size);
-      }
-      if (tx < this.size - 1) {
-        startCells.push(targetIdx + 1);
-      }
-
+      this.pushNeighbors(targetIdx, startCells);
       startCost += 1;
     } else {
       startCells.push(targetIdx);
@@ -158,37 +143,22 @@ export class IntegrationField {
         const targetIdx = xyToIndex(x, y, this.size);
         const entryIdx = xyToIndex(x - xDiff, y - yDiff, this.size);
 
+        const transferred = otherFlags[entryIdx]! & transferMask;
         this.costs[targetIdx] = INTEGRATED_COST_START;
-        this.flags[targetIdx] = otherFlags[entryIdx]! & transferMask;
-        this.flags[targetIdx] = setFlag(this.flags[targetIdx]!, INTEGRATE_TARGET_MASK);
+        this.flags[targetIdx] = setFlag(transferred, INTEGRATE_TARGET_MASK);
 
-        if ((this.flags[targetIdx]! & transferMask) === 0) {
+        if (transferred === 0) {
           continue;
         }
 
-        const cellCost = costCells[targetIdx]!;
-
-        if (cellCost > COST_MIN || hasFlag(this.flags[targetIdx]!, INTEGRATE_WAVEFRONT_BLOCKED_MASK)) {
-          this.flags[targetIdx] = setFlag(this.flags[targetIdx]!, INTEGRATE_WAVEFRONT_BLOCKED_MASK);
+        if (costCells[targetIdx]! > COST_MIN || hasFlag(transferred, INTEGRATE_WAVEFRONT_BLOCKED_MASK)) {
+          const blockedMask = INTEGRATE_WAVEFRONT_BLOCKED_MASK | INTEGRATE_FOUND_MASK;
+          this.flags[targetIdx] = setFlag(this.flags[targetIdx]!, blockedMask);
           wavefrontBlockedPortal.push(targetIdx);
-          this.flags[targetIdx] = setFlag(this.flags[targetIdx]!, INTEGRATE_FOUND_MASK);
-
-          const corners = this.getLosCorners(costField, target, { ne: x, se: y });
-          for (const corner of corners) {
-            const blockedCells = bresenhamLine(target, corner.x, corner.y, this.size);
-            for (const blockedIdx of blockedCells) {
-              if (costCells[blockedIdx]! > COST_MIN) {
-                break;
-              }
-              this.flags[blockedIdx] = setFlag(this.flags[blockedIdx]!, INTEGRATE_WAVEFRONT_BLOCKED_MASK);
-              this.flags[blockedIdx] = clearFlag(this.flags[blockedIdx]!, INTEGRATE_LOS_MASK);
-              wavefrontBlockedPortal.push(blockedIdx);
-            }
-          }
-          continue;
+          this.castShadows(costField, target, targetIdx, wavefrontBlockedPortal);
+        } else {
+          startCells.push(targetIdx);
         }
-
-        startCells.push(targetIdx);
       }
     }
 
@@ -206,10 +176,9 @@ export class IntegrationField {
    */
   private integrateLosWave(costField: CostField, target: TileDelta, startCost: number, startWave: number[]): number[] {
     const wavefrontBlocked: number[] = [];
+    const costCells = costField.getCosts();
     let currentWave = startWave;
     let nextWave: number[] = [];
-
-    const costCells = costField.getCosts();
     let waveCost = startCost;
 
     do {
@@ -219,57 +188,24 @@ export class IntegrationField {
 
         if (hasFlag(flags, INTEGRATE_FOUND_MASK)) {
           continue;
-        } else if (hasFlag(flags, INTEGRATE_WAVEFRONT_BLOCKED_MASK)) {
-          // Clamp: see updateNeighbor for the overflow rationale.
-          this.costs[idx] = Math.min(waveCost - 1 + costCells[idx]!, INTEGRATED_COST_UNREACHABLE - 1);
+        }
+        if (hasFlag(flags, INTEGRATE_WAVEFRONT_BLOCKED_MASK)) {
+          this.setBlockedCost(idx, waveCost, costCells[idx]!);
           this.flags[idx] = setFlag(flags, INTEGRATE_FOUND_MASK);
           continue;
         }
 
         this.flags[idx] = setFlag(flags, INTEGRATE_FOUND_MASK);
-
-        const x = indexToX(idx, this.size);
-        const y = indexToY(idx, this.size);
         const cellCost = costCells[idx]!;
 
         if (cellCost > COST_MIN) {
-          if (cellCost !== COST_IMPASSABLE) {
-            wavefrontBlocked.push(idx);
-            // Clamp: see updateNeighbor for the overflow rationale.
-            this.costs[idx] = Math.min(waveCost - 1 + cellCost, INTEGRATED_COST_UNREACHABLE - 1);
-            this.flags[idx] = setFlag(this.flags[idx]!, INTEGRATE_WAVEFRONT_BLOCKED_MASK);
-          }
-
-          const corners = this.getLosCorners(costField, target, { ne: x, se: y });
-          for (const corner of corners) {
-            const blockedCells = bresenhamLine(target, corner.x, corner.y, this.size);
-            for (const blockedIdx of blockedCells) {
-              if (costCells[blockedIdx]! > COST_MIN) {
-                break;
-              }
-              this.flags[blockedIdx] = setFlag(this.flags[blockedIdx]!, INTEGRATE_WAVEFRONT_BLOCKED_MASK);
-              this.flags[blockedIdx] = clearFlag(this.flags[blockedIdx]!, INTEGRATE_LOS_MASK);
-              wavefrontBlocked.push(blockedIdx);
-            }
-          }
+          this.integrateLosObstacle(costField, target, idx, waveCost, wavefrontBlocked);
           continue;
         }
 
         this.costs[idx] = waveCost;
         this.flags[idx] = setFlag(this.flags[idx]!, INTEGRATE_LOS_MASK);
-
-        if (y > 0) {
-          nextWave.push(idx - this.size);
-        }
-        if (x > 0) {
-          nextWave.push(idx - 1);
-        }
-        if (y < this.size - 1) {
-          nextWave.push(idx + this.size);
-        }
-        if (x < this.size - 1) {
-          nextWave.push(idx + 1);
-        }
+        this.pushNeighbors(idx, nextWave);
       }
 
       waveCost += 1;
@@ -278,6 +214,60 @@ export class IntegrationField {
     } while (currentWave.length > 0);
 
     return wavefrontBlocked;
+  }
+
+  private integrateLosObstacle(
+    costField: CostField,
+    target: TileDelta,
+    idx: number,
+    waveCost: number,
+    wavefrontBlocked: number[],
+  ): void {
+    const cellCost = costField.getCost(idx);
+    if (cellCost !== COST_IMPASSABLE) {
+      wavefrontBlocked.push(idx);
+      this.setBlockedCost(idx, waveCost, cellCost);
+      this.flags[idx] = setFlag(this.flags[idx]!, INTEGRATE_WAVEFRONT_BLOCKED_MASK);
+    }
+    this.castShadows(costField, target, idx, wavefrontBlocked);
+  }
+
+  private setBlockedCost(idx: number, waveCost: number, cellCost: number): void {
+    // Clamp: see updateNeighbor for the overflow rationale.
+    this.costs[idx] = Math.min(waveCost - 1 + cellCost, INTEGRATED_COST_UNREACHABLE - 1);
+  }
+
+  private castShadows(costField: CostField, target: TileDelta, blockerIdx: number, wavefrontBlocked: number[]): void {
+    const costCells = costField.getCosts();
+    const blocker = { ne: indexToX(blockerIdx, this.size), se: indexToY(blockerIdx, this.size) };
+
+    for (const corner of findLosCorners(costField, target, blocker)) {
+      for (const idx of bresenhamLine(target, corner.x, corner.y, this.size)) {
+        if (costCells[idx]! > COST_MIN) {
+          break;
+        }
+        this.flags[idx] = setFlag(clearFlag(this.flags[idx]!, INTEGRATE_LOS_MASK), INTEGRATE_WAVEFRONT_BLOCKED_MASK);
+        wavefrontBlocked.push(idx);
+      }
+    }
+  }
+
+  private pushNeighbors(idx: number, cells: number[]): void {
+    const x = indexToX(idx, this.size);
+    const y = indexToY(idx, this.size);
+
+    if (y > 0) {
+      cells.push(idx - this.size);
+    }
+    if (x > 0) {
+      cells.push(idx - 1);
+    }
+    if (y < this.size - 1) {
+      cells.push(idx + this.size);
+    }
+    if (x < this.size - 1) {
+      cells.push(idx + 1);
+    }
   }
 
   /**
@@ -374,106 +364,42 @@ export class IntegrationField {
       wave.push(idx);
     }
   }
+}
 
-  /**
-   * Identifies LOS corner points around a blocking cell.
-   * Corners are positions where the blocking cell's edge neighbors
-   * are passable (min cost), creating a shadow edge.
-   */
-  private getLosCorners(costField: CostField, target: TileDelta, blocker: TileDelta): LosCorner[] {
-    const corners: LosCorner[] = [];
+/**
+ * Identifies LOS corner points around a blocking cell.
+ * Corners are positions where the blocking cell's edge neighbors
+ * are passable (min cost), creating a shadow edge.
+ */
+function findLosCorners(costField: CostField, target: TileDelta, blocker: TileDelta): LosCorner[] {
+  const { ne, se } = blocker;
+  const towardTargetX = ne < target.ne ? 1 : -1;
+  const towardTargetY = se < target.se ? 1 : -1;
+  const corners: LosCorner[] = [];
 
-    let topCost = COST_IMPASSABLE;
-    let leftCost = COST_IMPASSABLE;
-    let bottomCost = COST_IMPASSABLE;
-    let rightCost = COST_IMPASSABLE;
-
-    const topLeft = { x: blocker.ne, y: blocker.se };
-    const topRight = { x: blocker.ne + 1, y: blocker.se };
-    const bottomLeft = { x: blocker.ne, y: blocker.se + 1 };
-    const bottomRight = { x: blocker.ne + 1, y: blocker.se + 1 };
-
-    if (blocker.se > 0) {
-      topCost = costField.getCost(blocker.ne, blocker.se - 1);
+  const isOpenX = (sideX: number): boolean => hasMinCost(costField, ne + sideX, se);
+  const isOpenY = (sideY: number): boolean => hasMinCost(costField, ne, se + sideY);
+  const addCornerIf = (open: boolean, sideX: number, sideY: number): void => {
+    if (open) {
+      corners.push({ x: sideX > 0 ? ne + 1 : ne, y: sideY > 0 ? se + 1 : se });
     }
-    if (blocker.ne > 0) {
-      leftCost = costField.getCost(blocker.ne - 1, blocker.se);
-    }
-    if (blocker.se < this.size - 1) {
-      bottomCost = costField.getCost(blocker.ne, blocker.se + 1);
-    }
-    if (blocker.ne < this.size - 1) {
-      rightCost = costField.getCost(blocker.ne + 1, blocker.se);
-    }
+  };
 
-    if (blocker.ne === target.ne) {
-      if (blocker.se < target.se) {
-        if (leftCost === COST_MIN) {
-          corners.push(bottomLeft);
-        }
-        if (rightCost === COST_MIN) {
-          corners.push(bottomRight);
-        }
-      } else {
-        if (leftCost === COST_MIN) {
-          corners.push(topLeft);
-        }
-        if (rightCost === COST_MIN) {
-          corners.push(topRight);
-        }
-      }
-    } else if (blocker.se === target.se) {
-      if (blocker.ne < target.ne) {
-        if (topCost === COST_MIN) {
-          corners.push(topRight);
-        }
-        if (bottomCost === COST_MIN) {
-          corners.push(bottomRight);
-        }
-      } else {
-        if (topCost === COST_MIN) {
-          corners.push(topLeft);
-        }
-        if (bottomCost === COST_MIN) {
-          corners.push(bottomLeft);
-        }
-      }
-    } else {
-      if (blocker.ne < target.ne) {
-        if (blocker.se < target.se) {
-          if (topCost === COST_MIN && rightCost === COST_MIN) {
-            corners.push(topRight);
-          }
-          if (leftCost === COST_MIN && bottomCost === COST_MIN) {
-            corners.push(bottomLeft);
-          }
-        } else {
-          if (bottomCost === COST_MIN && rightCost === COST_MIN) {
-            corners.push(bottomRight);
-          }
-          if (leftCost === COST_MIN && topCost === COST_MIN) {
-            corners.push(topLeft);
-          }
-        }
-      } else {
-        if (blocker.se < target.se) {
-          if (topCost === COST_MIN && leftCost === COST_MIN) {
-            corners.push(topLeft);
-          }
-          if (rightCost === COST_MIN && bottomCost === COST_MIN) {
-            corners.push(bottomRight);
-          }
-        } else {
-          if (bottomCost === COST_MIN && leftCost === COST_MIN) {
-            corners.push(bottomLeft);
-          }
-          if (rightCost === COST_MIN && topCost === COST_MIN) {
-            corners.push(topRight);
-          }
-        }
-      }
-    }
-
-    return corners;
+  if (ne === target.ne) {
+    addCornerIf(isOpenX(-1), -1, towardTargetY);
+    addCornerIf(isOpenX(1), 1, towardTargetY);
+  } else if (se === target.se) {
+    addCornerIf(isOpenY(-1), towardTargetX, -1);
+    addCornerIf(isOpenY(1), towardTargetX, 1);
+  } else {
+    addCornerIf(isOpenX(towardTargetX) && isOpenY(-towardTargetY), towardTargetX, -towardTargetY);
+    addCornerIf(isOpenX(-towardTargetX) && isOpenY(towardTargetY), -towardTargetX, towardTargetY);
   }
+
+  return corners;
+}
+
+function hasMinCost(costField: CostField, x: number, y: number): boolean {
+  const size = costField.getSize();
+  return x >= 0 && y >= 0 && x < size && y < size && costField.getCost(x, y) === COST_MIN;
 }
