@@ -60,17 +60,22 @@ export class SpatialHash implements NeighborQuery {
     let count = 0;
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
-        const b = c + r * this.cols;
-        const end = this.starts[b + 1]!;
-        for (let k = this.starts[b]!; k < end; k++) {
-          if (count === this.gathered.length) {
-            const next = new Int32Array(count * 2);
-            next.set(this.gathered);
-            this.gathered = next;
-          }
-          this.gathered[count++] = this.items[k]!;
-        }
+        count = this.gatherBucket(c + r * this.cols, count);
       }
+    }
+    return count;
+  }
+
+  private gatherBucket(b: number, gatheredCount: number): number {
+    let count = gatheredCount;
+    const end = this.starts[b + 1]!;
+    for (let k = this.starts[b]!; k < end; k++) {
+      if (count === this.gathered.length) {
+        const next = new Int32Array(count * 2);
+        next.set(this.gathered);
+        this.gathered = next;
+      }
+      this.gathered[count++] = this.items[k]!;
     }
     return count;
   }
@@ -80,46 +85,53 @@ export class SpatialHash implements NeighborQuery {
   }
 
   nearest(i: number, radius: number, k: number, out: NeighborBuffer): NeighborList {
-    const store = this.store!;
-    const x = store.px[i]!;
-    const y = store.py[i]!;
-    const r2 = radius * radius;
     out.reserve(k);
     out.count = 0;
     if (k <= 0) {
       return out;
     }
     const cs = this.cellSize;
-    const col = this.clampCol(Math.floor(x / cs));
-    const row = this.clampRow(Math.floor(y / cs));
+    const store = this.store!;
+    const col = this.clampCol(Math.floor(store.px[i]! / cs));
+    const row = this.clampRow(Math.floor(store.py[i]! / cs));
+    const r2 = radius * radius;
     const rings = Math.ceil(radius / cs) + 1;
     for (let ring = 0; ring <= rings; ring++) {
-      const r0 = row - ring;
-      const r1 = row + ring;
-      for (let r = r0; r <= r1; r++) {
-        if (r < 0 || r >= this.rows) {
-          continue;
-        }
-        const step = r === r0 || r === r1 ? 1 : Math.max(1, 2 * ring);
-        for (let c = col - ring; c <= col + ring; c += step) {
-          if (c >= 0 && c < this.cols) {
-            this.scanBucket(c + r * this.cols, i, x, y, r2, k, out);
-          }
-        }
-      }
+      this.scanRing(col, row, ring, i, r2, k, out);
       const bound = ring * cs;
-      if (out.count === k && out.distSq[k - 1]! < bound * bound) {
-        break;
-      }
-      if (bound > radius) {
+      const isFull = out.count === k && out.distSq[k - 1]! < bound * bound;
+      if (isFull || bound > radius) {
         break;
       }
     }
     return out;
   }
 
-  private scanBucket(b: number, i: number, x: number, y: number, r2: number, k: number, out: NeighborBuffer): void {
+  private scanRing(
+    col: number,
+    row: number,
+    ring: number,
+    i: number,
+    r2: number,
+    k: number,
+    out: NeighborBuffer,
+  ): void {
+    const lastRow = Math.min(row + ring, this.rows - 1);
+    for (let r = Math.max(row - ring, 0); r <= lastRow; r++) {
+      const isFullRow = Math.abs(r - row) === ring;
+      const step = isFullRow ? 1 : 2 * ring;
+      for (let c = col - ring; c <= col + ring; c += step) {
+        if (c >= 0 && c < this.cols) {
+          this.scanBucket(c + r * this.cols, i, r2, k, out);
+        }
+      }
+    }
+  }
+
+  private scanBucket(b: number, i: number, r2: number, k: number, out: NeighborBuffer): void {
     const store = this.store!;
+    const x = store.px[i]!;
+    const y = store.py[i]!;
     const end = this.starts[b + 1]!;
     for (let s = this.starts[b]!; s < end; s++) {
       const j = this.items[s]!;
