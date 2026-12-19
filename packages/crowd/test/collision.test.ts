@@ -81,6 +81,31 @@ describe('walls', () => {
     moveWithWalls(nav, pos, null, 0.3, 3, 0);
     expect(pos.x).toBeLessThan(7);
   });
+
+  it('undoes only the axis that takes the center into a wall', () => {
+    const above = { x: 7.5, y: 2.95 };
+    moveWithWalls(nav, above, null, 0.4, 0.1, 0.1);
+    expect(above.x).toBeCloseTo(7.6);
+    expect(above.y).toBeCloseTo(2.6);
+    const beside = { x: 6.95, y: 3.5 };
+    moveWithWalls(nav, beside, null, 0.4, 0.1, 0.1);
+    expect(beside.x).toBeCloseTo(6.6);
+    expect(beside.y).toBeCloseTo(3.6);
+  });
+
+  it('undoes both axes in an inner corner', () => {
+    const pos = { x: 1.05, y: 1.05 };
+    moveWithWalls(nav, pos, null, 0.4, -0.1, -0.1);
+    expect(pos.x).toBeCloseTo(1.4);
+    expect(pos.y).toBeCloseTo(1.4);
+  });
+
+  it('leaves a circle in place when the whole map is blocked', () => {
+    const solid = new GridNavigation(worldFromRows(Array(8).fill('########'), 8).grid);
+    const pos = { x: 3.5, y: 3.5 };
+    expect(resolveWalls(solid, pos, null, 0.4)).toBe(true);
+    expect(pos).toEqual({ x: 3.5, y: 3.5 });
+  });
 });
 
 describe('isSweepClear', () => {
@@ -97,6 +122,10 @@ describe('isSweepClear', () => {
     expect(isSweepClear(nav, 5.5, 2.5, 7.5, 2.75, 0.4)).toBe(true);
     expect(isSweepClear(nav, 7.5, 2.75, 5.5, 2.5, 0.4)).toBe(true);
     expect(isSweepClear(nav, 5.5, 2.5, 5.5, 2.5, 0.4)).toBe(true);
+  });
+
+  it('ignores a wall row that only rounding brings into reach', () => {
+    expect(isSweepClear(nav, 2.5, 2.5, 4.5, 4.8709999999999996, 0.129)).toBe(true);
   });
 });
 
