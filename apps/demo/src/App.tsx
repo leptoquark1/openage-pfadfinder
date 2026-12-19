@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ConfirmDialog } from './components/ConfirmDialog.js';
+import { MazeConfirmDialog, type ReplacedObstacles } from './components/MazeConfirmDialog.js';
 import { PathfinderCanvas } from './components/PathfinderCanvas.js';
 import { ShareDialog } from './components/ShareDialog.js';
 import type { Scene } from './components/SceneSwitch.js';
 import { WelcomeDialog } from './components/WelcomeDialog.js';
+import { errorMessage } from './errorMessage.js';
+import { modeForScene, scatterHint, statusText } from './sceneUi.js';
 import { isUnseen, markSeen, WELCOME_KEY } from './seen.js';
 import type { Mode } from './theme.js';
 import { CrowdScene } from './world/scene.js';
@@ -11,6 +13,30 @@ import { decodeShareHash, SHARE_HASH_PREFIX, type SharedScene } from './world/sh
 import { World, type WorldStats } from './world/world.js';
 
 const EMPTY_STATS: WorldStats = { mobs: 0, obstacles: 0, blocked: 0, hasTarget: false };
+
+function useDeselectOnEscape(onMode: (mode: null) => void): void {
+  useEffect(() => {
+    const deselectOnEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) {
+        onMode(null);
+      }
+    };
+    window.addEventListener('keydown', deselectOnEscape);
+    return () => window.removeEventListener('keydown', deselectOnEscape);
+  }, [onMode]);
+}
+
+/** Loads the scene of a shared link once and removes it from the address bar. */
+function useSharedLink(onImport: (shared: SharedScene) => void, onError: (message: string) => void): void {
+  useEffect(() => {
+    const { hash, pathname, search } = window.location;
+    if (!hash.startsWith(SHARE_HASH_PREFIX)) {
+      return;
+    }
+    window.history.replaceState(null, '', `${pathname}${search}`);
+    decodeShareHash(hash).then(onImport, (cause: unknown) => onError(errorMessage(cause)));
+  }, [onImport, onError]);
+}
 
 export function App() {
   const sandbox = useMemo(() => {
@@ -30,7 +56,7 @@ export function App() {
   const [crowdBehavior, setCrowdBehavior] = useState(false);
   const [mazeActive, setMazeActive] = useState(false);
   // Obstacles the labyrinth would remove, while its confirmation is open.
-  const [mazeConfirm, setMazeConfirm] = useState<{ walls: number; moving: number } | null>(null);
+  const [mazeConfirm, setMazeConfirm] = useState<ReplacedObstacles | null>(null);
   const [stats, setStats] = useState<WorldStats>(EMPTY_STATS);
   const [showWelcome, setShowWelcome] = useState(() => isUnseen(WELCOME_KEY));
   const [shareOpen, setShareOpen] = useState(false);
@@ -72,15 +98,7 @@ export function App() {
     [mode, world],
   );
 
-  useEffect(() => {
-    const deselectOnEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) {
-        handleMode(null);
-      }
-    };
-    window.addEventListener('keydown', deselectOnEscape);
-    return () => window.removeEventListener('keydown', deselectOnEscape);
-  }, [handleMode]);
+  useDeselectOnEscape(handleMode);
 
   const handleTargetPlaced = useCallback(() => {
     if (scene === 'sandbox') {
@@ -94,11 +112,9 @@ export function App() {
       setScene(next);
       setMazeActive((next === 'crowds' ? crowds : sandbox).hasLabyrinth());
       setStats(EMPTY_STATS);
-      if (next === 'crowds' && mode === 'mob') {
-        setMode('start');
-      }
-      if (next === 'sandbox' && mode === 'start') {
-        setMode('target');
+      const offeredMode = modeForScene(mode, next);
+      if (offeredMode !== mode) {
+        setMode(offeredMode);
       }
     },
     [world, crowds, sandbox, mode],
@@ -119,17 +135,11 @@ export function App() {
     [crowds, sandbox, scene, handleScene],
   );
 
-  useEffect(() => {
-    const { hash, pathname, search } = window.location;
-    if (!hash.startsWith(SHARE_HASH_PREFIX)) {
-      return;
-    }
-    window.history.replaceState(null, '', `${pathname}${search}`);
-    decodeShareHash(hash).then(importScene, (cause: unknown) => {
-      setShareError(cause instanceof Error ? cause.message : String(cause));
-      setShareOpen(true);
-    });
-  }, [importScene]);
+  const showShareError = useCallback((message: string) => {
+    setShareError(message);
+    setShareOpen(true);
+  }, []);
+  useSharedLink(importScene, showShareError);
 
   const handleReset = useCallback(() => {
     world.reset();
@@ -175,14 +185,6 @@ export function App() {
     world.scatterWallsAroundTarget();
   }, [world]);
 
-  const scatterHint =
-    world instanceof CrowdScene
-      ? 'Scatter has no effect in the crowd scene'
-      : stats.hasTarget
-        ? null
-        : 'Place a target first: scatter puts walls around it';
-  const status = world instanceof CrowdScene ? '' : statusText(stats, mode);
-
   return (
     <div className="flex h-screen w-screen bg-bg font-sans text-fg">
       <PathfinderCanvas
@@ -196,7 +198,7 @@ export function App() {
         mazeActive={mazeActive}
         onToggleLabyrinth={handleToggleLabyrinth}
         onScatterWalls={handleScatterWalls}
-        scatterHint={scatterHint}
+        scatterHint={scatterHint(scene, stats)}
         onReset={handleReset}
         showFlow={showFlow}
         onShowFlow={setShowFlow}
@@ -204,7 +206,7 @@ export function App() {
         onShowTraces={setShowTraces}
         showAnchors={showAnchors}
         onShowAnchors={setShowAnchors}
-        status={status}
+        status={statusText(scene, stats, mode)}
         onStats={setStats}
         onTargetPlaced={handleTargetPlaced}
         onShare={openShare}
@@ -217,28 +219,8 @@ export function App() {
         onImport={importScene}
         onClose={closeShare}
       />
-      <ConfirmDialog
-        open={mazeConfirm !== null}
-        title="Generate maze?"
-        confirmLabel="Remove obstacles"
-        onConfirm={handleConfirmLabyrinth}
-        onCancel={handleCancelLabyrinth}
-      >
-        The maze replaces all existing obstacles: <span className="text-fg">{mazeConfirm?.walls ?? 0}</span> walls and{' '}
-        <span className="text-fg">{mazeConfirm?.moving ?? 0}</span> moving obstacles will be removed. The target and
-        mobs are kept.
-      </ConfirmDialog>
+      <MazeConfirmDialog replaced={mazeConfirm} onConfirm={handleConfirmLabyrinth} onCancel={handleCancelLabyrinth} />
       {showWelcome && <WelcomeDialog onDone={handleWelcomeDone} />}
     </div>
   );
-}
-
-function statusText(stats: WorldStats, mode: Mode | null): string {
-  if (!stats.hasTarget && (stats.mobs > 0 || mode === 'mob')) {
-    return 'no target set';
-  }
-  if (stats.blocked > 0) {
-    return `${stats.blocked} mob(s) without a path`;
-  }
-  return '';
 }
