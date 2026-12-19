@@ -60,11 +60,61 @@ describe('ORCA linear programs', () => {
     linearProgram3(conflicting, 0, failed, 2, out, new OrcaLines());
     expect(out.y).toBeCloseTo(0);
   });
+
+  it('keeps every line when there are more than the initial capacity', () => {
+    const many = new OrcaLines();
+    for (let k = 0; k < 40; k++) {
+      many.push(k, k + 0.25, k + 0.5, k + 0.75);
+    }
+    expect(many.count).toBe(40);
+    for (const k of [0, 15, 16, 39]) {
+      expect([many.pointX[k], many.pointY[k], many.directionX[k], many.directionY[k]]).toEqual([
+        k,
+        k + 0.25,
+        k + 0.5,
+        k + 0.75,
+      ]);
+    }
+  });
+
+  it('holds the obstacle lines while it minimizes the violation of the others', () => {
+    const wallBelowThenNeighbors = lines([0, 0.2, 1, 0], [0, 0.5, 1, 0], [0, -0.5, -1, 0]);
+    const out: Vec2 = { x: 0, y: 0 };
+    const failed = linearProgram2(wallBelowThenNeighbors, 2, 0, 0, false, out);
+    expect(failed).toBe(2);
+    linearProgram3(wallBelowThenNeighbors, 1, failed, 2, out, new OrcaLines());
+    expect(out.y).toBeCloseTo(0.2);
+  });
+
+  it('ignores an earlier line in the same direction as the violated one', () => {
+    const sameDirection = lines([0, 0.5, 1, 0], [0, 1, 1, 0]);
+    const out: Vec2 = { x: 0, y: 0.5 };
+    linearProgram3(sameDirection, 0, 1, 2, out, new OrcaLines());
+    expect(out.x).toBeCloseTo(0);
+    expect(out.y).toBeCloseTo(2);
+  });
+
+  it('keeps the previous velocity when the obstacle lines leave no room', () => {
+    const unreachableWall = lines([0, 3, 1, 0], [0, 0.5, 1, 0]);
+    const out: Vec2 = { x: 0.25, y: 0 };
+    linearProgram3(unreachableWall, 1, 1, 2, out, new OrcaLines());
+    expect(out).toEqual({ x: 0.25, y: 0 });
+  });
 });
 
 describe('OrcaSolver', () => {
   it('returns the preferred velocity without neighbors', () => {
     const { ctx, neighborsOf } = contextOf([{ x: 0, y: 0 }]);
+    const out: Vec2 = { x: 0, y: 0 };
+    new OrcaSolver().solve(ctx, 0, neighborsOf(0), { x: 1, y: 0.5 }, out);
+    expect(out).toEqual({ x: 1, y: 0.5 });
+  });
+
+  it('ignores an overlapping neighbor whose center it reaches within exactly one tick', () => {
+    const { ctx, neighborsOf } = contextOf([
+      { x: 0, y: 0, vx: 2 },
+      { x: 0.1, y: 0 },
+    ]);
     const out: Vec2 = { x: 0, y: 0 };
     new OrcaSolver().solve(ctx, 0, neighborsOf(0), { x: 1, y: 0.5 }, out);
     expect(out).toEqual({ x: 1, y: 0.5 });
