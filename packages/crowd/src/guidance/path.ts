@@ -177,18 +177,17 @@ export class PathGuidance implements GuidanceProvider {
     const y = agents.y(i);
     const ne = Math.floor(x);
     const se = Math.floor(y);
-    const maxSpeed = agents.maxSpeed(i);
     const radius = agents.radius(i);
 
     if (goalNe < 0 || goalSe < 0 || goalNe >= nav.width || goalSe >= nav.height || nav.isBlocked(goalNe, goalSe)) {
       return GuidanceStatus.UNREACHABLE;
     }
     if (isOwnTarget(targetX, targetY, goalNe, goalSe) && isSweepClear(nav, x, y, targetX, targetY, radius)) {
-      aimAt(x, y, targetX, targetY, targetX, targetY, maxSpeed, this.slowRadius, out);
+      aimAt(agents, i, targetX, targetY, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
     if (ne === destNe && se === destSe) {
-      aimAt(x, y, destNe + 0.5, destSe + 0.5, targetX, targetY, maxSpeed, this.slowRadius, out);
+      aimAt(agents, i, destNe + 0.5, destSe + 0.5, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
     if (nav.isBlocked(ne, se)) {
@@ -240,7 +239,7 @@ export class PathGuidance implements GuidanceProvider {
       path.index++;
       wp = wps[path.index]!;
     }
-    aimAt(x, y, wp.ne + 0.5, wp.se + 0.5, targetX, targetY, maxSpeed, this.slowRadius, out);
+    aimAt(agents, i, wp.ne + 0.5, wp.se + 0.5, this.slowRadius, out);
     return GuidanceStatus.OK;
   }
 

@@ -210,7 +210,6 @@ export class FlowRouteGuidance implements GuidanceProvider {
     const y = agents.y(i);
     const ne = Math.floor(x);
     const se = Math.floor(y);
-    const maxSpeed = agents.maxSpeed(i);
     const radius = agents.radius(i);
 
     const targetX = agents.targetX(i);
@@ -224,11 +223,11 @@ export class FlowRouteGuidance implements GuidanceProvider {
       withinDistance(x, y, targetX, targetY, this.lookahead) &&
       isSweepClear(nav, x, y, targetX, targetY, radius)
     ) {
-      aimAt(x, y, targetX, targetY, targetX, targetY, maxSpeed, this.slowRadius, out);
+      aimAt(agents, i, targetX, targetY, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
     if (ne === goalNe && se === goalSe) {
-      aimAt(x, y, goalNe + 0.5, goalSe + 0.5, targetX, targetY, maxSpeed, this.slowRadius, out);
+      aimAt(agents, i, goalNe + 0.5, goalSe + 0.5, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
     if (nav.isBlocked(ne, se)) {
@@ -268,7 +267,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
     }
     const aimNe = aimCell % width;
     const aimSe = (aimCell - aimNe) / width;
-    aimAt(x, y, aimNe + 0.5, aimSe + 0.5, targetX, targetY, maxSpeed, this.slowRadius, out);
+    aimAt(agents, i, aimNe + 0.5, aimSe + 0.5, this.slowRadius, out);
     return GuidanceStatus.OK;
   }
 
