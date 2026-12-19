@@ -177,48 +177,55 @@ export class DensityCostModel implements CongestionModel {
     if (ctx.tick % this.commitTicks !== 0) {
       return EMPTY_COMMIT;
     }
-    const nav = this.nav!;
-    const density = this.density!;
     const stale = new Set<SectorId>();
-    const unsafe = new Set<SectorId>();
-
-    for (const [id, state] of this.sectors) {
-      if (this.rebase(state)) {
-        unsafe.add(id);
-      }
-    }
-
-    const candidates = new Set<SectorId>(this.sectors.keys());
-    const { cells, count } = density.activeCells();
-    for (let k = 0; k < count; k++) {
-      const c = cells[k]!;
-      if (density.at(c % nav.width, Math.floor(c / nav.width)) > this.freeDensity) {
-        const id = nav.sectorAt(c % nav.width, Math.floor(c / nav.width));
-        if (id >= 0) {
-          candidates.add(id);
-        }
-      }
-    }
-
+    const unsafe = this.rebaseChangedSectors();
+    const candidates = new Set<SectorId>([...this.sectors.keys(), ...this.crowdedSectors()]);
     for (const id of [...candidates].sort((a, b) => a - b)) {
       const state = this.stateFor(id);
-      if (!state) {
+      if (!state || this.isDwelling(state, ctx.tick)) {
         continue;
       }
-      if (state.lastWriteTick >= 0 && ctx.tick - state.lastWriteTick < this.dwellTicks) {
-        continue;
-      }
-      if (this.write(state, density)) {
+      if (this.write(state)) {
         state.lastWriteTick = ctx.tick;
         if (!unsafe.has(id)) {
           stale.add(id);
         }
       }
-      if (!state.surcharge.some(s => s !== 0)) {
+      if (!hasSurcharge(state)) {
         this.sectors.delete(id);
       }
     }
     return { stale, unsafe };
+  }
+
+  private rebaseChangedSectors(): Set<SectorId> {
+    const rebased = new Set<SectorId>();
+    for (const [id, state] of this.sectors) {
+      if (this.rebase(state)) {
+        rebased.add(id);
+      }
+    }
+    return rebased;
+  }
+
+  private crowdedSectors(): Set<SectorId> {
+    const nav = this.nav!;
+    const density = this.density!;
+    const crowded = new Set<SectorId>();
+    const { cells, count } = density.activeCells();
+    for (let k = 0; k < count; k++) {
+      const ne = cells[k]! % nav.width;
+      const se = Math.floor(cells[k]! / nav.width);
+      const id = density.at(ne, se) > this.freeDensity ? nav.sectorAt(ne, se) : -1;
+      if (id >= 0) {
+        crowded.add(id);
+      }
+    }
+    return crowded;
+  }
+
+  private isDwelling(state: SectorState, tick: number): boolean {
+    return state.lastWriteTick >= 0 && tick - state.lastWriteTick < this.dwellTicks;
   }
 
   applyTerrain(changes: readonly CostChange[]): ReadonlySet<SectorId> {
@@ -236,16 +243,7 @@ export class DensityCostModel implements CongestionModel {
         const version = sector.getCostField().getVersion();
         before.set(sector, state && state.written !== version ? -1 : version);
       }
-      if (!state) {
-        effective.push(change);
-        continue;
-      }
-      this.rebase(state);
-      state.base[found.idx] = change.cost;
-      if (change.cost === COST_IMPASSABLE) {
-        state.surcharge[found.idx] = 0;
-      }
-      effective.push({ ne: change.ne, se: change.se, cost: compose(change.cost, state.surcharge[found.idx]!) });
+      effective.push(state ? this.changeBase(state, found.idx, change) : change);
     }
     grid.updateCosts(effective);
     const changed = new Set<SectorId>();
@@ -262,10 +260,19 @@ export class DensityCostModel implements CongestionModel {
     return changed;
   }
 
+  private changeBase(state: SectorState, idx: number, { ne, se, cost }: CostChange): CostChange {
+    this.rebase(state);
+    state.base[idx] = cost;
+    if (cost === COST_IMPASSABLE) {
+      state.surcharge[idx] = 0;
+    }
+    return { ne, se, cost: compose(cost, state.surcharge[idx]!) };
+  }
+
   dispose(): void {
     for (const state of this.sectors.values()) {
       this.rebase(state);
-      if (state.surcharge.some(s => s !== 0)) {
+      if (hasSurcharge(state)) {
         state.sector.getCostField().setCosts(state.base);
       }
     }
@@ -330,7 +337,8 @@ export class DensityCostModel implements CongestionModel {
     return true;
   }
 
-  private write(state: SectorState, density: DensityField): boolean {
+  private write(state: SectorState): boolean {
+    const density = this.density!;
     const size = this.nav!.sectorSize;
     const pos = state.sector.getPosition();
     const ne0 = pos.x * size;
@@ -340,19 +348,10 @@ export class DensityCostModel implements CongestionModel {
     for (let c = 0; c < size * size; c++) {
       const base = state.base[c]!;
       const current = state.surcharge[c]!;
-      let s = current;
-      if (base !== COST_IMPASSABLE) {
-        const rho = density.at(ne0 + (c % size), se0 + Math.floor(c / size));
-        const target = Math.min(
-          this.maxSurcharge,
-          Math.round(this.costPerDensity * Math.max(0, rho - this.freeDensity)),
-        );
-        if (target > current && target - current >= this.riseThreshold) {
-          s = Math.min(target, current + this.maxStep);
-        } else if (target < current && (current - target >= this.fallThreshold || target === 0)) {
-          s = Math.max(target, current - this.maxStep);
-        }
-      }
+      const s =
+        base === COST_IMPASSABLE
+          ? current
+          : this.nextSurcharge(current, density.at(ne0 + (c % size), se0 + Math.floor(c / size)));
       if (s !== current) {
         state.surcharge[c] = s;
         changed = true;
@@ -366,6 +365,18 @@ export class DensityCostModel implements CongestionModel {
     costField.setCosts(next);
     state.written = costField.getVersion();
     return true;
+  }
+
+  private nextSurcharge(current: number, density: number): number {
+    const excess = Math.max(0, density - this.freeDensity);
+    const target = Math.min(this.maxSurcharge, Math.round(this.costPerDensity * excess));
+    if (target > current && target - current >= this.riseThreshold) {
+      return Math.min(target, current + this.maxStep);
+    }
+    if (target < current && (current - target >= this.fallThreshold || target === 0)) {
+      return Math.max(target, current - this.maxStep);
+    }
+    return current;
   }
 
   private stateFor(id: SectorId): SectorState | null {
@@ -390,18 +401,17 @@ export class DensityCostModel implements CongestionModel {
   }
 
   private locate(ne: number, se: number): { sector: Sector; idx: number } | null {
-    const nav = this.nav;
-    const grid = this.grid;
-    if (!nav || !grid || ne < 0 || se < 0 || ne >= nav.width || se >= nav.height) {
-      return null;
-    }
-    const size = nav.sectorSize;
-    const sector = grid.getSector(Math.floor(ne / size), Math.floor(se / size));
+    const sector = this.grid?.getSectorAt(ne, se);
     if (!sector) {
       return null;
     }
+    const size = this.grid!.getSectorSize();
     return { sector, idx: (ne % size) + (se % size) * size };
   }
+}
+
+function hasSurcharge(state: SectorState): boolean {
+  return state.surcharge.some(surcharge => surcharge !== 0);
 }
 
 function compose(base: number, surcharge: number): number {
