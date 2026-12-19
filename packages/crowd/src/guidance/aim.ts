@@ -1,8 +1,14 @@
-import type { AgentView } from '../context.js';
+import { isSweepClear } from '../collision/walls.js';
+import type { AgentView, CrowdContext } from '../context.js';
 import type { Vec2 } from '../vec2.js';
 
-export function isOwnTarget(targetX: number, targetY: number, goalNe: number, goalSe: number): boolean {
-  return targetX !== goalNe + 0.5 || targetY !== goalSe + 0.5;
+export function seesOwnTarget({ agents, navigation }: CrowdContext, i: number): boolean {
+  const targetX = agents.targetX(i);
+  const targetY = agents.targetY(i);
+  return (
+    (targetX !== agents.goalNe(i) + 0.5 || targetY !== agents.goalSe(i) + 0.5) &&
+    isSweepClear(navigation, agents.x(i), agents.y(i), targetX, targetY, agents.radius(i))
+  );
 }
 
 export function withinDistance(x: number, y: number, toX: number, toY: number, distance: number): boolean {

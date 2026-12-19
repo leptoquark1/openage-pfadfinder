@@ -15,7 +15,7 @@ import { integer, nonNegative, positive } from '../options.js';
 import { SnapshotError, type SnapshotReader, type SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
 import type { Vec2 } from '../vec2.js';
-import { aimAt, isOwnTarget, withinDistance } from './aim.js';
+import { aimAt, seesOwnTarget, withinDistance } from './aim.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './types.js';
 
 export interface FlowRouteGuidanceOptions {
@@ -218,11 +218,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
     if (goalNe < 0 || goalSe < 0 || goalNe >= nav.width || goalSe >= nav.height || nav.isBlocked(goalNe, goalSe)) {
       return GuidanceStatus.UNREACHABLE;
     }
-    if (
-      isOwnTarget(targetX, targetY, goalNe, goalSe) &&
-      withinDistance(x, y, targetX, targetY, this.lookahead) &&
-      isSweepClear(nav, x, y, targetX, targetY, radius)
-    ) {
+    if (withinDistance(x, y, targetX, targetY, this.lookahead) && seesOwnTarget(ctx, i)) {
       aimAt(agents, i, targetX, targetY, this.slowRadius, out);
       return GuidanceStatus.OK;
     }
