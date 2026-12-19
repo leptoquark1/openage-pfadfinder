@@ -1,4 +1,4 @@
-import type { CrowdContext, NeighborList } from '../context.js';
+import type { AgentView, CrowdContext, NeighborList } from '../context.js';
 import { nonNegative, positive } from '../options.js';
 import type { Vec2 } from '../vec2.js';
 import { strictCos } from '../strict-math.js';
@@ -27,6 +27,10 @@ export interface SideRuleOptions {
   /** Only agents slower than this share of the own speed are overtaken. Default 0.75. */
   readonly overtakeBelow?: number;
 }
+
+const KEEP = 0;
+const DODGE = 1;
+const OVERTAKE = -1;
 
 /**
  * The side rule of pedestrian traffic: in counter-flow people dodge to the
@@ -113,44 +117,15 @@ export class SideRule implements PreferredVelocityModifier {
     const agents = ctx.agents;
     const fx = v.x / speed;
     const fy = v.y / speed;
-    const rx = -fy;
-    const ry = fx;
-    const px = agents.x(i);
-    const py = agents.y(i);
-    const ri = agents.radius(i);
     let counter = 0;
     let passing = 0;
     for (let n = 0; n < neighbors.count; n++) {
       const j = neighbors.index[n]!;
-      const relX = agents.x(j) - px;
-      const relY = agents.y(j) - py;
-      if (fx * relX + fy * relY <= 0) {
-        continue;
-      }
-      const vjx = agents.vx(j);
-      const vjy = agents.vy(j);
-      const sj = Math.sqrt(vjx * vjx + vjy * vjy);
-      const heading = sj < 1e-9 ? 0 : (fx * vjx + fy * vjy) / sj;
-      let dir: number;
-      if (sj >= 1e-9 && heading < -this.cosAngle) {
-        dir = 1;
-      } else if (this.overtake && sj >= 1e-9 && heading > this.cosAngle && sj < speed * this.overtakeBelow) {
-        dir = -1;
-      } else {
-        continue;
-      }
-      const r = ri + agents.radius(j);
-      if (dir * this.side * (relX * rx + relY * ry) > this.lateral * r) {
-        continue;
-      }
-      const tau = timeToCollision(-relX, -relY, v.x - vjx, v.y - vjy, r * this.inflate);
-      if (tau < this.horizon) {
-        const w = 1 - tau / this.horizon;
-        if (dir === 1) {
-          counter = Math.max(counter, w);
-        } else {
-          passing = Math.max(passing, w);
-        }
+      const turn = this.turnFor(agents, i, j, fx, fy, speed);
+      if (turn === DODGE) {
+        counter = Math.max(counter, this.urgencyOf(agents, i, j, v, turn));
+      } else if (turn === OVERTAKE) {
+        passing = Math.max(passing, this.urgencyOf(agents, i, j, v, turn));
       }
     }
     const weight = counter > 0 ? counter : -passing;
@@ -158,11 +133,39 @@ export class SideRule implements PreferredVelocityModifier {
       return;
     }
     const k = this.side * this.strength * weight;
-    const nx = fx + rx * k;
-    const ny = fy + ry * k;
+    const nx = fx - fy * k;
+    const ny = fy + fx * k;
     const len = Math.sqrt(nx * nx + ny * ny);
     v.x = (nx / len) * speed;
     v.y = (ny / len) * speed;
+  }
+
+  private turnFor(agents: AgentView, i: number, j: number, fx: number, fy: number, speed: number): number {
+    const isAhead = fx * (agents.x(j) - agents.x(i)) + fy * (agents.y(j) - agents.y(i)) > 0;
+    const vx = agents.vx(j);
+    const vy = agents.vy(j);
+    const otherSpeed = Math.sqrt(vx * vx + vy * vy);
+    if (!isAhead || otherSpeed < 1e-9) {
+      return KEEP;
+    }
+    const heading = (fx * vx + fy * vy) / otherSpeed;
+    if (heading < -this.cosAngle) {
+      return DODGE;
+    }
+    return this.overtake && heading > this.cosAngle && otherSpeed < speed * this.overtakeBelow ? OVERTAKE : KEEP;
+  }
+
+  private urgencyOf(agents: AgentView, i: number, j: number, v: Readonly<Vec2>, turn: number): number {
+    const speed = Math.sqrt(v.x * v.x + v.y * v.y);
+    const relX = agents.x(j) - agents.x(i);
+    const relY = agents.y(j) - agents.y(i);
+    const combinedRadius = agents.radius(i) + agents.radius(j);
+    const offsetToRight = relX * -(v.y / speed) + relY * (v.x / speed);
+    if (turn * this.side * offsetToRight > this.lateral * combinedRadius) {
+      return 0;
+    }
+    const tau = timeToCollision(-relX, -relY, v.x - agents.vx(j), v.y - agents.vy(j), combinedRadius * this.inflate);
+    return tau < this.horizon ? 1 - tau / this.horizon : 0;
   }
 }
 
