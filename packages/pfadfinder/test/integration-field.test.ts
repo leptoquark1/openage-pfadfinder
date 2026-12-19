@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { CostField } from '../src/lib/core/cost-field.js';
 import { FlowField } from '../src/lib/core/flow-field.js';
 import { IntegrationField } from '../src/lib/core/integration-field.js';
-import { FLOW_PATHABLE_MASK, INTEGRATED_COST_UNREACHABLE } from '../src/shared/constants.js';
+import {
+  FLOW_PATHABLE_MASK,
+  INTEGRATE_LOS_MASK,
+  INTEGRATE_TARGET_MASK,
+  INTEGRATE_WAVEFRONT_BLOCKED_MASK,
+  INTEGRATED_COST_UNREACHABLE,
+} from '../src/shared/constants.js';
 import { FlowDir } from '../src/shared/types.js';
 import { makeRandom } from './helpers.js';
 
@@ -86,6 +92,85 @@ describe('IntegrationField', () => {
 
     // The obstacle cell should be in wavefront_blocked
     expect(blocked.length).toBeGreaterThan(0);
+  });
+
+  it('resetDynamicFlags clears the line-of-sight marks and keeps costs and target', () => {
+    const size = 5;
+    const ifield = new IntegrationField(size);
+    ifield.integrateLos(new CostField(size), { ne: 2, se: 2 });
+    const costs = [...ifield.getCosts()];
+
+    ifield.resetDynamicFlags();
+
+    const flags = new Array<number>(size * size).fill(0);
+    flags[2 + 2 * size] = INTEGRATE_TARGET_MASK;
+    expect([...ifield.getFlagsArray()]).toEqual(flags);
+    expect([...ifield.getCosts()]).toEqual(costs);
+  });
+});
+
+describe('IntegrationField.integrateLos shadows', () => {
+  const SIZE = 7;
+  const CENTER = { ne: 3, se: 3 };
+
+  /** Cells as `o` in sight, `x` on a shadow edge, `#` wall, `.` neither. */
+  function sightMap(obstacles: readonly (readonly [x: number, y: number, cost: number])[]): string[] {
+    const cf = new CostField(SIZE);
+    for (const [x, y, cost] of obstacles) {
+      cf.setCost(x, y, cost);
+    }
+    const field = new IntegrationField(SIZE);
+    field.integrateLos(cf, CENTER);
+    const symbol = (idx: number): string => {
+      if (cf.isImpassable(idx)) {
+        return '#';
+      }
+      const flags = field.getFlags(idx);
+      return flags & INTEGRATE_LOS_MASK ? 'o' : flags & INTEGRATE_WAVEFRONT_BLOCKED_MASK ? 'x' : '.';
+    };
+    return Array.from({ length: SIZE }, (_, y) =>
+      Array.from({ length: SIZE }, (_, x) => symbol(x + y * SIZE)).join(''),
+    );
+  }
+
+  it.each([
+    ['north', 3, 2, 'x.....x xx...xx oxx#xxo ooooooo ooooooo ooooooo ooooooo'],
+    ['north-east', 5, 2, 'oooooox oooooxx ooooo#x ooooooo ooooooo ooooooo ooooooo'],
+    ['east', 4, 3, 'oooooox oooooxx ooooxx. oooo#.. ooooxx. oooooxx oooooox'],
+    ['south-east', 5, 4, 'ooooooo ooooooo ooooooo ooooooo ooooo#x oooooxx oooooox'],
+    ['south', 3, 4, 'ooooooo ooooooo ooooooo ooooooo oxx#xxo xx...xx x.....x'],
+    ['south-west', 1, 4, 'ooooooo ooooooo ooooooo ooooooo x#ooooo xxooooo xoooooo'],
+    ['west', 2, 3, 'xoooooo xxooooo .xxoooo ..#oooo .xxoooo xxooooo xoooooo'],
+    ['north-west', 1, 2, 'xoooooo xxooooo x#ooooo ooooooo ooooooo ooooooo ooooooo'],
+  ])('casts the shadow of a wall to the %s', (_name, x, y, expected) => {
+    expect(sightMap([[x, y, 255]])).toEqual(expected.split(' '));
+  });
+
+  it('casts no shadow from a corner that another wall covers', () => {
+    expect(
+      sightMap([
+        [4, 2, 255],
+        [5, 2, 255],
+      ]),
+    ).toEqual(['oooox..', 'oooox..', 'oooo##x', 'ooooooo', 'ooooooo', 'ooooooo', 'ooooooo']);
+    expect(
+      sightMap([
+        [4, 2, 255],
+        [4, 1, 255],
+      ]),
+    ).toEqual(['oooox..', 'oooo#..', 'oooo#xx', 'ooooooo', 'ooooooo', 'ooooooo', 'ooooooo']);
+  });
+
+  it('blocks sight at a passable cell that costs more than the minimum', () => {
+    expect(sightMap([[4, 2, 10]])).toEqual([
+      'oooox..',
+      'oooox..',
+      'ooooxxx',
+      'ooooooo',
+      'ooooooo',
+      'ooooooo',
+      'ooooooo',
+    ]);
   });
 });
 
