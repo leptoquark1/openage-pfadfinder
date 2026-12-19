@@ -1,37 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { bresenhamLine } from '../src/lib/internal/bresenham.js';
 
+const SIZE = 8;
+const TARGET = { ne: 3, se: 3 };
+
+function tracedCells(cornerX: number, cornerY: number): string[] {
+  return bresenhamLine(TARGET, cornerX, cornerY, SIZE).map(idx => `${idx % SIZE},${Math.floor(idx / SIZE)}`);
+}
+
 describe('bresenhamLine', () => {
-  it('returns cells in bounds for corner top-left of target going up-left', () => {
-    const size = 10;
-    const target = { ne: 5, se: 5 };
-    // corner is top-left of target, line goes left and up
-    const cells = bresenhamLine(target, 4, 4, size);
-    expect(cells.length).toBeGreaterThan(0);
-    // All indices should be in range [0, size*size)
-    for (const idx of cells) {
-      expect(idx).toBeGreaterThanOrEqual(0);
-      expect(idx).toBeLessThan(size * size);
-    }
+  it.each([
+    ['left and up', 3, 2, ['2,1', '2,0']],
+    ['left and down', 3, 5, ['2,5', '2,6', '2,7', '1,7']],
+    ['right and up', 5, 3, ['5,2', '6,2', '7,2']],
+    ['right and down', 4, 5, ['4,5', '4,6', '4,7', '5,7']],
+  ])('traces %s from the corner to the field edge', (_direction, cornerX, cornerY, expected) => {
+    expect(tracedCells(cornerX, cornerY)).toEqual(expected);
   });
 
-  it('returns cells for corner bottom-right going right-down', () => {
-    const size = 10;
-    const target = { ne: 3, se: 3 };
-    const cells = bresenhamLine(target, 6, 6, size);
-    expect(cells.length).toBeGreaterThan(0);
-    for (const idx of cells) {
-      expect(idx).toBeGreaterThanOrEqual(0);
-      expect(idx).toBeLessThan(size * size);
-    }
-  });
-
-  it('returns empty or boundary cells when corner equals target', () => {
-    const size = 5;
-    const target = { ne: 2, se: 2 };
-    const cells = bresenhamLine(target, 2, 2, size);
-    // When corner == target, dx=0 → m=Infinity, special case
-    // Just check we don't crash
-    expect(Array.isArray(cells)).toBe(true);
+  it.each([
+    ['left', 0, 2],
+    ['top', 2, 0],
+    ['right', SIZE, 5],
+    ['bottom', 5, SIZE],
+  ])('traces nothing from a corner on the %s edge of the field', (_edge, cornerX, cornerY) => {
+    expect(tracedCells(cornerX, cornerY)).toEqual([]);
   });
 });
