@@ -1,7 +1,7 @@
 import { withCrowdPreset } from '../src/world/crowd.js';
-import { Pathfinder } from '@leptoquark1/openage-pfadfinder';
+import { FLOW_PATHABLE_MASK, Pathfinder } from '@leptoquark1/openage-pfadfinder';
 import { describe, expect, it } from 'vitest';
-import { CELL_SIZE, World } from '../src/world/world.js';
+import { CELL_SIZE, SECTOR_SIZE, World } from '../src/world/world.js';
 
 const px = (cell: number) => cell * CELL_SIZE + CELL_SIZE / 2;
 
@@ -122,5 +122,27 @@ describe('the playground follows the library routes', () => {
     expect([...world.getFlowOverlay().keys()].sort((x, y) => x - y)).toEqual(
       [...route.getSectorIds()].sort((x, y) => x - y),
     );
+  });
+
+  it('keeps the flow of the first route where several routes cover a cell', () => {
+    const world = new World();
+    world.resize(24, 24);
+    expect(world.setTargetAt(px(22), px(20))).toBe(true);
+    world.addMob(px(1), px(1));
+    world.addMob(px(1), px(9));
+    world.step(0, 1000);
+
+    const routes = world.getActiveRoutes();
+    expect(routes).toHaveLength(2);
+    const expected = new Map<number, number[]>();
+    for (const { sector, flowField } of routes.flatMap(route => route.getSteps())) {
+      const shown = expected.get(sector.getId()) ?? new Array<number>(SECTOR_SIZE * SECTOR_SIZE).fill(0);
+      expected.set(
+        sector.getId(),
+        shown.map((cell, i) => ((cell & FLOW_PATHABLE_MASK) === 0 ? flowField.getCells()[i]! : cell)),
+      );
+    }
+    const overlay = new Map([...world.getFlowOverlay()].map(([id, cells]) => [id, [...cells]]));
+    expect(overlay).toEqual(expected);
   });
 });

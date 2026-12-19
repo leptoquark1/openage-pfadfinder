@@ -227,29 +227,35 @@ export class World {
   getFlowOverlay(): ReadonlyMap<SectorId, Uint8Array> {
     if (this.flowOverlayStale) {
       this.flowOverlayStale = false;
-      this.flowOverlay.clear();
-      const fields = new Set<FlowField>();
-      for (const route of this.activeRoutes()) {
-        for (const { sector, flowField } of route.getSteps()) {
-          if (fields.has(flowField)) {
-            continue;
-          }
-          fields.add(flowField);
-          let cells = this.flowOverlay.get(sector.getId());
-          if (!cells) {
-            cells = new Uint8Array(SECTOR_SIZE * SECTOR_SIZE);
-            this.flowOverlay.set(sector.getId(), cells);
-          }
-          const source = flowField.getCells();
-          for (let i = 0; i < cells.length; i++) {
-            if ((cells[i]! & FLOW_PATHABLE_MASK) === 0) {
-              cells[i] = source[i]!;
-            }
-          }
+      this.rebuildFlowOverlay();
+    }
+    return this.flowOverlay;
+  }
+
+  private rebuildFlowOverlay(): void {
+    this.flowOverlay.clear();
+    const merged = new Set<FlowField>();
+    for (const route of this.activeRoutes()) {
+      for (const { sector, flowField } of route.getSteps()) {
+        if (!merged.has(flowField)) {
+          merged.add(flowField);
+          this.mergeIntoFlowOverlay(sector.getId(), flowField.getCells());
         }
       }
     }
-    return this.flowOverlay;
+  }
+
+  private mergeIntoFlowOverlay(sectorId: SectorId, source: Uint8Array): void {
+    let cells = this.flowOverlay.get(sectorId);
+    if (!cells) {
+      cells = new Uint8Array(SECTOR_SIZE * SECTOR_SIZE);
+      this.flowOverlay.set(sectorId, cells);
+    }
+    for (let i = 0; i < cells.length; i++) {
+      if ((cells[i]! & FLOW_PATHABLE_MASK) === 0) {
+        cells[i] = source[i]!;
+      }
+    }
   }
 
   /** The distinct routes the mobs currently follow. */
