@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { stateCode } from '../src/agents.ts';
 import { HoldPosition } from '../src/arrival/hold-position.ts';
 import { StepAsideReturnHome } from '../src/arrival/step-aside.ts';
 import type { ArrivalBehavior } from '../src/arrival/types.ts';
 import { CrowdSimulation } from '../src/simulation.ts';
+import { fallbackDirection } from '../src/steering/fallback.ts';
 import type { AgentState } from '../src/types.ts';
-import { openWorld, runUntil, simulation } from './helpers.ts';
+import { type Body, contextOf, openWorld, runUntil, simulation } from './helpers.ts';
 
 function parkedSim(arrival: ArrivalBehavior = new StepAsideReturnHome()) {
   return simulation(openWorld(32, 16), { arrival, preferredModifiers: [] });
@@ -25,7 +27,33 @@ function mover(sim: CrowdSimulation, y: number): number {
   return sim.addAgent({ position: { x: 2.5, y }, radius: 0.35, maxSpeed: 1.5, goal: { ne: 28, se: Math.floor(y) } });
 }
 
+function yieldToMoverAtRest(parked: Body, moverAtRest: Body) {
+  const { ctx, store, neighborsOf } = contextOf([parked, moverAtRest]);
+  store.stateCode[1] = stateCode('MOVING');
+  const out = { x: 0, y: 0 };
+  const action = new StepAsideReturnHome({ sideStepSpeed: 0.5 }).preferredVelocity(
+    { ...ctx, neighbors: { within: () => [0, 1] } },
+    0,
+    neighborsOf(0),
+    out,
+  );
+  return { action, out };
+}
+
 describe('StepAsideReturnHome', () => {
+  it('steps straight away from a mover at rest', () => {
+    const { action, out } = yieldToMoverAtRest({ x: 5, y: 5 }, { x: 5.6, y: 5.8 });
+    expect(action).toBe('yield');
+    expect(out.x).toBeCloseTo(-0.6);
+    expect(out.y).toBeCloseTo(-0.8);
+  });
+
+  it('leaves the spot it shares with a mover at rest in the fallback direction', () => {
+    const { action, out } = yieldToMoverAtRest({ x: 5, y: 5 }, { x: 5, y: 5 });
+    expect(action).toBe('yield');
+    expect(out).toEqual(fallbackDirection(0, 1, { x: 0, y: 0 }));
+  });
+
   it('lets a mover pass a parked agent, which returns home and arrives again', () => {
     const sim = parkedSim();
     const parked = park(sim, 14.5, 8.55);
@@ -101,13 +129,17 @@ describe('StepAsideReturnHome', () => {
     expect(sim.hasArrived(idle)).toBe(false);
   });
 
-  it('continues bit-identically after a snapshot while agents yield', () => {
+  it.each([
+    { moment: 'return home', walkerBeyond: 0 },
+    { moment: 'make room for a mover', walkerBeyond: 13.5 },
+  ])('continues bit-identically after a snapshot while agents $moment', ({ walkerBeyond }) => {
     const options = () => ({ timestep: 1 / 20, arrival: new StepAsideReturnHome(), preferredModifiers: [] });
-    const world = openWorld(32, 16);
-    const sim = new CrowdSimulation(world.pathfinder, 0, options());
+    const sim = new CrowdSimulation(openWorld(32, 16).pathfinder, 0, options());
     const block = [0, 1, 2].map(k => park(sim, 14.5, 7.7 + k * 0.8));
-    mover(sim, 8.5);
-    runUntil(sim, () => block.some(id => sim.getState(id) === 'YIELDING'), 600);
+    const walker = mover(sim, 8.5);
+    const yieldingCount = () => block.filter(id => sim.getState(id) === 'YIELDING').length;
+    runUntil(sim, () => sim.getPosition(walker).x > walkerBeyond && yieldingCount() > 1, 600);
+    expect(yieldingCount()).toBeGreaterThan(1);
     const copy = CrowdSimulation.restore(openWorld(32, 16).pathfinder, 0, options(), sim.snapshot());
     for (let t = 0; t < 400; t++) {
       sim.step();
