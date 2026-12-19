@@ -151,13 +151,9 @@ function pushNeighborLine(
     return;
   }
   const leg = Math.sqrt(distSq - combinedRadiusSq);
-  const left = relX * wY - relY * wX > 0;
-  const directionX = left
-    ? (relX * leg - relY * combinedRadius) / distSq
-    : -(relX * leg + relY * combinedRadius) / distSq;
-  const directionY = left
-    ? (relX * combinedRadius + relY * leg) / distSq
-    : -(-relX * combinedRadius + relY * leg) / distSq;
+  const side = relX * wY - relY * wX > 0 ? 1 : -1;
+  const directionX = (side * (relX * leg - side * relY * combinedRadius)) / distSq;
+  const directionY = (side * (side * relX * combinedRadius + relY * leg)) / distSq;
   const along = relVx * directionX + relVy * directionY;
   lines.push(vx + 0.5 * (along * directionX - relVx), vy + 0.5 * (along * directionY - relVy), directionX, directionY);
 }
