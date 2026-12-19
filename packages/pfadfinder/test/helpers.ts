@@ -1,7 +1,10 @@
 import type { Grid } from '../src/lib/graph/grid.js';
 import type { Portal } from '../src/lib/graph/portal.js';
 import type { FlowRoute } from '../src/lib/pathfinding/flow-route.js';
+import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { PortalNode } from '../src/lib/pathfinding/portal-graph.js';
+import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
+import { buildGrid } from '../src/shared/cost-map/cost-map.js';
 import type { PortalId, SectorId, Waypoint } from '../src/shared/types.js';
 
 /** Deterministic LCG so failures are reproducible. */
@@ -11,6 +14,45 @@ export function makeRandom(seed: number): () => number {
     state = (state * 1664525 + 1013904223) >>> 0;
     return state / 0x100000000;
   };
+}
+
+export type Cell = readonly [ne: number, se: number];
+
+export function columnOf(ne: number, fromSe: number, toSe: number): Cell[] {
+  return Array.from({ length: toSe - fromSe + 1 }, (_, i) => [ne, fromSe + i]);
+}
+
+export function openGridWithWalls(
+  sectorSize: number,
+  sectorsX: number,
+  sectorsY: number,
+  walls: readonly Cell[] = [],
+): Grid {
+  const size = { width: sectorsX * sectorSize, height: sectorsY * sectorSize };
+  const costs = new Uint8Array(size.width * size.height).fill(COST_MIN);
+  for (const [ne, se] of walls) {
+    costs[ne + se * size.width] = COST_IMPASSABLE;
+  }
+  return buildGrid(costs, size, sectorSize);
+}
+
+export function pathfinderWith(grid: Grid): Pathfinder {
+  const pathfinder = new Pathfinder();
+  pathfinder.addGrid(grid);
+  return pathfinder;
+}
+
+export function floodFill(costs: Uint8Array, width: number, starts: Iterable<number>): Set<number> {
+  const reached = new Set(starts);
+  for (const idx of reached) {
+    const x = idx % width;
+    for (const next of [idx - width, x > 0 ? idx - 1 : -1, idx + width, x < width - 1 ? idx + 1 : -1]) {
+      if (costs[next] !== undefined && costs[next] !== COST_IMPASSABLE) {
+        reached.add(next);
+      }
+    }
+  }
+  return reached;
 }
 
 /**
