@@ -32,6 +32,7 @@ import {
   type ObstacleView,
 } from './crowd.js';
 import { DeterminismCheck, type DeterminismReport } from './determinism-check.js';
+import { fitsLabyrinth, generateLabyrinth, type LabyrinthCell } from './labyrinth.js';
 import { PerfMeter } from './perf.js';
 import { mapCell, mapChar, type SharedLayout, type SharedSandbox, type SharedScene, sharedSandbox } from './share.js';
 import { type TerrainId, terrainById } from './terrain.js';
@@ -110,16 +111,6 @@ const SCATTER_WALL_DENSITY = 0.22;
 /** Cell-count range of one scattered wall segment. */
 const SCATTER_SEGMENT_MIN = 2;
 const SCATTER_SEGMENT_MAX = 5;
-
-/** Chance a carved maze passage grows a second lane (two-cell-wide corridor). */
-const MAZE_WIDEN_CHANCE = 0.25;
-/** Chance a maze dead end is opened into a neighbouring corridor (braiding). */
-const MAZE_BRAID_CHANCE = 0.5;
-/** Share of maze lattice cells that becomes open rooms. */
-const MAZE_ROOM_DENSITY = 0.03;
-/** Lattice cells per room edge — a room spans `2 * extent - 1` cells. */
-const MAZE_ROOM_MIN = 2;
-const MAZE_ROOM_MAX = 3;
 
 export class World {
   private sectorsX = 0;
@@ -482,201 +473,23 @@ export class World {
    * one of them can reach every other.
    */
   generateLabyrinth(): void {
-    if (this.cols === 0 || this.rows === 0) {
+    if (!fitsLabyrinth(this.viewCols, this.viewRows)) {
       return;
     }
 
-    const mazeW = Math.floor((this.viewCols - 1) / 2);
-    const mazeH = Math.floor((this.viewRows - 1) / 2);
-    if (mazeW < 1 || mazeH < 1) {
-      return;
-    }
-
-    const inWorld = (ne: number, se: number) => ne >= 0 && se >= 0 && ne < this.viewCols && se < this.viewRows;
-    const carve = (ne: number, se: number) => {
-      this.staticCost[ne + se * this.cols] = COST_MIN;
-    };
-
-    // The labyrinth replaces every obstacle; painted walls inside the view
-    // go with the fill below.
     this.obstacles.length = 0;
     this.patrolAnchor = null;
 
-    // Everything in view is wall first; cells past the view stay free, so a
-    // widened window shows open ground instead of a wall band. The walk
-    // carves corridors and the passages between them.
-    this.staticCost.fill(COST_MIN);
-    for (let se = 0; se < this.viewRows; se++) {
-      this.staticCost.fill(COST_IMPASSABLE, se * this.cols, se * this.cols + this.viewCols);
-    }
+    const { cols, viewCols, viewRows } = this;
+    generateLabyrinth({ costs: this.staticCost, cols, viewCols, viewRows }, this.cellsKeptByLabyrinth());
 
-    const carveLattice = (idx: number) => {
-      const ne = ((idx % mazeW) * 2 + 1) | 0;
-      const se = (Math.floor(idx / mazeW) * 2 + 1) | 0;
-      this.staticCost[ne + se * this.cols] = COST_MIN;
-    };
+    this.labyrinth = this.staticCost.slice();
+    this.recountWalls();
+    this.markCellsDirty(0, 0, this.cols - 1, this.rows - 1);
+  }
 
-    const visited = new Uint8Array(mazeW * mazeH);
-    const start = Math.floor(Math.random() * mazeW * mazeH);
-    visited[start] = 1;
-    carveLattice(start);
-
-    const stack: number[] = [start];
-    while (stack.length > 0) {
-      const current = stack[stack.length - 1]!;
-      const ci = current % mazeW;
-      const cj = Math.floor(current / mazeW);
-
-      const candidates: number[] = [];
-      if (ci > 0 && !visited[current - 1]) {
-        candidates.push(current - 1);
-      }
-      if (ci < mazeW - 1 && !visited[current + 1]) {
-        candidates.push(current + 1);
-      }
-      if (cj > 0 && !visited[current - mazeW]) {
-        candidates.push(current - mazeW);
-      }
-      if (cj < mazeH - 1 && !visited[current + mazeW]) {
-        candidates.push(current + mazeW);
-      }
-
-      if (candidates.length === 0) {
-        stack.pop();
-        continue;
-      }
-
-      const next = candidates[Math.floor(Math.random() * candidates.length)]!;
-      visited[next] = 1;
-      carveLattice(next);
-
-      // The passage is the even cell between both lattice cells…
-      const passageNe = ci + (next % mazeW) + 1;
-      const passageSe = cj + Math.floor(next / mazeW) + 1;
-      carve(passageNe, passageSe);
-
-      // …and sometimes grows a second lane alongside, doubling the
-      // corridor for its whole lattice step.
-      if (Math.random() < MAZE_WIDEN_CHANCE) {
-        const horizontal = passageSe % 2 === 1;
-        const offNe = horizontal ? 0 : 1;
-        const offSe = horizontal ? 1 : 0;
-        for (const [dn, ds] of [
-          [-offNe, -offSe],
-          [offNe, offSe],
-        ] as const) {
-          const wNe = passageNe + dn;
-          const wSe = passageSe + ds;
-          if (inWorld(wNe, wSe)) {
-            carve(wNe, wSe);
-          }
-        }
-      }
-
-      stack.push(next);
-    }
-
-    // A few open rooms on the lattice, so the maze has places to breathe.
-    const rooms = Math.floor(mazeW * mazeH * MAZE_ROOM_DENSITY);
-    for (let r = 0; r < rooms; r++) {
-      const extent = MAZE_ROOM_MIN + Math.floor(Math.random() * (MAZE_ROOM_MAX - MAZE_ROOM_MIN + 1));
-      const li = Math.floor(Math.random() * (mazeW - extent + 1));
-      const lj = Math.floor(Math.random() * (mazeH - extent + 1));
-      // The room spans `2 * extent - 1` cells with the lattice cell
-      // `li, lj` as its odd/odd corner.
-      for (let se = 2 * lj; se <= 2 * (lj + extent - 1); se++) {
-        for (let ne = 2 * li; ne <= 2 * (li + extent - 1); ne++) {
-          if (inWorld(ne, se)) {
-            carve(ne, se);
-          }
-        }
-      }
-    }
-
-    // Braiding: a dead-end lattice cell opens one wall towards a free
-    // neighbour, turning dangling corridors into loops.
-    for (let idx = 0; idx < mazeW * mazeH; idx++) {
-      const ci = idx % mazeW;
-      const cj = Math.floor(idx / mazeW);
-      const ne = ci * 2 + 1;
-      const se = cj * 2 + 1;
-
-      let free = 0;
-      if (inWorld(ne - 1, se) && this.staticCost[ne - 1 + se * this.cols] === COST_MIN) {
-        free++;
-      }
-      if (inWorld(ne + 1, se) && this.staticCost[ne + 1 + se * this.cols] === COST_MIN) {
-        free++;
-      }
-      if (inWorld(ne, se - 1) && this.staticCost[ne + (se - 1) * this.cols] === COST_MIN) {
-        free++;
-      }
-      if (inWorld(ne, se + 1) && this.staticCost[ne + (se + 1) * this.cols] === COST_MIN) {
-        free++;
-      }
-      if (free > 1 || Math.random() >= MAZE_BRAID_CHANCE) {
-        continue;
-      }
-
-      const options: Array<[number, number]> = [];
-      for (const [dn, ds] of [
-        [-1, 0],
-        [1, 0],
-        [0, -1],
-        [0, 1],
-      ] as const) {
-        const wNe = ne + dn * 2;
-        const wSe = se + ds * 2;
-        // The wall's far side must be a lattice cell — walls widened
-        // to two lanes or room rims never braid, their far side is
-        // already free.
-        if (!inWorld(wNe, wSe) || wNe % 2 !== 1 || wSe % 2 !== 1) {
-          continue;
-        }
-        if (this.staticCost[wNe + wSe * this.cols] === COST_MIN) {
-          options.push([dn, ds]);
-        }
-      }
-      if (options.length > 0) {
-        const [dn, ds] = options[Math.floor(Math.random() * options.length)]!;
-        carve(ne + dn, se + ds);
-      }
-    }
-
-    // Objects keep their footing: their cells and direct neighbours stay
-    // free, and each such pocket gets an L-shaped, 4-connected passage to
-    // the nearest lattice cell. Every lattice cell is on the DFS tree, so
-    // that connects the pocket to every other one — also near the right and
-    // bottom edges, where the lattice stops short of the last column or row.
-    const keepClear = (ne: number, se: number) => {
-      if (!inWorld(ne, se)) {
-        return;
-      }
-      this.staticCost[ne + se * this.cols] = COST_MIN;
-    };
-    const nearestLattice = (v: number, size: number) => Math.min(Math.max(v % 2 === 1 ? v : v - 1, 1), size * 2 - 1);
-    const anchor = (ne: number, se: number) => {
-      if (!inWorld(ne, se)) {
-        return;
-      }
-      keepClear(ne, se);
-      keepClear(ne - 1, se);
-      keepClear(ne + 1, se);
-      keepClear(ne, se - 1);
-      keepClear(ne, se + 1);
-      const toNe = nearestLattice(ne, mazeW);
-      const toSe = nearestLattice(se, mazeH);
-      for (let n = Math.min(ne, toNe); n <= Math.max(ne, toNe); n++) {
-        keepClear(n, se);
-      }
-      for (let s = Math.min(se, toSe); s <= Math.max(se, toSe); s++) {
-        keepClear(toNe, s);
-      }
-    };
-
-    if (this.target) {
-      anchor(this.target.ne, this.target.se);
-    }
+  private cellsKeptByLabyrinth(): LabyrinthCell[] {
+    const cells: LabyrinthCell[] = this.target ? [this.target] : [];
     for (const mob of this.mobs) {
       // Every cell the mob's body overlaps, not just its centre — a mob
       // standing near a cell edge must not end up half inside a wall.
@@ -686,19 +499,16 @@ export class World {
       const seEnd = Math.floor((mob.y + MOB_RADIUS) / CELL_SIZE);
       for (let se = seStart; se <= seEnd; se++) {
         for (let ne = neStart; ne <= neEnd; ne++) {
-          anchor(ne, se);
+          cells.push({ ne, se });
         }
       }
       // The spawn point too: a mob returns there after reaching the target.
       const spawn = this.cellAt(mob.spawnX, mob.spawnY);
       if (spawn) {
-        anchor(spawn.ne, spawn.se);
+        cells.push(spawn);
       }
     }
-
-    this.labyrinth = this.staticCost.slice();
-    this.recountWalls();
-    this.markCellsDirty(0, 0, this.cols - 1, this.rows - 1);
+    return cells;
   }
 
   /** True while a generated labyrinth is active and can be removed. */
