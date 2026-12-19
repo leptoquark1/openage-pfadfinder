@@ -1,4 +1,4 @@
-import type { CrowdContext, NavigationView, NeighborList } from '../context.js';
+import type { AgentView, CrowdContext, NavigationView, NeighborList } from '../context.js';
 import { nonNegative, positive } from '../options.js';
 import type { Vec2 } from '../vec2.js';
 import type { VelocitySolver } from './types.js';
@@ -7,6 +7,11 @@ export interface OrcaSolverOptions {
   /** Collisions with other agents are avoided for this long (seconds); larger values react earlier and more cautiously. Default 2. */
   readonly timeHorizon?: number;
   readonly obstacleTimeHorizon?: number;
+}
+
+interface LineRange {
+  left: number;
+  right: number;
 }
 
 const RVO_EPSILON = 0.00001;
@@ -93,8 +98,6 @@ export class OrcaSolver implements VelocitySolver {
     const agents = ctx.agents;
     const x = agents.x(i);
     const y = agents.y(i);
-    const vx = agents.vx(i);
-    const vy = agents.vy(i);
     const radius = agents.radius(i);
     const maxSpeed = agents.maxSpeed(i);
     const invTimeHorizon = 1 / this.timeHorizon;
@@ -106,59 +109,7 @@ export class OrcaSolver implements VelocitySolver {
     }
     const obstacleCount = lines.count;
     for (let n = 0; n < neighbors.count; n++) {
-      const j = neighbors.index[n]!;
-      const relX = agents.x(j) - x;
-      const relY = agents.y(j) - y;
-      const relVx = vx - agents.vx(j);
-      const relVy = vy - agents.vy(j);
-      const distSq = relX * relX + relY * relY;
-      const combinedRadius = radius + agents.radius(j);
-      const combinedRadiusSq = combinedRadius * combinedRadius;
-      let directionX: number;
-      let directionY: number;
-      let uX: number;
-      let uY: number;
-      if (distSq > combinedRadiusSq) {
-        const wX = relVx - invTimeHorizon * relX;
-        const wY = relVy - invTimeHorizon * relY;
-        const wLengthSq = wX * wX + wY * wY;
-        const dotProduct = wX * relX + wY * relY;
-        if (dotProduct < 0 && dotProduct * dotProduct > combinedRadiusSq * wLengthSq) {
-          const wLength = Math.sqrt(wLengthSq);
-          const unitX = wX / wLength;
-          const unitY = wY / wLength;
-          directionX = unitY;
-          directionY = -unitX;
-          uX = (combinedRadius * invTimeHorizon - wLength) * unitX;
-          uY = (combinedRadius * invTimeHorizon - wLength) * unitY;
-        } else {
-          const leg = Math.sqrt(distSq - combinedRadiusSq);
-          if (relX * wY - relY * wX > 0) {
-            directionX = (relX * leg - relY * combinedRadius) / distSq;
-            directionY = (relX * combinedRadius + relY * leg) / distSq;
-          } else {
-            directionX = -(relX * leg + relY * combinedRadius) / distSq;
-            directionY = -(-relX * combinedRadius + relY * leg) / distSq;
-          }
-          const along = relVx * directionX + relVy * directionY;
-          uX = along * directionX - relVx;
-          uY = along * directionY - relVy;
-        }
-      } else {
-        const wX = relVx - invTimeStep * relX;
-        const wY = relVy - invTimeStep * relY;
-        const wLength = Math.sqrt(wX * wX + wY * wY);
-        if (wLength < RVO_EPSILON) {
-          continue;
-        }
-        const unitX = wX / wLength;
-        const unitY = wY / wLength;
-        directionX = unitY;
-        directionY = -unitX;
-        uX = (combinedRadius * invTimeStep - wLength) * unitX;
-        uY = (combinedRadius * invTimeStep - wLength) * unitY;
-      }
-      lines.push(vx + 0.5 * uX, vy + 0.5 * uY, directionX, directionY);
+      pushNeighborLine(agents, i, neighbors.index[n]!, invTimeHorizon, invTimeStep, lines);
     }
     const turn = lines.count > obstacleCount ? SYMMETRY_BREAKING_TURN : 0;
     const optX = preferred.x - turn * preferred.y;
@@ -168,6 +119,48 @@ export class OrcaSolver implements VelocitySolver {
       linearProgram3(lines, obstacleCount, failedLine, maxSpeed, out, this.projected);
     }
   }
+}
+
+function pushNeighborLine(
+  agents: AgentView,
+  i: number,
+  j: number,
+  invTimeHorizon: number,
+  invTimeStep: number,
+  lines: OrcaLines,
+): void {
+  const vx = agents.vx(i);
+  const vy = agents.vy(i);
+  const relX = agents.x(j) - agents.x(i);
+  const relY = agents.y(j) - agents.y(i);
+  const relVx = vx - agents.vx(j);
+  const relVy = vy - agents.vy(j);
+  const distSq = relX * relX + relY * relY;
+  const combinedRadius = agents.radius(i) + agents.radius(j);
+  const combinedRadiusSq = combinedRadius * combinedRadius;
+  const overlapping = distSq <= combinedRadiusSq;
+  const invTime = overlapping ? invTimeStep : invTimeHorizon;
+  const wX = relVx - invTime * relX;
+  const wY = relVy - invTime * relY;
+  const wLengthSq = wX * wX + wY * wY;
+  const dotProduct = wX * relX + wY * relY;
+  if (overlapping || (dotProduct < 0 && dotProduct * dotProduct > combinedRadiusSq * wLengthSq)) {
+    const wLength = Math.sqrt(wLengthSq);
+    if (overlapping && wLength < RVO_EPSILON) {
+      return;
+    }
+    const unitX = wX / wLength;
+    const unitY = wY / wLength;
+    const u = combinedRadius * invTime - wLength;
+    lines.push(vx + 0.5 * (u * unitX), vy + 0.5 * (u * unitY), unitY, -unitX);
+    return;
+  }
+  const leg = Math.sqrt(distSq - combinedRadiusSq);
+  const side = relX * wY - relY * wX > 0 ? 1 : -1;
+  const directionX = (side * (relX * leg - side * relY * combinedRadius)) / distSq;
+  const directionY = (side * (side * relX * combinedRadius + relY * leg)) / distSq;
+  const along = relVx * directionX + relVy * directionY;
+  lines.push(vx + 0.5 * (along * directionX - relVx), vy + 0.5 * (along * directionY - relVy), directionX, directionY);
 }
 
 function pushObstacleLines(
@@ -191,11 +184,7 @@ function pushObstacleLines(
       const awayX = x - Math.max(ne, Math.min(x, ne + 1));
       const awayY = y - Math.max(se, Math.min(y, se + 1));
       const distSq = awayX * awayX + awayY * awayY;
-      const cornerInsideWall =
-        awayX !== 0 &&
-        awayY !== 0 &&
-        (nav.isBlocked(ne + Math.sign(awayX), se) || nav.isBlocked(ne, se + Math.sign(awayY)));
-      if (distSq === 0 || distSq > rangeSq || cornerInsideWall) {
+      if (distSq === 0 || distSq > rangeSq || isCornerInsideWall(nav, ne, se, awayX, awayY)) {
         continue;
       }
       const dist = Math.sqrt(distSq);
@@ -205,6 +194,12 @@ function pushObstacleLines(
       lines.push(-normalX * approachSpeed, -normalY * approachSpeed, normalY, -normalX);
     }
   }
+}
+
+function isCornerInsideWall(nav: NavigationView, ne: number, se: number, awayX: number, awayY: number): boolean {
+  return (
+    awayX !== 0 && awayY !== 0 && (nav.isBlocked(ne + Math.sign(awayX), se) || nav.isBlocked(ne, se + Math.sign(awayY)))
+  );
 }
 
 export function linearProgram1(
@@ -226,39 +221,40 @@ export function linearProgram1(
     return false;
   }
   const sqrtDiscriminant = Math.sqrt(discriminant);
-  let tLeft = -dotProduct - sqrtDiscriminant;
-  let tRight = -dotProduct + sqrtDiscriminant;
+  const range: LineRange = { left: -dotProduct - sqrtDiscriminant, right: -dotProduct + sqrtDiscriminant };
   for (let k = 0; k < lineNo; k++) {
     const otherDirectionX = lines.directionX[k]!;
     const otherDirectionY = lines.directionY[k]!;
     const denominator = directionX * otherDirectionY - directionY * otherDirectionX;
     const numerator = otherDirectionX * (pointY - lines.pointY[k]!) - otherDirectionY * (pointX - lines.pointX[k]!);
-    if (Math.abs(denominator) <= RVO_EPSILON) {
-      if (numerator < 0) {
-        return false;
-      }
-      continue;
-    }
-    const t = numerator / denominator;
-    if (denominator >= 0) {
-      tRight = Math.min(tRight, t);
-    } else {
-      tLeft = Math.max(tLeft, t);
-    }
-    if (tLeft > tRight) {
+    clipRange(range, numerator, denominator);
+    if (range.left > range.right) {
       return false;
     }
   }
   let t: number;
   if (directionOpt) {
-    t = optX * directionX + optY * directionY > 0 ? tRight : tLeft;
+    t = optX * directionX + optY * directionY > 0 ? range.right : range.left;
   } else {
     t = directionX * (optX - pointX) + directionY * (optY - pointY);
-    t = Math.max(tLeft, Math.min(t, tRight));
+    t = Math.max(range.left, Math.min(t, range.right));
   }
   result.x = pointX + t * directionX;
   result.y = pointY + t * directionY;
   return true;
+}
+
+function clipRange(range: LineRange, numerator: number, denominator: number): void {
+  if (Math.abs(denominator) > RVO_EPSILON) {
+    const t = numerator / denominator;
+    if (denominator >= 0) {
+      range.right = Math.min(range.right, t);
+    } else {
+      range.left = Math.max(range.left, t);
+    }
+  } else if (numerator < 0) {
+    range.right = Number.NEGATIVE_INFINITY;
+  }
 }
 
 export function linearProgram2(
@@ -308,47 +304,53 @@ export function linearProgram3(
     if (violates(lines, k, result.x, result.y) <= distance) {
       continue;
     }
-    const directionX = lines.directionX[k]!;
-    const directionY = lines.directionY[k]!;
-    const pointX = lines.pointX[k]!;
-    const pointY = lines.pointY[k]!;
-    projected.clear();
-    for (let j = 0; j < obstacleCount; j++) {
-      projected.push(lines.pointX[j]!, lines.pointY[j]!, lines.directionX[j]!, lines.directionY[j]!);
-    }
-    for (let j = obstacleCount; j < k; j++) {
-      const otherDirectionX = lines.directionX[j]!;
-      const otherDirectionY = lines.directionY[j]!;
-      const otherPointX = lines.pointX[j]!;
-      const otherPointY = lines.pointY[j]!;
-      const determinant = directionX * otherDirectionY - directionY * otherDirectionX;
-      let projectedPointX: number;
-      let projectedPointY: number;
-      if (Math.abs(determinant) <= RVO_EPSILON) {
-        if (directionX * otherDirectionX + directionY * otherDirectionY > 0) {
-          continue;
-        }
-        projectedPointX = 0.5 * (pointX + otherPointX);
-        projectedPointY = 0.5 * (pointY + otherPointY);
-      } else {
-        const along =
-          (otherDirectionX * (pointY - otherPointY) - otherDirectionY * (pointX - otherPointX)) / determinant;
-        projectedPointX = pointX + along * directionX;
-        projectedPointY = pointY + along * directionY;
-      }
-      const bisectorX = otherDirectionX - directionX;
-      const bisectorY = otherDirectionY - directionY;
-      const bisectorLength = Math.sqrt(bisectorX * bisectorX + bisectorY * bisectorY);
-      projected.push(projectedPointX, projectedPointY, bisectorX / bisectorLength, bisectorY / bisectorLength);
-    }
+    projectLines(lines, obstacleCount, k, projected);
     const previousX = result.x;
     const previousY = result.y;
-    if (linearProgram2(projected, radius, -directionY, directionX, true, result) < projected.count) {
+    if (
+      linearProgram2(projected, radius, -lines.directionY[k]!, lines.directionX[k]!, true, result) < projected.count
+    ) {
       result.x = previousX;
       result.y = previousY;
     }
     distance = violates(lines, k, result.x, result.y);
   }
+}
+
+function projectLines(lines: OrcaLines, obstacleCount: number, k: number, projected: OrcaLines): void {
+  projected.clear();
+  for (let j = 0; j < obstacleCount; j++) {
+    projected.push(lines.pointX[j]!, lines.pointY[j]!, lines.directionX[j]!, lines.directionY[j]!);
+  }
+  for (let j = obstacleCount; j < k; j++) {
+    pushEquidistantLine(lines, k, j, projected);
+  }
+}
+
+function pushEquidistantLine(lines: OrcaLines, k: number, j: number, projected: OrcaLines): void {
+  const directionX = lines.directionX[k]!;
+  const directionY = lines.directionY[k]!;
+  const pointX = lines.pointX[k]!;
+  const pointY = lines.pointY[k]!;
+  const otherDirectionX = lines.directionX[j]!;
+  const otherDirectionY = lines.directionY[j]!;
+  const otherPointX = lines.pointX[j]!;
+  const otherPointY = lines.pointY[j]!;
+  const determinant = directionX * otherDirectionY - directionY * otherDirectionX;
+  const parallel = Math.abs(determinant) <= RVO_EPSILON;
+  if (parallel && directionX * otherDirectionX + directionY * otherDirectionY > 0) {
+    return;
+  }
+  const along = (otherDirectionX * (pointY - otherPointY) - otherDirectionY * (pointX - otherPointX)) / determinant;
+  const bisectorX = otherDirectionX - directionX;
+  const bisectorY = otherDirectionY - directionY;
+  const bisectorLength = Math.sqrt(bisectorX * bisectorX + bisectorY * bisectorY);
+  projected.push(
+    parallel ? 0.5 * (pointX + otherPointX) : pointX + along * directionX,
+    parallel ? 0.5 * (pointY + otherPointY) : pointY + along * directionY,
+    bisectorX / bisectorLength,
+    bisectorY / bisectorLength,
+  );
 }
 
 function violates(lines: OrcaLines, k: number, x: number, y: number): number {
