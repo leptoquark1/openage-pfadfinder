@@ -10,7 +10,7 @@ import {
   type TileDelta,
 } from '@leptoquark1/openage-pfadfinder';
 import { isSweepClear } from '../collision/walls.js';
-import type { CrowdContext, NavigationView } from '../context.js';
+import type { AgentView, CrowdContext, NavigationView } from '../context.js';
 import { integer, nonNegative, positive } from '../options.js';
 import { SnapshotError, type SnapshotReader, type SnapshotWriter } from '../snapshot.js';
 import type { AgentId } from '../types.js';
@@ -194,34 +194,19 @@ export class FlowRouteGuidance implements GuidanceProvider {
   preferredVelocity(ctx: CrowdContext, i: number, out: Vec2): GuidanceStatus {
     out.x = 0;
     out.y = 0;
-    const agents = ctx.agents;
-    const nav = ctx.navigation;
+    const { agents, navigation: nav } = ctx;
     const goalNe = agents.goalNe(i);
     const goalSe = agents.goalSe(i);
-    const key = this.keyOf(agents.group(i), goalNe, goalSe, nav.width, nav.height);
-    const id = agents.id(i);
-    let guide = this.guides.get(id);
-    if (!guide || guide.key !== key) {
-      guide = { key, route: null, unreachableTick: -1, unreachableEpoch: -1 };
-      this.guides.set(id, guide);
-    }
-
-    const x = agents.x(i);
-    const y = agents.y(i);
-    const ne = Math.floor(x);
-    const se = Math.floor(y);
-    const radius = agents.radius(i);
-
-    const targetX = agents.targetX(i);
-    const targetY = agents.targetY(i);
-
-    if (goalNe < 0 || goalSe < 0 || goalNe >= nav.width || goalSe >= nav.height || nav.isBlocked(goalNe, goalSe)) {
+    const guide = this.guideOf(ctx, i);
+    if (nav.isBlocked(goalNe, goalSe)) {
       return GuidanceStatus.UNREACHABLE;
     }
-    if (withinDistance(x, y, targetX, targetY, this.lookahead) && seesOwnTarget(ctx, i)) {
-      aimAt(agents, i, targetX, targetY, this.slowRadius, out);
+    if (this.isTargetAhead(agents, i) && seesOwnTarget(ctx, i)) {
+      aimAt(agents, i, agents.targetX(i), agents.targetY(i), this.slowRadius, out);
       return GuidanceStatus.OK;
     }
+    const ne = Math.floor(agents.x(i));
+    const se = Math.floor(agents.y(i));
     if (ne === goalNe && se === goalSe) {
       aimAt(agents, i, goalNe + 0.5, goalSe + 0.5, this.slowRadius, out);
       return GuidanceStatus.OK;
@@ -229,42 +214,61 @@ export class FlowRouteGuidance implements GuidanceProvider {
     if (nav.isBlocked(ne, se)) {
       return GuidanceStatus.OK;
     }
-    if (
-      guide.unreachableTick >= 0 &&
-      guide.unreachableEpoch === this.epoch &&
-      this.tick - guide.unreachableTick < this.retryInterval
-    ) {
-      return GuidanceStatus.UNREACHABLE;
-    }
-
-    const rec = this.routeFor(guide, key, ne, se, goalNe, goalSe);
+    const rec = this.routeFor(guide, ne, se, { ne: goalNe, se: goalSe });
     if (rec === 'unreachable') {
       return GuidanceStatus.UNREACHABLE;
     }
-    if (!rec) {
-      return GuidanceStatus.OK;
+    if (rec) {
+      rec.lastUsed = this.tick;
+      const aimCell = this.aimCellFor(ctx, i, rec);
+      const aimNe = aimCell % nav.width;
+      const aimSe = (aimCell - aimNe) / nav.width;
+      aimAt(agents, i, aimNe + 0.5, aimSe + 0.5, this.slowRadius, out);
     }
-    rec.lastUsed = this.tick;
+    return GuidanceStatus.OK;
+  }
 
-    const width = nav.width;
-    const cell = ne + se * width;
+  private guideOf({ agents, navigation }: CrowdContext, i: number): AgentGuide {
+    const id = agents.id(i);
+    const key = this.keyOf(agents.group(i), agents.goalNe(i), agents.goalSe(i), navigation.width, navigation.height);
+    const existing = this.guides.get(id);
+    if (existing?.key === key) {
+      return existing;
+    }
+    const guide: AgentGuide = { key, route: null, unreachableTick: -1, unreachableEpoch: -1 };
+    this.guides.set(id, guide);
+    return guide;
+  }
+
+  private isTargetAhead(agents: AgentView, i: number): boolean {
+    return withinDistance(agents.x(i), agents.y(i), agents.targetX(i), agents.targetY(i), this.lookahead);
+  }
+
+  private aimCellFor({ agents, navigation: nav }: CrowdContext, i: number, rec: RouteRecord): number {
+    const x = agents.x(i);
+    const y = agents.y(i);
+    const radius = agents.radius(i);
+    const shared = this.sharedAimCell(nav, rec, Math.floor(x), Math.floor(y), radius);
+    const sharedNe = shared % nav.width;
+    const sharedSe = Math.floor(shared / nav.width);
+    return isSweepClear(nav, x, y, sharedNe + 0.5, sharedSe + 0.5, radius)
+      ? shared
+      : this.aimAlong(nav, rec.route, x, y, radius);
+  }
+
+  private sharedAimCell(nav: NavigationView, rec: RouteRecord, ne: number, se: number, radius: number): number {
     let aims = rec.aimsByRadius.get(radius);
     if (!aims) {
       aims = new Map();
       rec.aimsByRadius.set(radius, aims);
     }
+    const cell = ne + se * nav.width;
     let aimCell = aims.get(cell);
     if (aimCell === undefined) {
-      aimCell = this.aimAlong(nav, rec.route, ne + 0.5, se + 0.5, radius, goalNe, goalSe);
+      aimCell = this.aimAlong(nav, rec.route, ne + 0.5, se + 0.5, radius);
       aims.set(cell, aimCell);
     }
-    if (!isSweepClear(nav, x, y, (aimCell % width) + 0.5, Math.floor(aimCell / width) + 0.5, radius)) {
-      aimCell = this.aimAlong(nav, rec.route, x, y, radius, goalNe, goalSe);
-    }
-    const aimNe = aimCell % width;
-    const aimSe = (aimCell - aimNe) / width;
-    aimAt(agents, i, aimNe + 0.5, aimSe + 0.5, this.slowRadius, out);
-    return GuidanceStatus.OK;
+    return aimCell;
   }
 
   invalidate(sectors: ReadonlySet<SectorId>, level: Invalidation): void {
@@ -317,48 +321,11 @@ export class FlowRouteGuidance implements GuidanceProvider {
     this.saveVersionMap(writer, this.staleAt);
     this.saveVersionMap(writer, this.unsafeAt);
 
-    const records = new Map<RouteRecord, number>();
-    const collect = (rec: RouteRecord | null) => {
-      if (rec && !records.has(rec)) {
-        records.set(rec, records.size);
-      }
-    };
-    for (const list of this.routes.values()) {
-      list.forEach(collect);
-    }
-    for (const guide of this.guides.values()) {
-      collect(guide.route);
-    }
-    const fieldIndexByContent = new Map<string, number>();
-    const fieldIndex = new Map<FlowField, number>();
-    const uniqueFields: FlowField[] = [];
-    for (const rec of records.keys()) {
-      for (const { flowField } of rec.route.getSteps()) {
-        const content = flowField.getCells().join();
-        let index = fieldIndexByContent.get(content);
-        if (index === undefined) {
-          index = uniqueFields.push(flowField) - 1;
-          fieldIndexByContent.set(content, index);
-        }
-        fieldIndex.set(flowField, index);
-      }
-    }
-
-    writer.number(uniqueFields.length);
-    for (const field of uniqueFields) {
-      writer.number(field.getSize());
-      writer.byteArray(field.getCells());
-    }
+    const records = this.indexRecords();
+    const fieldIndex = this.saveFlowFields(writer, records.keys());
     writer.number(records.size);
     for (const rec of records.keys()) {
-      const target = rec.route.getTarget();
-      writer.number(target.ne);
-      writer.number(target.se);
-      writer.numbers(rec.route.getSteps().flatMap(step => [step.sector.getId(), fieldIndex.get(step.flowField)!]));
-      writer.numbers(rec.sectorIds);
-      writer.numbers(rec.costFields.map((costField, k) => costField.getVersion() - rec.versions[k]!));
-      writer.number(rec.status);
-      writer.number(rec.lastUsed);
+      saveRecord(writer, rec, fieldIndex);
     }
     writer.number(this.routes.size);
     for (const [key, list] of this.routes) {
@@ -377,6 +344,35 @@ export class FlowRouteGuidance implements GuidanceProvider {
     }
   }
 
+  private indexRecords(): Map<RouteRecord, number> {
+    const shared = [...this.routes.values()].flat();
+    const followed = [...this.guides.values()].flatMap(guide => guide.route ?? []);
+    return new Map([...new Set([...shared, ...followed])].map((rec, index) => [rec, index]));
+  }
+
+  private saveFlowFields(writer: SnapshotWriter, records: Iterable<RouteRecord>): Map<FlowField, number> {
+    const indexByContent = new Map<string, number>();
+    const fieldIndex = new Map<FlowField, number>();
+    const uniqueFields: FlowField[] = [];
+    for (const rec of records) {
+      for (const { flowField } of rec.route.getSteps()) {
+        const content = flowField.getCells().join();
+        let index = indexByContent.get(content);
+        if (index === undefined) {
+          index = uniqueFields.push(flowField) - 1;
+          indexByContent.set(content, index);
+        }
+        fieldIndex.set(flowField, index);
+      }
+    }
+    writer.number(uniqueFields.length);
+    for (const field of uniqueFields) {
+      writer.number(field.getSize());
+      writer.byteArray(field.getCells());
+    }
+    return fieldIndex;
+  }
+
   loadState(reader: SnapshotReader): void {
     this.dispose();
     this.epoch = reader.number();
@@ -390,37 +386,8 @@ export class FlowRouteGuidance implements GuidanceProvider {
     this.loadVersionMap(reader, this.staleAt);
     this.loadVersionMap(reader, this.unsafeAt);
 
-    const fields: FlowField[] = [];
-    for (let n = reader.number(); n > 0; n--) {
-      const field = new FlowField(reader.number());
-      const cells = reader.byteArray();
-      if (cells.length !== field.getCells().length) {
-        throw new SnapshotError('flow field size differs from the snapshot');
-      }
-      field.getCells().set(cells);
-      fields.push(field);
-    }
-    const records: RouteRecord[] = [];
-    for (let n = reader.number(); n > 0; n--) {
-      const target = { ne: reader.number(), se: reader.number() };
-      const stepData = reader.numbers();
-      const steps: FlowStep[] = [];
-      for (let k = 0; k < stepData.length; k += 2) {
-        steps.push({ sector: this.sectorOf(stepData[k]!), flowField: fields[stepData[k + 1]!]! });
-      }
-      const sectorIds = [...reader.numbers()];
-      const costFields = sectorIds.map(id => this.sectorOf(id).getCostField());
-      const offsets = reader.numbers();
-      records.push({
-        route: new FlowRoute(this.grid, steps, target),
-        costFields,
-        sectorIds,
-        versions: costFields.map((costField, k) => costField.getVersion() - offsets[k]!),
-        status: reader.number(),
-        lastUsed: reader.number(),
-        aimsByRadius: new Map(),
-      });
-    }
+    const fields = loadList(reader, loadFlowField);
+    const records = loadList(reader, () => this.loadRecord(reader, fields));
     for (let n = reader.number(); n > 0; n--) {
       const key = reader.number();
       this.routes.set(
@@ -437,6 +404,27 @@ export class FlowRouteGuidance implements GuidanceProvider {
         unreachableEpoch: unreachableEpoch!,
       });
     }
+  }
+
+  private loadRecord(reader: SnapshotReader, fields: readonly FlowField[]): RouteRecord {
+    const target = { ne: reader.number(), se: reader.number() };
+    const stepData = reader.numbers();
+    const steps: FlowStep[] = [];
+    for (let k = 0; k < stepData.length; k += 2) {
+      steps.push({ sector: this.sectorOf(stepData[k]!), flowField: fields[stepData[k + 1]!]! });
+    }
+    const sectorIds = [...reader.numbers()];
+    const costFields = sectorIds.map(id => this.sectorOf(id).getCostField());
+    const offsets = reader.numbers();
+    return {
+      route: new FlowRoute(this.grid, steps, target),
+      costFields,
+      sectorIds,
+      versions: costFields.map((costField, k) => costField.getVersion() - offsets[k]!),
+      status: reader.number(),
+      lastUsed: reader.number(),
+      aimsByRadius: new Map(),
+    };
   }
 
   private saveVersionMap(writer: SnapshotWriter, versions: ReadonlyMap<SectorId, number>): void {
@@ -459,53 +447,54 @@ export class FlowRouteGuidance implements GuidanceProvider {
     return sector;
   }
 
-  private routeFor(
-    guide: AgentGuide,
-    key: number,
-    ne: number,
-    se: number,
-    goalNe: number,
-    goalSe: number,
-  ): RouteRecord | null | 'unreachable' {
+  private routeFor(guide: AgentGuide, ne: number, se: number, goal: TileDelta): RouteRecord | null | 'unreachable' {
+    if (this.waitsForRetry(guide)) {
+      return 'unreachable';
+    }
     const own = guide.route;
-    if (own && own.status === FRESH && own.route.next(ne, se)) {
-      return own;
+    const fresh = this.freshRouteFrom(guide, ne, se);
+    if (fresh) {
+      guide.route = fresh;
+      return fresh;
     }
-    const list = this.routes.get(key);
-    if (list) {
-      for (const rec of list) {
-        if (rec.status === FRESH && rec !== own && rec.route.next(ne, se)) {
-          guide.route = rec;
-          return rec;
-        }
-      }
-    }
-    const urgent = own !== null && own.status === UNSAFE;
-    if (this.budget > 0 || urgent) {
+    const urgent = own?.status === UNSAFE;
+    if (urgent || this.budget > 0) {
       if (!urgent) {
         this.budget--;
       }
-      const planned = this.plan(key, ne, se, goalNe, goalSe);
-      if (!planned) {
-        guide.route = null;
-        guide.unreachableTick = this.tick;
-        guide.unreachableEpoch = this.epoch;
-        return 'unreachable';
-      }
-      guide.unreachableTick = -1;
-      guide.route = planned;
-      return planned.route.next(ne, se) ? planned : null;
+      return this.planFor(guide, ne, se, goal);
     }
-    if (own && own.status === STALE && own.route.next(ne, se)) {
-      return own;
-    }
-    return null;
+    return own?.status === STALE && own.route.next(ne, se) ? own : null;
   }
 
-  private plan(key: number, ne: number, se: number, goalNe: number, goalSe: number): RouteRecord | null {
+  private waitsForRetry(guide: AgentGuide): boolean {
+    return (
+      guide.unreachableTick >= 0 &&
+      guide.unreachableEpoch === this.epoch &&
+      this.tick - guide.unreachableTick < this.retryInterval
+    );
+  }
+
+  private freshRouteFrom({ key, route: own }: AgentGuide, ne: number, se: number): RouteRecord | undefined {
+    const isFreshFromHere = (rec: RouteRecord) => rec.status === FRESH && rec.route.next(ne, se) !== null;
+    return own && isFreshFromHere(own) ? own : this.routes.get(key)?.find(isFreshFromHere);
+  }
+
+  private planFor(guide: AgentGuide, ne: number, se: number, goal: TileDelta): RouteRecord | null | 'unreachable' {
+    const planned = this.plan(guide.key, { ne, se }, goal);
+    guide.route = planned;
+    if (!planned) {
+      guide.unreachableTick = this.tick;
+      guide.unreachableEpoch = this.epoch;
+      return 'unreachable';
+    }
+    guide.unreachableTick = -1;
+    return planned.route.next(ne, se) ? planned : null;
+  }
+
+  private plan(key: number, start: TileDelta, target: TileDelta): RouteRecord | null {
     this.plans++;
-    const target: TileDelta = { ne: goalNe, se: goalSe };
-    const route = this.pathfinder.getFlowRoute({ gridId: this.gridId, start: { ne, se }, target });
+    const route = this.pathfinder.getFlowRoute({ gridId: this.gridId, start, target });
     if (!route) {
       return null;
     }
@@ -557,63 +546,30 @@ export class FlowRouteGuidance implements GuidanceProvider {
     return this.grid.getSector(sectorId)?.getCostField().getVersion();
   }
 
-  private aimAlong(
-    nav: NavigationView,
-    route: FlowRoute,
-    x: number,
-    y: number,
-    radius: number,
-    goalNe: number,
-    goalSe: number,
-  ): number {
-    const ne = Math.floor(x);
-    const se = Math.floor(y);
-    const next = route.next(ne, se)!;
-    const jumpsToGoal = Math.abs(next.ne - ne) > 1 || Math.abs(next.se - se) > 1;
-    if (jumpsToGoal && !isSweepClear(nav, x, y, next.ne + 0.5, next.se + 0.5, radius)) {
-      const step = route.nextAlongFlow(ne, se)!;
-      return step.ne + step.se * nav.width;
+  private aimAlong(nav: NavigationView, route: FlowRoute, x: number, y: number, radius: number): number {
+    const goal = route.getTarget();
+    const canSweepTo = (cell: TileDelta) => isSweepClear(nav, x, y, cell.ne + 0.5, cell.se + 0.5, radius);
+    let previous: TileDelta = { ne: Math.floor(x), se: Math.floor(y) };
+    let current = route.next(previous.ne, previous.se)!;
+    if (!isNeighborCell(previous, current) && !canSweepTo(current)) {
+      return cellIndex(route.nextAlongFlow(previous.ne, previous.se)!, nav.width);
     }
-    let aimNe = next.ne;
-    let aimSe = next.se;
-    let curNe = next.ne;
-    let curSe = next.se;
-    let dirNe = curNe - ne;
-    let dirSe = curSe - se;
-    let ahead = 1;
-    let blocked = false;
-    while (ahead < this.lookahead && !(curNe === goalNe && curSe === goalSe)) {
-      const further = route.next(curNe, curSe);
+    let aim = current;
+    for (let ahead = 1; ahead < this.lookahead && !isSameCell(current, goal); ahead++) {
+      const further = route.next(current.ne, current.se);
       if (!further) {
         break;
       }
-      const dNe = further.ne - curNe;
-      const dSe = further.se - curSe;
-      if (dNe !== dirNe || dSe !== dirSe) {
-        if (!(curNe === aimNe && curSe === aimSe)) {
-          if (!isSweepClear(nav, x, y, curNe + 0.5, curSe + 0.5, radius)) {
-            blocked = true;
-            break;
-          }
-          aimNe = curNe;
-          aimSe = curSe;
+      if (turnsAt(previous, current, further) && !isSameCell(current, aim)) {
+        if (!canSweepTo(current)) {
+          return cellIndex(aim, nav.width);
         }
-        dirNe = dNe;
-        dirSe = dSe;
+        aim = current;
       }
-      curNe = further.ne;
-      curSe = further.se;
-      ahead++;
+      previous = current;
+      current = further;
     }
-    if (
-      !blocked &&
-      !(curNe === aimNe && curSe === aimSe) &&
-      isSweepClear(nav, x, y, curNe + 0.5, curSe + 0.5, radius)
-    ) {
-      aimNe = curNe;
-      aimSe = curSe;
-    }
-    return aimNe + aimSe * nav.width;
+    return cellIndex(canSweepTo(current) ? current : aim, nav.width);
   }
 
   private keyOf(group: number, ne: number, se: number, width: number, height: number): number {
@@ -624,4 +580,49 @@ export class FlowRouteGuidance implements GuidanceProvider {
     }
     return (slot * height + se) * width + ne;
   }
+}
+
+function saveRecord(writer: SnapshotWriter, rec: RouteRecord, fieldIndex: ReadonlyMap<FlowField, number>): void {
+  const target = rec.route.getTarget();
+  writer.number(target.ne);
+  writer.number(target.se);
+  writer.numbers(rec.route.getSteps().flatMap(step => [step.sector.getId(), fieldIndex.get(step.flowField)!]));
+  writer.numbers(rec.sectorIds);
+  writer.numbers(rec.costFields.map((costField, k) => costField.getVersion() - rec.versions[k]!));
+  writer.number(rec.status);
+  writer.number(rec.lastUsed);
+}
+
+function loadList<T>(reader: SnapshotReader, loadItem: (reader: SnapshotReader) => T): T[] {
+  const items: T[] = [];
+  for (let n = reader.number(); n > 0; n--) {
+    items.push(loadItem(reader));
+  }
+  return items;
+}
+
+function loadFlowField(reader: SnapshotReader): FlowField {
+  const field = new FlowField(reader.number());
+  const cells = reader.byteArray();
+  if (cells.length !== field.getCells().length) {
+    throw new SnapshotError('flow field size differs from the snapshot');
+  }
+  field.getCells().set(cells);
+  return field;
+}
+
+function cellIndex(cell: TileDelta, width: number): number {
+  return cell.ne + cell.se * width;
+}
+
+function isSameCell(a: TileDelta, b: TileDelta): boolean {
+  return a.ne === b.ne && a.se === b.se;
+}
+
+function isNeighborCell(a: TileDelta, b: TileDelta): boolean {
+  return Math.abs(b.ne - a.ne) <= 1 && Math.abs(b.se - a.se) <= 1;
+}
+
+function turnsAt(previous: TileDelta, current: TileDelta, next: TileDelta): boolean {
+  return next.ne - current.ne !== current.ne - previous.ne || next.se - current.se !== current.se - previous.se;
 }
