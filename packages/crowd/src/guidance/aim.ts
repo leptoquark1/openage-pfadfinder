@@ -1,3 +1,4 @@
+import type { AgentView } from '../context.js';
 import type { Vec2 } from '../vec2.js';
 
 export function isOwnTarget(targetX: number, targetY: number, goalNe: number, goalSe: number): boolean {
@@ -10,26 +11,19 @@ export function withinDistance(x: number, y: number, toX: number, toY: number, d
   return dx * dx + dy * dy <= distance * distance;
 }
 
-export function aimAt(
-  x: number,
-  y: number,
-  aimX: number,
-  aimY: number,
-  targetX: number,
-  targetY: number,
-  maxSpeed: number,
-  slowRadius: number,
-  out: Vec2,
-): void {
+export function aimAt(agents: AgentView, i: number, aimX: number, aimY: number, slowRadius: number, out: Vec2): void {
+  const x = agents.x(i);
+  const y = agents.y(i);
   const dx = aimX - x;
   const dy = aimY - y;
   const len = Math.sqrt(dx * dx + dy * dy);
   if (len < 1e-9) {
     return;
   }
-  const gx = targetX - x;
-  const gy = targetY - y;
+  const gx = agents.targetX(i) - x;
+  const gy = agents.targetY(i) - y;
   const toTarget = Math.sqrt(gx * gx + gy * gy);
+  const maxSpeed = agents.maxSpeed(i);
   const speed = slowRadius > 0 ? maxSpeed * Math.min(1, toTarget / slowRadius) : maxSpeed;
   out.x = (dx / len) * speed;
   out.y = (dy / len) * speed;
