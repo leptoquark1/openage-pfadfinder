@@ -74,6 +74,52 @@ describe('Sector.findPortals', () => {
     expect(portal!.getEntryStart(0)).toEqual({ ne: 0, se: size - 1 });
     expect(portal!.getEntryEnd(0)).toEqual({ ne: size - 1, se: size - 1 });
   });
+
+  it.each([
+    { direction: PortalDirection.NORTH_SOUTH, axis: 'ne' as const },
+    { direction: PortalDirection.EAST_WEST, axis: 'se' as const },
+  ])('splits the $direction border at walls on either side', ({ direction, axis }) => {
+    const near = new Sector(0, { x: 0, y: 0 }, fullCostField());
+    const far = new Sector(1, axis === 'ne' ? { x: 0, y: 1 } : { x: 1, y: 0 }, fullCostField());
+    const block = (sector: Sector, along: number, across: number): void => {
+      const [x, y] = axis === 'ne' ? [along, across] : [across, along];
+      sector.getCostField().setCost(x, y, COST_IMPASSABLE);
+    };
+    block(near, 0, size - 1);
+    block(far, 3, 0);
+    block(near, size - 1, size - 1);
+
+    const ranges = near
+      .findPortals(far, direction, 0)
+      .map(portal => [portal.getEntryStart(0)[axis], portal.getEntryEnd(0)[axis]]);
+
+    expect(ranges).toEqual([
+      [1, 2],
+      [4, size - 2],
+    ]);
+  });
+
+  it('finds no portals on a closed border', () => {
+    const [west, east] = splitBorder();
+    for (let row = 0; row < size; row++) {
+      east.getCostField().setCost(0, row, COST_IMPASSABLE);
+    }
+
+    expect(west.findPortals(east, PortalDirection.EAST_WEST, 0)).toEqual([]);
+  });
+});
+
+describe('Sector.removePortal', () => {
+  it('reports whether the sector held the portal', () => {
+    const [west, east] = splitBorder();
+    const [held, unknown] = west.findPortals(east, PortalDirection.EAST_WEST, 0);
+    west.addPortal(held!);
+
+    expect(west.removePortal(unknown!)).toBe(false);
+    expect(west.getPortals()).toEqual([held]);
+    expect(west.removePortal(held!)).toBe(true);
+    expect(west.getPortals()).toEqual([]);
+  });
 });
 
 describe('Portal.matches / Portal.spans', () => {

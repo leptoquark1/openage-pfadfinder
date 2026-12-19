@@ -102,44 +102,17 @@ export class Sector {
   ): Portal[] {
     let firstId = typeof nextId === 'number' ? nextId : 0;
     const allocate = typeof nextId === 'number' ? () => firstId++ : nextId;
-    const size = this.costField.getSize();
-    const otherCostField = other.getCostField();
     const northSouth = direction === PortalDirection.NORTH_SOUTH;
-    const portals: Portal[] = [];
 
     // this is north/west of other → scan the bottom/right edge of this and
     // the top/left edge of other.
-    const edge = size - 1;
-    const emit = (from: number, to: number): void => {
+    const edge = this.costField.getSize() - 1;
+    return openBorderRanges(this.costField, other.getCostField(), northSouth).map(({ from, to }) => {
       const cellStart = northSouth ? { ne: from, se: edge } : { ne: edge, se: from };
       const cellEnd = northSouth ? { ne: to, se: edge } : { ne: edge, se: to };
       const previous = reuse.find(p => p.spans(this.id, other.getId(), direction, cellStart, cellEnd));
-      portals.push(previous ?? new Portal(allocate(), this.id, other.getId(), direction, cellStart, cellEnd));
-    };
-
-    let runStart = -1;
-    for (let i = 0; i < size; i++) {
-      const thisPassable = northSouth
-        ? this.costField.getCost(i, edge) !== COST_IMPASSABLE
-        : this.costField.getCost(edge, i) !== COST_IMPASSABLE;
-      const otherPassable = northSouth
-        ? otherCostField.getCost(i, 0) !== COST_IMPASSABLE
-        : otherCostField.getCost(0, i) !== COST_IMPASSABLE;
-      const passable = thisPassable && otherPassable;
-
-      if (passable && runStart < 0) {
-        runStart = i;
-      } else if (!passable && runStart >= 0) {
-        emit(runStart, i - 1);
-        runStart = -1;
-      }
-    }
-
-    if (runStart >= 0) {
-      emit(runStart, size - 1);
-    }
-
-    return portals;
+      return previous ?? new Portal(allocate(), this.id, other.getId(), direction, cellStart, cellEnd);
+    });
   }
 
   /**
@@ -208,6 +181,29 @@ export class Sector {
   }
 }
 
+function openBorderRanges(near: CostField, far: CostField, northSouth: boolean): { from: number; to: number }[] {
+  const size = near.getSize();
+  const ranges: { from: number; to: number }[] = [];
+  let from = -1;
+  for (let i = 0; i <= size; i++) {
+    const open = i < size && isBorderOpenAt(i, near, far, northSouth);
+    if (open && from < 0) {
+      from = i;
+    } else if (!open && from >= 0) {
+      ranges.push({ from, to: i - 1 });
+      from = -1;
+    }
+  }
+  return ranges;
+}
+
+function isBorderOpenAt(i: number, near: CostField, far: CostField, northSouth: boolean): boolean {
+  const edge = near.getSize() - 1;
+  const nearCost = northSouth ? near.getCost(i, edge) : near.getCost(edge, i);
+  const farCost = northSouth ? far.getCost(i, 0) : far.getCost(0, i);
+  return nearCost !== COST_IMPASSABLE && farCost !== COST_IMPASSABLE;
+}
+
 function sharesArea(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
   for (const area of a) {
     if (b.has(area)) {
@@ -232,36 +228,51 @@ function labelAreas(costCells: Uint8Array, size: number): Uint16Array | Int32Arr
     if (areas[seed] !== 0 || costCells[seed] === COST_IMPASSABLE) {
       continue;
     }
-    const area = ++areaCount;
-    let head = 0;
-    let tail = 0;
-    areas[seed] = area;
-    queue[tail++] = seed;
-    while (head < tail) {
-      const idx = queue[head++]!;
-      const x = idx % size;
-      let next = idx - size;
-      if (next >= 0 && areas[next] === 0 && costCells[next] !== COST_IMPASSABLE) {
-        areas[next] = area;
-        queue[tail++] = next;
-      }
-      next = idx - 1;
-      if (x > 0 && areas[next] === 0 && costCells[next] !== COST_IMPASSABLE) {
-        areas[next] = area;
-        queue[tail++] = next;
-      }
-      next = idx + size;
-      if (next < cells && areas[next] === 0 && costCells[next] !== COST_IMPASSABLE) {
-        areas[next] = area;
-        queue[tail++] = next;
-      }
-      next = idx + 1;
-      if (x < size - 1 && areas[next] === 0 && costCells[next] !== COST_IMPASSABLE) {
-        areas[next] = area;
-        queue[tail++] = next;
-      }
-    }
+    floodArea(seed, ++areaCount, areas, costCells, size, queue);
   }
 
   return areas;
+}
+
+function floodArea(
+  seed: number,
+  area: number,
+  areas: Uint16Array | Int32Array,
+  costCells: Uint8Array,
+  size: number,
+  queue: Int32Array,
+): void {
+  let tail = claimCell(seed, area, areas, costCells, queue, 0);
+  for (let head = 0; head < tail; head++) {
+    const idx = queue[head]!;
+    const x = idx % size;
+    if (idx >= size) {
+      tail = claimCell(idx - size, area, areas, costCells, queue, tail);
+    }
+    if (x > 0) {
+      tail = claimCell(idx - 1, area, areas, costCells, queue, tail);
+    }
+    if (idx + size < areas.length) {
+      tail = claimCell(idx + size, area, areas, costCells, queue, tail);
+    }
+    if (x < size - 1) {
+      tail = claimCell(idx + 1, area, areas, costCells, queue, tail);
+    }
+  }
+}
+
+function claimCell(
+  idx: number,
+  area: number,
+  areas: Uint16Array | Int32Array,
+  costCells: Uint8Array,
+  queue: Int32Array,
+  tail: number,
+): number {
+  if (areas[idx] !== 0 || costCells[idx] === COST_IMPASSABLE) {
+    return tail;
+  }
+  areas[idx] = area;
+  queue[tail] = idx;
+  return tail + 1;
 }

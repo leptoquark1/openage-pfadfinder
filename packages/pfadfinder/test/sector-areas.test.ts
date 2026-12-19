@@ -47,6 +47,12 @@ describe('Sector.getAreas', () => {
     expect(areas[5 * SIZE + 5]).toBe(areas[5]);
   });
 
+  it('numbers areas from 1 in the order of their first cell', () => {
+    const areas = sectorOf(['.#.', '##.', '..#']).getAreas();
+
+    expect([...areas]).toEqual([1, 0, 2, 0, 0, 2, 3, 3, 0]);
+  });
+
   it('does not join areas that only touch diagonally', () => {
     const sector = sectorOf(['.#....', '#.....', '......', '......', '......', '......']);
     const areas = sector.getAreas();
