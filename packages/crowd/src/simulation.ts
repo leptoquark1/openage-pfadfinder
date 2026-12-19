@@ -3,7 +3,14 @@ import { AgentStore, stateCode } from './agents.js';
 import { OverlapResolver } from './collision/overlap.js';
 import { moveWithWalls, resolveWalls } from './collision/walls.js';
 import type { CongestionModel, CostChange } from './congestion/types.js';
-import type { AgentView, CrowdContext, DensityFieldView, NavigationView, NeighborQuery } from './context.js';
+import type {
+  AgentView,
+  CrowdContext,
+  DensityFieldView,
+  NavigationView,
+  NeighborList,
+  NeighborQuery,
+} from './context.js';
 import { FlowRouteGuidance } from './guidance/flow-route.js';
 import type { CrowdLifecycle } from './lifecycle.js';
 import { type GuidanceProvider, GuidanceStatus, Invalidation } from './guidance/types.js';
@@ -231,31 +238,16 @@ export class CrowdSimulation {
    */
   addAgent(params: AgentParams): AgentId {
     this.assertUsable();
-    const { radius, maxSpeed } = params;
-    const maxAccel = params.maxAccel ?? Infinity;
-    const group = params.group ?? 0;
-    if (!(radius > 0) || !Number.isFinite(radius)) {
-      throw new RangeError(`radius must be a positive number, got ${radius}`);
-    }
-    if (!(maxSpeed >= 0) || !Number.isFinite(maxSpeed)) {
-      throw new RangeError(`maxSpeed must be a non-negative number, got ${maxSpeed}`);
-    }
-    if (!(maxAccel > 0)) {
-      throw new RangeError(`maxAccel must be positive, got ${maxAccel}`);
-    }
-    if (!Number.isSafeInteger(group) || group < 0) {
-      throw new RangeError(`group must be a non-negative integer, got ${group}`);
-    }
-    assertFinite(params.position);
-    if (params.velocity) {
-      assertFinite(params.velocity);
-    }
+    assertBody(params);
     if (params.goal) {
       assertGoal(params.goal);
       if (params.target) {
         this.assertTarget(params.target);
       }
     }
+    const { radius, maxSpeed } = params;
+    const maxAccel = params.maxAccel ?? Infinity;
+    const group = params.group ?? 0;
     this.pos.x = params.position.x;
     this.pos.y = params.position.y;
     resolveWalls(this.nav, this.pos, null, radius);
@@ -265,11 +257,7 @@ export class CrowdSimulation {
       this.store.pvx[i] = params.velocity.x;
       this.store.pvy[i] = params.velocity.y;
     }
-    if (radius * 2 > this.hashCellSize) {
-      this.hashCellSize = radius * 2;
-      this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
-      this.ctx.neighbors = this.hash;
-    }
+    this.growHashCells(radius * 2);
     this.hashDirty = true;
     if (params.goal) {
       this.setGoal(id, params.goal, params.target);
@@ -278,6 +266,14 @@ export class CrowdSimulation {
       }
     }
     return id;
+  }
+
+  private growHashCells(bodyDiameter: number): void {
+    if (bodyDiameter > this.hashCellSize) {
+      this.hashCellSize = bodyDiameter;
+      this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
+      this.ctx.neighbors = this.hash;
+    }
   }
 
   /** Remove an agent; false if it does not exist. */
@@ -339,9 +335,7 @@ export class CrowdSimulation {
    * effect on the next tick.
    */
   setMaxSpeed(id: AgentId, maxSpeed: number): void {
-    if (!(maxSpeed >= 0) || !Number.isFinite(maxSpeed)) {
-      throw new RangeError(`maxSpeed must be a non-negative number, got ${maxSpeed}`);
-    }
+    nonNegative('maxSpeed', maxSpeed);
     this.store.speed[this.indexOf(id)] = maxSpeed;
   }
 
@@ -463,25 +457,25 @@ export class CrowdSimulation {
   private reassignTargetsNear(changes: readonly CostChange[]): void {
     const store = this.store;
     store.compact();
-    const changed = new Set<number>();
-    for (const { ne, se } of changes) {
-      changed.add(ne + se * this.nav.width);
-    }
+    const changedCells = new Set(changes.map(({ ne, se }) => ne + se * this.nav.width));
     for (let i = 0; i < store.count; i++) {
-      if (!store.goalSet[i]) {
-        continue;
+      if (store.goalSet[i] && !store.tgtPending[i] && this.isTargetNear(i, changedCells)) {
+        store.tgtPending[i] = 1;
       }
-      const ne = Math.floor(store.tgtX[i]!);
-      const se = Math.floor(store.tgtY[i]!);
-      for (let dSe = -1; dSe <= 1 && !store.tgtPending[i]; dSe++) {
-        for (let dNe = -1; dNe <= 1; dNe++) {
-          if (changed.has(ne + dNe + (se + dSe) * this.nav.width)) {
-            store.tgtPending[i] = 1;
-            break;
-          }
+    }
+  }
+
+  private isTargetNear(i: number, cells: ReadonlySet<number>): boolean {
+    const ne = Math.floor(this.store.tgtX[i]!);
+    const se = Math.floor(this.store.tgtY[i]!);
+    for (let dSe = -1; dSe <= 1; dSe++) {
+      for (let dNe = -1; dNe <= 1; dNe++) {
+        if (cells.has(ne + dNe + (se + dSe) * this.nav.width)) {
+          return true;
         }
       }
     }
+    return false;
   }
 
   private assignPendingTargets(): void {
@@ -556,70 +550,73 @@ export class CrowdSimulation {
     store.compact();
     this.tickCount++;
     this.ctx.tick = this.tickCount;
-    const dt = this.timestep;
     const n = store.count;
     this.ensureScratch(n);
     this.ensureHash();
     this.assignPendingTargets();
+    this.updateCongestion();
+    this.guidance.prepare(this.ctx);
+    for (const component of [...this.modifiers, this.solver, this.arrival]) {
+      component.prepare?.(this.ctx);
+    }
+    for (let i = 0; i < n; i++) {
+      this.chooseVelocity(i);
+    }
+    for (let i = 0; i < n; i++) {
+      this.move(i);
+    }
+    this.overlap?.resolve(store, this.hash, this.nav);
+    this.hash.build(store);
+    this.hashDirty = false;
+    this.updateStates(this.timestep);
+  }
 
+  private updateCongestion(): void {
     if (this.congestion) {
       this.congestion.observe(this.ctx);
       const { stale, unsafe } = this.congestion.commit(this.ctx);
       this.guidance.invalidate(stale, Invalidation.STALE);
       this.guidance.invalidate(unsafe, Invalidation.UNSAFE);
     }
-    this.guidance.prepare(this.ctx);
-    for (const component of [...this.modifiers, this.solver, this.arrival]) {
-      component.prepare?.(this.ctx);
-    }
+  }
 
-    for (let i = 0; i < n; i++) {
-      const neighbors = this.hash.nearest(i, this.neighborRadius, this.maxNeighbors, this.neighbors);
-      const pref = this.pref;
-      pref.x = 0;
-      pref.y = 0;
-      let status: number;
-      if (this.isGuided(i)) {
-        status =
-          this.guidance.preferredVelocity(this.ctx, i, pref) === GuidanceStatus.UNREACHABLE
-            ? STATUS_UNREACHABLE
-            : STATUS_OK;
-      } else {
-        status = ARRIVAL_STATUS[this.arrival.preferredVelocity(this.ctx, i, neighbors, pref)];
-      }
-      for (const modifier of this.modifiers) {
-        modifier.apply(this.ctx, i, neighbors, pref);
-      }
-      this.solver.solve(this.ctx, i, neighbors, pref, this.vel);
-      let vx = this.vel.x;
-      let vy = this.vel.y;
-      const speed = Math.sqrt(vx * vx + vy * vy);
-      const max = store.speed[i]!;
-      if (speed > max) {
-        vx *= max / speed;
-        vy *= max / speed;
-      }
-      this.nvx[i] = vx;
-      this.nvy[i] = vy;
-      this.status[i] = status;
+  private chooseVelocity(i: number): void {
+    const neighbors = this.hash.nearest(i, this.neighborRadius, this.maxNeighbors, this.neighbors);
+    const pref = this.pref;
+    pref.x = 0;
+    pref.y = 0;
+    this.status[i] = this.preferVelocity(i, neighbors, pref);
+    for (const modifier of this.modifiers) {
+      modifier.apply(this.ctx, i, neighbors, pref);
     }
+    this.solver.solve(this.ctx, i, neighbors, pref, this.vel);
+    const { x, y } = this.vel;
+    const speed = Math.sqrt(x * x + y * y);
+    const max = this.store.speed[i]!;
+    const limit = speed > max ? max / speed : 1;
+    this.nvx[i] = x * limit;
+    this.nvy[i] = y * limit;
+  }
 
-    for (let i = 0; i < n; i++) {
-      this.pos.x = store.px[i]!;
-      this.pos.y = store.py[i]!;
-      this.vel.x = this.nvx[i]!;
-      this.vel.y = this.nvy[i]!;
-      moveWithWalls(this.nav, this.pos, this.vel, store.rad[i]!, this.vel.x * dt, this.vel.y * dt);
-      store.px[i] = this.pos.x;
-      store.py[i] = this.pos.y;
-      store.pvx[i] = this.vel.x;
-      store.pvy[i] = this.vel.y;
+  private preferVelocity(i: number, neighbors: NeighborList, out: Vec2): number {
+    if (!this.isGuided(i)) {
+      return ARRIVAL_STATUS[this.arrival.preferredVelocity(this.ctx, i, neighbors, out)];
     }
+    const status = this.guidance.preferredVelocity(this.ctx, i, out);
+    return status === GuidanceStatus.UNREACHABLE ? STATUS_UNREACHABLE : STATUS_OK;
+  }
 
-    this.overlap?.resolve(store, this.hash, this.nav);
-    this.hash.build(store);
-    this.hashDirty = false;
-    this.updateStates(dt);
+  private move(i: number): void {
+    const { store, pos, vel, timestep: dt } = this;
+    pos.x = store.px[i]!;
+    pos.y = store.py[i]!;
+    vel.x = this.nvx[i]!;
+    vel.y = this.nvy[i]!;
+    moveWithWalls(this.nav, pos, vel, store.rad[i]!, vel.x * dt, vel.y * dt);
+    store.px[i] = pos.x;
+    store.py[i] = pos.y;
+    store.pvx[i] = vel.x;
+    store.pvy[i] = vel.y;
   }
 
   snapshot(): Uint8Array {
@@ -773,8 +770,17 @@ export class CrowdSimulation {
   }
 
   private isGuided(i: number): boolean {
+    return this.store.goalSet[i] === 1 && !this.isResting(i);
+  }
+
+  private isResting(i: number): boolean {
     const state = this.store.stateCode[i];
-    return this.store.goalSet[i] === 1 && state !== ARRIVED_CODE && state !== YIELDING_CODE;
+    return state === ARRIVED_CODE || state === YIELDING_CODE;
+  }
+
+  private sharesGoal(i: number, j: number): boolean {
+    const { goalSet, grp, goalX, goalY } = this.store;
+    return goalSet[j] === 1 && grp[j] === grp[i] && goalX[j] === goalX[i] && goalY[j] === goalY[i];
   }
 
   private updateStates(dt: number): void {
@@ -784,34 +790,43 @@ export class CrowdSimulation {
         this.updateRestingState(i, store.goalSet[i] ? ARRIVED_CODE : IDLE_CODE);
         continue;
       }
-      const x = store.px[i]!;
-      const y = store.py[i]!;
-      const gx = store.tgtX[i]! - x;
-      const gy = store.tgtY[i]! - y;
-      if (gx * gx + gy * gy <= this.arrivalRadius * this.arrivalRadius || this.touchesArrived(i)) {
+      if (this.reachesTarget(i) || this.touchesArrived(i)) {
         store.stateCode[i] = ARRIVED_CODE;
         store.settle(i);
-        continue;
-      }
-      if (this.status[i] === STATUS_UNREACHABLE) {
+      } else if (this.status[i] === STATUS_UNREACHABLE) {
         store.stateCode[i] = stateCode(AgentState.UNREACHABLE);
-        store.refX[i] = x;
-        store.refY[i] = y;
-        store.stall[i] = 0;
-        continue;
-      }
-      const mx = x - store.refX[i]!;
-      const my = y - store.refY[i]!;
-      const limit = Math.min(this.stuckDistance, STUCK_PROGRESS * store.speed[i]! * this.stuckTime);
-      if (mx * mx + my * my >= limit * limit) {
-        store.refX[i] = x;
-        store.refY[i] = y;
-        store.stall[i] = 0;
+        this.restartStallTimer(i);
       } else {
-        store.stall[i]! += dt;
+        this.updateStallTimer(i, dt);
+        store.stateCode[i] = stateCode(store.stall[i]! >= this.stuckTime ? AgentState.STUCK : AgentState.MOVING);
       }
-      store.stateCode[i] = stateCode(store.stall[i]! >= this.stuckTime ? AgentState.STUCK : AgentState.MOVING);
     }
+  }
+
+  private reachesTarget(i: number): boolean {
+    const store = this.store;
+    const gx = store.tgtX[i]! - store.px[i]!;
+    const gy = store.tgtY[i]! - store.py[i]!;
+    return gx * gx + gy * gy <= this.arrivalRadius * this.arrivalRadius;
+  }
+
+  private updateStallTimer(i: number, dt: number): void {
+    const store = this.store;
+    const mx = store.px[i]! - store.refX[i]!;
+    const my = store.py[i]! - store.refY[i]!;
+    const limit = Math.min(this.stuckDistance, STUCK_PROGRESS * store.speed[i]! * this.stuckTime);
+    if (mx * mx + my * my >= limit * limit) {
+      this.restartStallTimer(i);
+    } else {
+      store.stall[i]! += dt;
+    }
+  }
+
+  private restartStallTimer(i: number): void {
+    const store = this.store;
+    store.refX[i] = store.px[i]!;
+    store.refY[i] = store.py[i]!;
+    store.stall[i] = 0;
   }
 
   private updateRestingState(i: number, rest: number): void {
@@ -838,14 +853,7 @@ export class CrowdSimulation {
     const cand = this.hash.candidates();
     for (let c = 0; c < n; c++) {
       const j = cand[c]!;
-      if (
-        j === i ||
-        !store.goalSet[j] ||
-        (store.stateCode[j] !== ARRIVED_CODE && store.stateCode[j] !== YIELDING_CODE) ||
-        store.grp[j] !== store.grp[i] ||
-        store.goalX[j] !== store.goalX[i] ||
-        store.goalY[j] !== store.goalY[i]
-      ) {
+      if (j === i || !this.isResting(j) || !this.sharesGoal(i, j)) {
         continue;
       }
       const limit = ri + store.rad[j]! + this.chainGap;
@@ -947,6 +955,23 @@ function restoreSectorCosts(sectorCosts: readonly SectorCosts[]): void {
 }
 
 const STUCK_PROGRESS = 0.25;
+
+function assertBody(params: AgentParams): void {
+  const maxAccel = params.maxAccel ?? Infinity;
+  const group = params.group ?? 0;
+  positive('radius', params.radius);
+  nonNegative('maxSpeed', params.maxSpeed);
+  if (!(maxAccel > 0)) {
+    throw new RangeError(`maxAccel must be positive, got ${maxAccel}`);
+  }
+  if (!Number.isSafeInteger(group) || group < 0) {
+    throw new RangeError(`group must be a non-negative integer, got ${group}`);
+  }
+  assertFinite(params.position);
+  if (params.velocity) {
+    assertFinite(params.velocity);
+  }
+}
 
 function assertGoal(goal: TileDelta): void {
   if (!Number.isSafeInteger(goal.ne) || !Number.isSafeInteger(goal.se)) {
