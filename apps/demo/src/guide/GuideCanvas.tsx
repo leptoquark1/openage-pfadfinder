@@ -3,13 +3,21 @@ import { useEffect, useRef } from 'react';
 import type { Insets } from './layout.js';
 import type { GuideModel } from './model/types.js';
 import type { Player } from './player.js';
+import {
+  type CameraPose,
+  glideTowards,
+  holdsMargins,
+  isTransitionOver,
+  outgoingOpacity,
+  type SlideTransition,
+} from './canvas/motion.js';
 import { smooth } from './canvas/primitives.js';
-import { drawGuide } from './canvas/render.js';
+import { type DrawInput, drawGuide } from './canvas/render.js';
 import { screenToCell } from './layout.js';
 import { type Cell, COST_MUD, type Scenario, withCost, withPin } from './scenarios.js';
-import { type Box, mixScene } from './story/scene.js';
-import type { Timeline, Tool } from './story/types.js';
-import { type MapReveal, SCENE_FADE_MS, SCENE_HANDOVER_HOLD_MS, SCENE_HANDOVER_MS, sceneFade } from './tour.js';
+import { mixScene, type Scene } from './story/scene.js';
+import type { GuideStep, Timeline, Tool } from './story/types.js';
+import type { MapReveal } from './tour.js';
 
 const TOOL_COST: Partial<Record<Tool, number>> = {
   wall: COST_IMPASSABLE,
@@ -92,18 +100,17 @@ export function GuideCanvas({
     const observer = new ResizeObserver(resize);
     observer.observe(container);
 
-    let camera: Box | null = null;
-    let margins: Insets | null = null;
+    let pose: CameraPose | null = null;
     let hover: Cell | null = null;
     let drag: 'start' | 'target' | 'paint' | null = null;
     let lastPaint: Cell | null = null;
     let pointer: { x: number; y: number } | null = null;
 
     const cellUnderPointer = (): Cell | null => {
-      if (!pointer || !camera || !margins || !live.current.interactive) {
+      if (!pointer || !pose || !live.current.interactive) {
         return null;
       }
-      return screenToCell(width, height, camera, margins, pointer.x, pointer.y);
+      return screenToCell(width, height, pose.camera, pose.margins, pointer.x, pointer.y);
     };
 
     const trackPointer = (e: PointerEvent): Cell | null => {
@@ -206,11 +213,134 @@ export function GuideCanvas({
     let shownReveal: MapReveal | null = null;
     let revealStart = 0;
     let shownSlide = live.current.slide;
-    let fadeStart: number | null = null;
-    // Leaving the last slide, its map keeps being drawn so it glides along with the full map below it.
-    let handover: { readonly model: GuideModel; readonly start: number } | null = null;
+    let transition: SlideTransition | null = null;
     let shownModel: GuideModel | null = null;
     const outgoing = document.createElement('canvas');
+
+    const fitOutgoingToCanvas = () => {
+      outgoing.width = canvas.width;
+      outgoing.height = canvas.height;
+    };
+
+    const beginTransition = (now: number, nextSlide: number | null) => {
+      const handsOver = nextSlide === null && shownReveal === 'map' && shownModel;
+      transition = { start: now, handover: handsOver ? { model: handsOver, revealStart } : null };
+      // The canvas still holds the last frame of the old slide: keep it to dissolve it.
+      if (!handsOver) {
+        fitOutgoingToCanvas();
+        outgoing.getContext('2d')!.drawImage(canvas, 0, 0);
+      }
+    };
+
+    const updateTransition = (now: number) => {
+      const { slide: nextSlide } = live.current;
+      if (nextSlide !== shownSlide) {
+        if (shownSlide !== null && !reducedMotion && canvas.width > 0 && canvas.height > 0) {
+          beginTransition(now, nextSlide);
+        }
+        shownSlide = nextSlide;
+        // Slides can share a step, so the crowd starts over on each of them.
+        finaleStart = null;
+      }
+      if (transition && isTransitionOver(transition, now)) {
+        transition = null;
+      }
+    };
+
+    // The camera moves under a resting pointer, so the hovered cell can change without a pointer event.
+    const refreshHover = () => {
+      if (!pointer || drag) {
+        return;
+      }
+      const under = cellUnderPointer();
+      if (!sameCell(under, hover)) {
+        hover = under;
+        reportHover();
+      }
+    };
+
+    const updateFinale = (now: number, step: GuideStep, isLastStep: boolean) => {
+      // Once the story is over, the crowd keeps streaming to the target.
+      const finale = !reducedMotion && isLastStep && player.t >= 1 && step.chapter === 'crowd';
+      finaleStart = finale ? (finaleStart ?? now) : null;
+    };
+
+    const updateReveal = (now: number) => {
+      // Each drawing restarts whenever the reader comes back to it.
+      if (live.current.reveal !== shownReveal) {
+        shownReveal = live.current.reveal;
+        revealStart = now;
+      }
+    };
+
+    const drawHandoverMap = (handover: NonNullable<SlideTransition['handover']>, input: DrawInput) => {
+      if (outgoing.width !== canvas.width || outgoing.height !== canvas.height) {
+        fitOutgoingToCanvas();
+      }
+      const layer = outgoing.getContext('2d')!;
+      layer.setTransform(ratio, 0, 0, ratio, 0, 0);
+      drawGuide(layer, handover.model, {
+        ...input,
+        hover: null,
+        ghostPins: false,
+        crowdClock: null,
+        reveal: { kind: 'map', seconds: (input.now - handover.revealStart) / 1000 },
+        plainMap: false,
+        costLabels: false,
+      });
+    };
+
+    const drawTransition = (running: SlideTransition, input: DrawInput) => {
+      if (running.handover) {
+        drawHandoverMap(running.handover, input);
+      }
+      ctx.save();
+      ctx.globalAlpha = outgoingOpacity(running, input.now);
+      ctx.drawImage(outgoing, 0, 0, width, height);
+      ctx.restore();
+    };
+
+    const draw = (now: number, { camera, margins }: CameraPose, scene: Scene) => {
+      if (width <= 0 || height <= 0) {
+        return;
+      }
+      const { timeline: current, tool: activeTool, interactive: reacts, plainMap: plain, slide: at } = live.current;
+      const seconds = reducedMotion ? Number.POSITIVE_INFINITY : (now - revealStart) / 1000;
+      const input: DrawInput = {
+        width,
+        height,
+        camera,
+        insets: margins,
+        scene,
+        now,
+        hover: reacts ? hover : null,
+        ghostPins: activeTool !== 'inspect',
+        crowdClock: finaleStart === null ? null : (now - finaleStart) / 1000,
+        reveal: shownReveal && { kind: shownReveal, seconds },
+        plainMap: plain,
+        costLabels: at === null,
+      };
+      drawGuide(ctx, current.model, input);
+      shownModel = current.model;
+      if (transition) {
+        drawTransition(transition, input);
+      }
+    };
+
+    const cursorStyle = (): string => {
+      if (drag) {
+        return 'grabbing';
+      }
+      const { tool: activeTool, interactive: reacts } = live.current;
+      if (!reacts) {
+        return 'default';
+      }
+      if (activeTool !== 'inspect') {
+        return 'crosshair';
+      }
+      return hover && pinAt(hover) ? 'grab' : 'default';
+    };
+
     const frame = (now: number) => {
       // Moving to a display with another scale keeps the CSS size, so ResizeObserver stays silent.
       if (devicePixelRatio !== ratio) {
@@ -219,132 +349,22 @@ export function GuideCanvas({
       const dt = Math.min(now - last, 100);
       last = now;
       player.tick(reducedMotion ? Number.POSITIVE_INFINITY : dt);
+      updateTransition(now);
 
-      // The canvas still holds the last frame of the old slide: keep it to dissolve it.
-      const { slide: nextSlide } = live.current;
-      if (nextSlide !== shownSlide) {
-        if (shownSlide !== null && !reducedMotion && canvas.width > 0 && canvas.height > 0) {
-          handover =
-            nextSlide === null && shownReveal === 'map' && shownModel
-              ? { model: shownModel, start: revealStart }
-              : null;
-          if (!handover) {
-            outgoing.width = canvas.width;
-            outgoing.height = canvas.height;
-            outgoing.getContext('2d')!.drawImage(canvas, 0, 0);
-          }
-          fadeStart = now;
-        }
-        shownSlide = nextSlide;
-        // Slides can share a step, so the crowd starts over on each of them.
-        finaleStart = null;
-      }
-      const fadeMs = handover ? SCENE_HANDOVER_MS : SCENE_FADE_MS;
-      if (fadeStart !== null && now - fadeStart >= fadeMs) {
-        fadeStart = null;
-        handover = null;
-      }
-
-      const { timeline: current, tool: activeTool, interactive: reacts, insets: goalInsets } = live.current;
-      const index = Math.min(player.index, current.steps.length - 1);
-      const step = current.steps[index]!;
-      const previous = current.steps[index - 1]?.scene ?? step.scene;
+      const { steps } = live.current.timeline;
+      const index = Math.min(player.index, steps.length - 1);
+      const step = steps[index]!;
+      const previous = steps[index - 1]?.scene ?? step.scene;
       const scene = mixScene(previous, step.scene, smooth(player.t));
 
-      const goal = scene.camera;
-      if (!camera || !margins || reducedMotion) {
-        camera = goal;
-        margins = goalInsets;
-      } else {
-        const k = 1 - Math.exp(-dt / 170);
-        const towards = (from: number, to: number) => from + (to - from) * k;
-        camera = {
-          x: towards(camera.x, goal.x),
-          y: towards(camera.y, goal.y),
-          w: towards(camera.w, goal.w),
-          h: towards(camera.h, goal.h),
-        };
-        const holding = handover !== null && fadeStart !== null && now - fadeStart < SCENE_HANDOVER_HOLD_MS;
-        if (!holding) {
-          margins = {
-            top: towards(margins.top, goalInsets.top),
-            right: towards(margins.right, goalInsets.right),
-            bottom: towards(margins.bottom, goalInsets.bottom),
-            left: towards(margins.left, goalInsets.left),
-          };
-        }
-      }
+      const goal: CameraPose = { camera: scene.camera, margins: live.current.insets };
+      pose = pose && !reducedMotion ? glideTowards(pose, goal, dt, holdsMargins(transition, now)) : goal;
 
-      // The camera moves under a resting pointer, so the hovered cell can change without a pointer event.
-      if (pointer && !drag) {
-        const under = cellUnderPointer();
-        if (!sameCell(under, hover)) {
-          hover = under;
-          reportHover();
-        }
-      }
-
-      // Once the story is over, the crowd keeps streaming to the target.
-      const finale = !reducedMotion && index === current.steps.length - 1 && player.t >= 1 && step.chapter === 'crowd';
-      finaleStart = finale ? (finaleStart ?? now) : null;
-      // Each drawing restarts whenever the reader comes back to it.
-      if (live.current.reveal !== shownReveal) {
-        shownReveal = live.current.reveal;
-        revealStart = now;
-      }
-      const seconds = reducedMotion ? Number.POSITIVE_INFINITY : (now - revealStart) / 1000;
-
-      const shownHover = reacts ? hover : null;
-      if (width > 0 && height > 0) {
-        const input = {
-          width,
-          height,
-          camera,
-          insets: margins,
-          scene,
-          now,
-          hover: shownHover,
-          ghostPins: activeTool !== 'inspect',
-          crowdClock: finaleStart === null ? null : (now - finaleStart) / 1000,
-          reveal: shownReveal && { kind: shownReveal, seconds },
-          plainMap: live.current.plainMap,
-          costLabels: nextSlide === null,
-        };
-        drawGuide(ctx, current.model, input);
-        shownModel = current.model;
-        if (fadeStart !== null) {
-          if (handover) {
-            if (outgoing.width !== canvas.width || outgoing.height !== canvas.height) {
-              outgoing.width = canvas.width;
-              outgoing.height = canvas.height;
-            }
-            const layer = outgoing.getContext('2d')!;
-            layer.setTransform(ratio, 0, 0, ratio, 0, 0);
-            drawGuide(layer, handover.model, {
-              ...input,
-              hover: null,
-              ghostPins: false,
-              crowdClock: null,
-              reveal: { kind: 'map', seconds: (now - handover.start) / 1000 },
-              plainMap: false,
-              costLabels: false,
-            });
-          }
-          ctx.save();
-          ctx.globalAlpha = smooth(sceneFade(now - fadeStart, fadeMs));
-          ctx.drawImage(outgoing, 0, 0, width, height);
-          ctx.restore();
-        }
-      }
-
-      const onPin = shownHover !== null && pinAt(shownHover) !== null;
-      canvas.style.cursor = drag
-        ? 'grabbing'
-        : reacts && activeTool !== 'inspect'
-          ? 'crosshair'
-          : onPin
-            ? 'grab'
-            : 'default';
+      refreshHover();
+      updateFinale(now, step, index === steps.length - 1);
+      updateReveal(now);
+      draw(now, pose, scene);
+      canvas.style.cursor = cursorStyle();
 
       raf = requestAnimationFrame(frame);
     };
