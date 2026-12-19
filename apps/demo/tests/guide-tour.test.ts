@@ -23,6 +23,7 @@ import {
   searchProgress,
   TOUR_STOPS,
   tourFacts,
+  tourPosition,
   tourSceneStep,
   tourStopsFor,
   unionRect,
@@ -236,6 +237,19 @@ describe('guide tour: stops', () => {
   it('leaves out elements a phone does not show', () => {
     expect(tourStopsFor(390).map(stop => stop.target)).not.toContain('ticks');
     expect(tourStopsFor(1280)).toHaveLength(TOUR_STOPS.length);
+  });
+
+  it('stands on a slide, then at a stop, and past the last stop on the last one', () => {
+    const stops = tourStopsFor(390);
+    expect(tourPosition(null, stops)).toEqual({ at: 0, slide: null, stop: null });
+    expect(tourPosition({ at: 2 }, stops)).toEqual({ at: 2, slide: INTRO_SLIDES[2], stop: null });
+    const firstStop = INTRO_SLIDES.length;
+    expect(tourPosition({ at: firstStop }, stops)).toEqual({ at: firstStop, slide: null, stop: stops[0] });
+    expect(tourPosition({ at: 99 }, stops)).toEqual({
+      at: firstStop + stops.length - 1,
+      slide: null,
+      stop: stops.at(-1),
+    });
   });
 
   it('frames several elements and cuts one hole for each', () => {

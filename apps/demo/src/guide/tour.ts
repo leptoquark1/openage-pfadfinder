@@ -329,6 +329,21 @@ export const TOUR_STOPS: readonly TourStop[] = [
 export const tourStopsFor = (width: number): readonly TourStop[] =>
   TOUR_STOPS.filter(stop => !stop.wideOnly || width >= 640);
 
+/** Where the tour stands: on an intro slide, at a stop of the interface tour, or on neither while it is closed. */
+export interface TourPosition {
+  readonly at: number;
+  readonly slide: IntroSlide | null;
+  readonly stop: TourStop | null;
+}
+
+export function tourPosition(tour: { readonly at: number } | null, stops: readonly TourStop[]): TourPosition {
+  if (!tour) {
+    return { at: 0, slide: null, stop: null };
+  }
+  const at = Math.min(tour.at, INTRO_SLIDES.length + stops.length - 1);
+  return { at, slide: INTRO_SLIDES[at] ?? null, stop: stops[at - INTRO_SLIDES.length] ?? null };
+}
+
 export function unionRect(rects: readonly Rect[]): Rect {
   const x = Math.min(...rects.map(r => r.x));
   const y = Math.min(...rects.map(r => r.y));
