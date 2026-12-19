@@ -3,7 +3,7 @@ import { IntegrationField } from '../src/lib/core/integration-field.js';
 import { Integrator } from '../src/lib/core/integrator.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
-import { buildGrid } from '../src/shared/cost-map/cost-map.js';
+import { buildGrid } from '../src/shared/cost-map.js';
 import type { PathRequest } from '../src/shared/types.js';
 import { makeRandom } from './helpers.js';
 

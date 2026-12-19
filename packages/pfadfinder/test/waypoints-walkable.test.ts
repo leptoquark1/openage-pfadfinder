@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
-import { buildGrid } from '../src/shared/cost-map/cost-map.js';
+import { buildGrid } from '../src/shared/cost-map.js';
 import { PathResult, type Waypoint } from '../src/shared/types.js';
 import { floodFill, followRoute, makeRandom, pathfinderWith } from './helpers.js';
 

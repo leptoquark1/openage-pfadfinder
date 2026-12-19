@@ -27,7 +27,7 @@ export {
   tileToIndex,
   xyToIndex,
 } from './coordinates.js';
-export { buildGrid, nearestReachable, reachableFrom } from './cost-map/cost-map.js';
+export { buildGrid, nearestReachable, reachableFrom } from './cost-map.js';
 export type {
   CacheKey,
   GridId,

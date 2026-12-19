@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Integrator } from '../src/lib/core/integrator.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
-import { buildGrid } from '../src/shared/cost-map/cost-map.js';
+import { buildGrid } from '../src/shared/cost-map.js';
 import { followRoute } from './helpers.js';
 
 const SECTOR = 8;

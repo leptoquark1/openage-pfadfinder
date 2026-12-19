@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PortalNode, type Sector } from '../src/index.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
-import { buildGrid } from '../src/shared/cost-map/cost-map.js';
+import { buildGrid } from '../src/shared/cost-map.js';
 import { freshPortalGraphOf, openGridWithWalls, portalGraphOf, portalLayoutOf } from './helpers.js';
 
 describe('Grid.rebuildPortals incremental update', () => {

@@ -3,7 +3,7 @@ import { FlowField } from '../src/lib/core/flow-field.js';
 import type { Grid } from '../src/lib/graph/grid.js';
 import { FlowRoute, isLineWalkable } from '../src/lib/pathfinding/flow-route.js';
 import { COST_IMPASSABLE, COST_MIN, FLOW_PATHABLE_MASK } from '../src/shared/constants.js';
-import { buildGrid } from '../src/shared/cost-map/cost-map.js';
+import { buildGrid } from '../src/shared/cost-map.js';
 import { FlowDir, PathResult } from '../src/shared/types.js';
 
 const SECTOR = 4;
