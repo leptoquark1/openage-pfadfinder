@@ -204,6 +204,15 @@ describe('targets', () => {
     expect(Math.hypot(p.x - 10.25, p.y - 5.75)).toBeLessThanOrEqual(0.5);
   });
 
+  it('take an explicit point for a new agent and add nothing when it is rejected', () => {
+    const sim = simulation(worldFromRows(ROOM));
+    const agent = { position: { x: 2.5, y: 2.5 }, radius: 0.3, maxSpeed: 2, goal: { ne: 9, se: 6 } };
+    expect(() => sim.addAgent({ ...agent, target: { x: 7.5, y: 5.5 } })).toThrow(RangeError);
+    expect(sim.agentCount).toBe(0);
+    const id = sim.addAgent({ ...agent, target: { x: 10.25, y: 5.75 } });
+    expect(sim.getTarget(id)).toEqual({ x: 10.25, y: 5.75 });
+  });
+
   it('stay pending across a snapshot taken between setGoal() and step()', () => {
     const world = worldFromRows(ROOM);
     const options = () => ({ timestep: 1 / 20, targets: new SlotTargets(), arrivalChainGap: 0 });
