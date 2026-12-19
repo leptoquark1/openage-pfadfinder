@@ -141,31 +141,12 @@ export class StepAsideReturnHome implements ArrivalBehavior {
 
   private stepAside(ctx: CrowdContext, i: number, out: Vec2): boolean {
     const agents = ctx.agents;
-    const x = agents.x(i);
-    const y = agents.y(i);
-    let threat = -1;
-    let soonest = this.current.horizon;
-    for (const j of ctx.neighbors.within(x, y, this.current.lookRadius, this.found)) {
-      if (j === i || !this.isMover(agents, j)) {
-        continue;
-      }
-      const tau = timeToCollision(
-        x - agents.x(j),
-        y - agents.y(j),
-        -agents.vx(j),
-        -agents.vy(j),
-        (agents.radius(i) + agents.radius(j)) * this.current.inflate,
-      );
-      if (tau < soonest) {
-        soonest = tau;
-        threat = j;
-      }
-    }
+    const threat = this.mostImminentMover(ctx, i);
     if (threat < 0) {
       return false;
     }
-    const relX = x - agents.x(threat);
-    const relY = y - agents.y(threat);
+    const relX = agents.x(i) - agents.x(threat);
+    const relY = agents.y(i) - agents.y(threat);
     const vx = agents.vx(threat);
     const vy = agents.vy(threat);
     const moverSpeed = Math.sqrt(vx * vx + vy * vy);
@@ -190,6 +171,30 @@ export class StepAsideReturnHome implements ArrivalBehavior {
     out.x = leftX * sign;
     out.y = leftY * sign;
     return true;
+  }
+
+  private mostImminentMover({ agents, neighbors }: CrowdContext, i: number): number {
+    const x = agents.x(i);
+    const y = agents.y(i);
+    let mover = -1;
+    let soonest = this.current.horizon;
+    for (const j of neighbors.within(x, y, this.current.lookRadius, this.found)) {
+      if (j === i || !this.isMover(agents, j)) {
+        continue;
+      }
+      const tau = timeToCollision(
+        x - agents.x(j),
+        y - agents.y(j),
+        -agents.vx(j),
+        -agents.vy(j),
+        (agents.radius(i) + agents.radius(j)) * this.current.inflate,
+      );
+      if (tau < soonest) {
+        soonest = tau;
+        mover = j;
+      }
+    }
+    return mover;
   }
 
   private isMover(agents: AgentView, j: number): boolean {
