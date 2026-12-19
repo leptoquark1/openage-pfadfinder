@@ -1,26 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { CostField } from '../src/lib/core/cost-field.js';
-import { Grid } from '../src/lib/graph/grid.js';
 import { Portal } from '../src/lib/graph/portal.js';
-import { Sector } from '../src/lib/graph/sector.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { PortalNode, portalAStar } from '../src/lib/pathfinding/portal-graph.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
 import { PathResult, PortalDirection, type PortalId } from '../src/shared/types.js';
-import { makeRandom } from './helpers.js';
-
-/** A row of open sectors with portals but no portal graph yet. */
-function row(sectors: number, size: number): Grid {
-  const grid = new Grid(0, { width: sectors, height: 1 }, size);
-  for (let x = 0; x < sectors; x++) {
-    const field = new CostField(size);
-    field.setCosts(new Uint8Array(size * size).fill(COST_MIN));
-    grid.addSector(new Sector(x, { x, y: 0 }, field));
-  }
-  grid.initPortals();
-  return grid;
-}
+import { gridWithoutPortalGraph, makeRandom } from './helpers.js';
 
 describe('sector exit tables', () => {
   it('give all portals of a sector one table, with a row per portal in list order', () => {
@@ -60,7 +45,7 @@ describe('sector exit tables', () => {
   });
 
   it('still route through exits set with the deprecated setExits()', () => {
-    const grid = row(3, 4);
+    const grid = gridWithoutPortalGraph(4, 3);
     grid.initPortalNodes();
     const pf = new Pathfinder();
     pf.addGrid(grid);
@@ -94,7 +79,7 @@ describe('sector exit tables', () => {
   });
 
   it('limit the exits of a node to the node map given to initExits()', () => {
-    const grid = row(3, 4);
+    const grid = gridWithoutPortalGraph(4, 3);
     const [p01, p12] = grid.getSector(1)!.getPortals() as [Portal, Portal];
     const nodes = new Map<PortalId, PortalNode>([
       [p01.getId(), new PortalNode(p01)],

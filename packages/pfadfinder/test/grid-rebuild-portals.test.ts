@@ -1,25 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CostField, Grid, PortalNode, Sector } from '../src/index.js';
+import { PortalNode, type Sector } from '../src/index.js';
 import { COST_IMPASSABLE, COST_MIN } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
-import { freshPortalGraphOf, portalGraphOf, portalLayoutOf } from './helpers.js';
-
-function fullCostField(size: number): CostField {
-  const field = new CostField(size);
-  field.setCosts(new Uint8Array(size * size).fill(COST_MIN));
-  return field;
-}
+import { freshPortalGraphOf, openGridWithWalls, portalGraphOf, portalLayoutOf } from './helpers.js';
 
 describe('Grid.rebuildPortals incremental update', () => {
   it('keeps portal identity when a dirty sector change does not touch the shared border', () => {
     const size = 8;
-    const grid = new Grid(0, { width: 2, height: 1 }, size);
-    const sector0 = new Sector(0, { x: 0, y: 0 }, fullCostField(size));
-    const sector1 = new Sector(1, { x: 1, y: 0 }, fullCostField(size));
-    grid.addSector(sector0);
-    grid.addSector(sector1);
-    grid.initPortals();
-    grid.initPortalNodes();
+    const grid = openGridWithWalls(size, 2, 1);
+    const [sector0, sector1] = grid.getSectors() as [Sector, Sector];
 
     const portalBefore = sector0.getPortals()[0]!;
     expect(portalBefore).toBeDefined();
@@ -41,12 +30,8 @@ describe('Grid.rebuildPortals incremental update', () => {
 
   it('drops a portal when a wall blocks the shared border and restores it after undo', () => {
     const size = 8;
-    const grid = new Grid(0, { width: 2, height: 1 }, size);
-    const sector0 = new Sector(0, { x: 0, y: 0 }, fullCostField(size));
-    const sector1 = new Sector(1, { x: 1, y: 0 }, fullCostField(size));
-    grid.addSector(sector0);
-    grid.addSector(sector1);
-    grid.initPortals();
+    const grid = openGridWithWalls(size, 2, 1);
+    const [sector0, sector1] = grid.getSectors() as [Sector, Sector];
 
     // Full-height wall on the right edge of sector 0 kills the portal.
     for (let y = 0; y < size; y++) {
@@ -76,12 +61,8 @@ describe('Grid.rebuildPortals incremental update', () => {
 
   it('restricts a split portal to its passable run', () => {
     const size = 8;
-    const grid = new Grid(0, { width: 2, height: 1 }, size);
-    const sector0 = new Sector(0, { x: 0, y: 0 }, fullCostField(size));
-    const sector1 = new Sector(1, { x: 1, y: 0 }, fullCostField(size));
-    grid.addSector(sector0);
-    grid.addSector(sector1);
-    grid.initPortals();
+    const grid = openGridWithWalls(size, 2, 1);
+    const sector0 = grid.getSector(0)!;
 
     // Wall in the middle of the border splits the portal into two.
     sector0.getCostField().setCost(size - 1, 3, COST_IMPASSABLE);
@@ -100,17 +81,10 @@ describe('Grid.rebuildPortals incremental update', () => {
 
   it('never hands out a portal id twice when a surviving portal precedes a new one', () => {
     const size = 8;
-    const grid = new Grid(0, { width: 3, height: 1 }, size);
-    const sectors = [0, 1, 2].map(i => new Sector(i, { x: i, y: 0 }, fullCostField(size)));
-    for (const sector of sectors) {
-      grid.addSector(sector);
-    }
-    const [sector0, sector1] = sectors as [Sector, Sector, Sector];
-
     // Border 0|1 starts with two portals: rows 0..4 and 6..7.
-    sector0.getCostField().setCost(size - 1, 5, COST_IMPASSABLE);
-    grid.initPortals();
-    grid.initPortalNodes();
+    const grid = openGridWithWalls(size, 3, 1, [[size - 1, 5]]);
+    const sectors = grid.getSectors();
+    const [sector0, sector1] = sectors as [Sector, Sector, Sector];
 
     // Row 6 closes: rows 0..4 survive, rows 7..7 become a new portal.
     sector0.getCostField().setCost(size - 1, 6, COST_IMPASSABLE);
@@ -131,17 +105,9 @@ describe('Grid.rebuildPortals incremental update', () => {
 
   it('gives ids only to new portals, not to survivors found again', () => {
     const size = 8;
-    const grid = new Grid(0, { width: 2, height: 1 }, size);
-    const sectors = [0, 1].map(i => new Sector(i, { x: i, y: 0 }, fullCostField(size)));
-    for (const sector of sectors) {
-      grid.addSector(sector);
-    }
-    const [sector0] = sectors as [Sector, Sector];
-
     // Border 0|1 starts with two portals: rows 0..4 and 6..7 → ids 0 and 1.
-    sector0.getCostField().setCost(size - 1, 5, COST_IMPASSABLE);
-    grid.initPortals();
-    grid.initPortalNodes();
+    const grid = openGridWithWalls(size, 2, 1, [[size - 1, 5]]);
+    const sector0 = grid.getSector(0)!;
     expect(sector0.getPortals().map(p => p.getId())).toEqual([0, 1]);
 
     // Rebuilds that find the same portals again must not use up ids.
@@ -166,14 +132,8 @@ describe('Grid.rebuildPortals incremental update', () => {
 
   it('syncs only the nodes of the sectors it is given', () => {
     const size = 8;
-    const grid = new Grid(0, { width: 4, height: 1 }, size);
-    const sectors = [0, 1, 2, 3].map(i => new Sector(i, { x: i, y: 0 }, fullCostField(size)));
-    for (const sector of sectors) {
-      grid.addSector(sector);
-    }
-    const [sector0, sector1, , sector3] = sectors as [Sector, Sector, Sector, Sector];
-    grid.initPortals();
-    grid.initPortalNodes();
+    const grid = openGridWithWalls(size, 4, 1);
+    const [sector0, sector1, , sector3] = grid.getSectors() as [Sector, Sector, Sector, Sector];
     const border01 = sector0.getPortals()[0]!.getId();
     const far = grid.getPortalMap().get(sector3.getPortals()[0]!.getId())!;
     const farExits = far.exits.get(2);

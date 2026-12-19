@@ -1,12 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CostField } from '../src/lib/core/cost-field.js';
 import { Grid } from '../src/lib/graph/grid.js';
-import { Sector } from '../src/lib/graph/sector.js';
-import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { PortalNode, portalAStar } from '../src/lib/pathfinding/portal-graph.js';
-import { COST_MIN } from '../src/shared/constants.js';
-import { buildGrid } from '../src/shared/cost-map/cost-map.js';
 import { PathResult } from '../src/shared/types.js';
+import { columnOf, openGridWithWalls, pathfinderWith } from './helpers.js';
 
 /**
  * Regression test for the cross-sector heuristic bug.
@@ -39,18 +35,7 @@ describe('portalAStar cross-sector heuristic', () => {
   });
 
   it('portalAStar over a 2x2 grid finds a path, ordering portals by global distance', () => {
-    const size = 4;
-    const grid = new Grid(0, { width: 2, height: 2 }, size);
-    for (let x = 0; x < 2; x++) {
-      for (let y = 0; y < 2; y++) {
-        const cf = new CostField(size);
-        cf.setCosts(new Uint8Array(size * size).fill(COST_MIN));
-        grid.addSector(new Sector(x + y * 2, { x: x, y: y }, cf));
-      }
-    }
-    grid.initPortals();
-    grid.initPortalNodes();
-
+    const grid = openGridWithWalls(4, 2, 2);
     const s0 = grid.getSector(0)!;
     const s3 = grid.getSector(3)!;
 
@@ -86,17 +71,7 @@ describe('portalAStar cross-sector heuristic', () => {
     // pushing start nodes: for a start in sector 0, the entry portal is
     // on the far side of sector 0 → its global distance to a target in
     // sector 1 will be a meaningful positive number, NOT ~0.
-    const size = 5;
-    const grid = new Grid(0, { width: 2, height: 1 }, size);
-    const cf0 = new CostField(size);
-    cf0.setCosts(new Uint8Array(size * size).fill(COST_MIN));
-    const cf1 = new CostField(size);
-    cf1.setCosts(new Uint8Array(size * size).fill(COST_MIN));
-    grid.addSector(new Sector(0, { x: 0, y: 0 }, cf0));
-    grid.addSector(new Sector(1, { x: 1, y: 0 }, cf1));
-    grid.initPortals();
-    grid.initPortalNodes();
-
+    const grid = openGridWithWalls(5, 2, 1);
     const s0 = grid.getSector(0)!;
     const s1 = grid.getSector(1)!;
 
@@ -126,14 +101,7 @@ describe('getPath() between two neighboring sectors with several portals', () =>
   // 16x8: two 8x8 sectors side by side; a wall on the shared border (column 7)
   // leaves two gaps, one far north and one right next to start and target.
   it('crosses through the portal on the way, not the first one listed', () => {
-    const size = 8;
-    const costs = new Uint8Array(16 * size).fill(COST_MIN);
-    for (let se = 2; se < 6; se++) {
-      costs[7 + se * 16] = 255;
-    }
-    const grid = buildGrid(costs, { width: 16, height: size }, size, 0);
-    const pf = new Pathfinder();
-    pf.addGrid(grid);
+    const pf = pathfinderWith(openGridWithWalls(8, 2, 1, columnOf(7, 2, 5)));
     const path = pf.getPath({ gridId: 0, start: { ne: 5, se: 7 }, target: { ne: 10, se: 7 } });
     expect(path.result).toBe(PathResult.FOUND);
     // the southern gap (rows 6–7) is on the way; the northern one (rows 0–1) a detour
@@ -145,11 +113,7 @@ describe('PortalNode exit costs', () => {
   // 3x2 sectors of 8; walls on the borders leave several parallel portals
   // between the same two sectors.
   it('measure from the portal to each exit inside the sector they share', () => {
-    const size = 8;
-    const width = 3 * size;
-    const height = 2 * size;
-    const costs = new Uint8Array(width * height).fill(COST_MIN);
-    for (const [ne, se] of [
+    const grid = openGridWithWalls(8, 3, 2, [
       [7, 3],
       [7, 4],
       [15, 1],
@@ -157,10 +121,7 @@ describe('PortalNode exit costs', () => {
       [3, 7],
       [12, 7],
       [20, 8],
-    ] as const) {
-      costs[ne + se * width] = 255;
-    }
-    const grid = buildGrid(costs, { width, height }, size, 0);
+    ]);
     let checked = 0;
     for (const node of grid.getPortalMap().values()) {
       for (const sector of [node.portal.getSector0(), node.portal.getSector1()]) {
