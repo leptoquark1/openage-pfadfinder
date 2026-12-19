@@ -52,11 +52,8 @@ export function buildGrid(costs: Uint8Array, size: Size2s, sectorSize: number, g
 export function reachableFrom(costs: Uint8Array, size: Size2s, start: TileDelta): Uint8Array {
   const { width, height } = size;
   const seen = new Uint8Array(width * height);
-  if (start.ne < 0 || start.se < 0 || start.ne >= width || start.se >= height) {
-    return seen;
-  }
   const startIdx = start.ne + start.se * width;
-  if (costs[startIdx] === COST_IMPASSABLE) {
+  if (!isInsideMap(size, start) || costs[startIdx] === COST_IMPASSABLE) {
     return seen;
   }
 
@@ -68,9 +65,7 @@ export function reachableFrom(costs: Uint8Array, size: Size2s, start: TileDelta)
 
   while (head < tail) {
     const idx = queue[head++]!;
-    const x = idx % width;
-    const neighbours = [x > 0 ? idx - 1 : -1, x < width - 1 ? idx + 1 : -1, idx - width, idx + width];
-    for (const n of neighbours) {
+    for (const n of neighborsWithinRowEnds(idx, width)) {
       if (n >= 0 && n < seen.length && !seen[n] && costs[n] !== COST_IMPASSABLE) {
         seen[n] = 1;
         queue[tail++] = n;
@@ -79,6 +74,15 @@ export function reachableFrom(costs: Uint8Array, size: Size2s, start: TileDelta)
   }
 
   return seen;
+}
+
+function neighborsWithinRowEnds(idx: number, width: number): number[] {
+  const x = idx % width;
+  return [x > 0 ? idx - 1 : -1, x < width - 1 ? idx + 1 : -1, idx - width, idx + width];
+}
+
+function isInsideMap(size: Size2s, cell: TileDelta): boolean {
+  return cell.ne >= 0 && cell.se >= 0 && cell.ne < size.width && cell.se < size.height;
 }
 
 /**
@@ -93,32 +97,26 @@ export function nearestReachable(
   target: TileDelta,
 ): TileDelta | null {
   const reachable = reachableFrom(costs, size, from);
-  const { width, height } = size;
-  if (
-    target.ne >= 0 &&
-    target.se >= 0 &&
-    target.ne < width &&
-    target.se < height &&
-    reachable[target.ne + target.se * width]
-  ) {
+  const { width } = size;
+  if (isInsideMap(size, target) && reachable[target.ne + target.se * width]) {
     return { ne: target.ne, se: target.se };
   }
 
   let best: TileDelta | null = null;
   let bestDist = Infinity;
   let bestFromDist = Infinity;
-  for (let se = 0; se < height; se++) {
-    for (let ne = 0; ne < width; ne++) {
-      if (!reachable[ne + se * width]) {
-        continue;
-      }
-      const dist = (ne - target.ne) ** 2 + (se - target.se) ** 2;
-      const fromDist = (ne - from.ne) ** 2 + (se - from.se) ** 2;
-      if (dist < bestDist || (dist === bestDist && fromDist < bestFromDist)) {
-        best = { ne, se };
-        bestDist = dist;
-        bestFromDist = fromDist;
-      }
+  for (let idx = 0; idx < reachable.length; idx++) {
+    if (!reachable[idx]) {
+      continue;
+    }
+    const ne = idx % width;
+    const se = (idx - ne) / width;
+    const dist = (ne - target.ne) ** 2 + (se - target.se) ** 2;
+    const fromDist = (ne - from.ne) ** 2 + (se - from.se) ** 2;
+    if (dist < bestDist || (dist === bestDist && fromDist < bestFromDist)) {
+      best = { ne, se };
+      bestDist = dist;
+      bestFromDist = fromDist;
     }
   }
   return best;
