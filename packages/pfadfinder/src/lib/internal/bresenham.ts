@@ -11,78 +11,36 @@ import type { TileDelta } from '../../shared/types.js';
 export function bresenhamLine(target: TileDelta, cornerX: number, cornerY: number, size: number): number[] {
   const cells: number[] = [];
 
-  let cellX = cornerX;
-  let cellY = cornerY;
-
-  const boundary = size;
-
   // Target center (offset by 0.5 for cell center)
   const tx = target.ne + 0.5;
   const ty = target.se + 0.5;
 
-  const dx = Math.abs(tx - cornerX);
-  const dy = Math.abs(ty - cornerY);
-  const m = dy / dx;
+  const stepX = cornerX < tx ? -1 : 1;
+  const stepY = cornerY < ty ? -1 : 1;
+  const slope = Math.abs(ty - cornerY) / Math.abs(tx - cornerX);
 
-  let error = m;
+  let cellX = firstCellBeyondCorner(cornerX, stepX);
+  let cellY = firstCellBeyondCorner(cornerY, stepY);
+  let error = slope;
 
-  if (cornerX < tx) {
-    if (cornerY < ty) {
-      // left and up
-      cellY -= 1;
-      cellX -= 1;
-      while (cellX >= 0 && cellY >= 0) {
-        cells.push(cellX + cellY * size);
-        if (error > 1.0) {
-          cellY -= 1;
-          error -= 1.0;
-        } else {
-          cellX -= 1;
-          error += m;
-        }
-      }
+  while (isBeforeEdge(cellX, stepX, size) && isBeforeEdge(cellY, stepY, size)) {
+    cells.push(cellX + cellY * size);
+    if (error > 1.0) {
+      cellY += stepY;
+      error -= 1.0;
     } else {
-      // left and down
-      cellX -= 1;
-      while (cellX >= 0 && cellY < boundary) {
-        cells.push(cellX + cellY * size);
-        if (error > 1.0) {
-          cellY += 1;
-          error -= 1.0;
-        } else {
-          cellX -= 1;
-          error += m;
-        }
-      }
-    }
-  } else {
-    if (cornerY < ty) {
-      // right and up
-      cellY -= 1;
-      while (cellX < boundary && cellY >= 0) {
-        cells.push(cellX + cellY * size);
-        if (error > 1.0) {
-          cellY -= 1;
-          error -= 1.0;
-        } else {
-          cellX += 1;
-          error += m;
-        }
-      }
-    } else {
-      // right and down
-      while (cellX < boundary && cellY < boundary) {
-        cells.push(cellX + cellY * size);
-        if (error > 1.0) {
-          cellY += 1;
-          error -= 1.0;
-        } else {
-          cellX += 1;
-          error += m;
-        }
-      }
+      cellX += stepX;
+      error += slope;
     }
   }
 
   return cells;
+}
+
+function firstCellBeyondCorner(corner: number, step: number): number {
+  return step < 0 ? corner - 1 : corner;
+}
+
+function isBeforeEdge(cell: number, step: number, size: number): boolean {
+  return step < 0 ? cell >= 0 : cell < size;
 }
