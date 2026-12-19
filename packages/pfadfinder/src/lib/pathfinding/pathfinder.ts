@@ -1,6 +1,6 @@
 import { COST_IMPASSABLE } from '../../shared/constants.js';
 import { tileToIndex, xyToIndex } from '../../shared/coordinates.js';
-import type { GridId, Path, PathRequest } from '../../shared/types.js';
+import type { GridId, Path, PathRequest, TileDelta } from '../../shared/types.js';
 import type { IntegrationField } from '../core/integration-field.js';
 import { Integrator, type IntegratorOptions } from '../core/integrator.js';
 import type { Grid } from '../graph/grid.js';
@@ -16,6 +16,11 @@ import { portalAStar } from './portal-graph.js';
  * portals the routes pass, as in 2.0.
  */
 export type PathfinderOptions = IntegratorOptions;
+
+interface SectorCell {
+  readonly sector: Sector;
+  readonly cell: TileDelta;
+}
 
 /**
  * Pathfinder — main interface for flow-field pathfinding.
@@ -86,145 +91,107 @@ export class Pathfinder {
       return pathNotFound();
     }
 
-    const totalCells = grid.getTotalCells();
-    if (
-      request.target.ne < 0 ||
-      request.target.ne >= totalCells.width ||
-      request.target.se < 0 ||
-      request.target.se >= totalCells.height
-    ) {
-      return pathOutOfBounds();
-    }
-    if (
-      request.start.ne < 0 ||
-      request.start.ne >= totalCells.width ||
-      request.start.se < 0 ||
-      request.start.se >= totalCells.height
-    ) {
+    const start = this.sectorCellAt(grid, request.start);
+    const target = this.sectorCellAt(grid, request.target);
+    if (!start || !target) {
       return pathOutOfBounds();
     }
 
-    const startSector = grid.getSectorAt(request.start.ne, request.start.se);
-    const targetSector = grid.getSectorAt(request.target.ne, request.target.se);
-    if (!startSector || !targetSector) {
-      return pathOutOfBounds();
-    }
-
-    // Check if target is passable
-    const { localNe: tLocalNe, localSe: tLocalSe } = this.globalToLocalInSector(
-      grid,
-      request.target.ne,
-      request.target.se,
-    );
-    const targetCostIdx = tileToIndex({ ne: tLocalNe, se: tLocalSe }, targetSector.getCostField().getSize());
-    if (targetSector.getCostField().getCost(targetCostIdx) === COST_IMPASSABLE) {
+    const targetCostField = target.sector.getCostField();
+    const targetCostIdx = tileToIndex(target.cell, targetCostField.getSize());
+    if (targetCostField.getCost(targetCostIdx) === COST_IMPASSABLE) {
       return pathNotFound();
     }
-
-    const { localNe: sLocalNe, localSe: sLocalSe } = this.globalToLocalInSector(
-      grid,
-      request.start.ne,
-      request.start.se,
-    );
 
     // Same sector and connected inside it → single flow field. A sector
     // split by a wall falls through to the portal route instead.
     if (
-      startSector.getId() === targetSector.getId() &&
-      this.reachableFrom(startSector, sLocalNe, sLocalSe)(targetCostIdx)
+      start.sector.getId() === target.sector.getId() &&
+      this.reachableFrom(start.sector, start.cell.ne, start.cell.se)(targetCostIdx)
     ) {
-      return this.getPathSingleSector(startSector, request);
+      return this.getPathSingleSector(grid, target, request);
     }
 
     // Multi-sector: portal A* + flow fields
-    return this.getPathMultiSector(grid, startSector, targetSector, request);
+    return this.getPathMultiSector(grid, start, target, request);
   }
 
-  private getPathSingleSector(sector: Sector, request: PathRequest): FlowRoute {
-    const grid = this.grids.get(request.gridId)!;
-    const { localNe: tLocalNe, localSe: tLocalSe } = this.globalToLocalInSector(
-      grid,
-      request.target.ne,
-      request.target.se,
-    );
-
+  private getPathSingleSector(grid: Grid, { sector, cell }: SectorCell, request: PathRequest): FlowRoute {
     // single sector: use LOS for best path quality
-    const { flowField } = this.integrator.getTargetShared(sector.getCostField(), { ne: tLocalNe, se: tLocalSe });
+    const { flowField } = this.integrator.getTargetShared(sector.getCostField(), cell);
 
     return new FlowRoute(grid, [{ sector, flowField }], request.target);
   }
 
   private getPathMultiSector(
     grid: Grid,
-    startSector: Sector,
-    targetSector: Sector,
+    start: SectorCell,
+    target: SectorCell,
     request: PathRequest,
   ): FlowRoute | Path {
-    const portalMap = grid.getPortalMap();
-
-    const { localNe: sLocalNe, localSe: sLocalSe } = this.globalToLocalInSector(
-      grid,
-      request.start.ne,
-      request.start.se,
-    );
-    const { localNe: tLocalNe, localSe: tLocalSe } = this.globalToLocalInSector(
-      grid,
-      request.target.ne,
-      request.target.se,
-    );
-
     // Only portals on the start's / target's side of any wall inside
     // their sector are valid ends of the portal route.
-    const startPortals = this.portalsReachableFrom(startSector, sLocalNe, sLocalSe);
-    const targetPortals = this.portalsReachableFrom(targetSector, tLocalNe, tLocalSe);
-
-    if (startPortals.length === 0 || targetPortals.length === 0) {
-      return pathNotFound();
-    }
+    const startPortals = this.portalsReachableFrom(start.sector, start.cell.ne, start.cell.se);
+    const targetPortals = this.portalsReachableFrom(target.sector, target.cell.ne, target.cell.se);
 
     // Portal A* search — target position as GLOBAL tile coords so the
     // heuristic compares portals across sectors in one coordinate system.
-    const result = portalAStar(
+    const { found, portals } = portalAStar(
       grid,
       startPortals,
       targetPortals,
-      portalMap,
-      { ne: request.target.ne, se: request.target.se },
-      startSector.getId(),
-      {
-        ne: request.start.ne,
-        se: request.start.se,
-      },
+      grid.getPortalMap(),
+      request.target,
+      start.sector.getId(),
+      request.start,
     );
 
     // A partial route ends short of the target, so it cannot be walked to it.
-    const portals = result.portals;
-    if (!result.found || portals.length === 0) {
+    if (!found || portals.length === 0) {
       return pathNotFound();
     }
 
-    // Sectors along the route: routeSectors[i] is the sector we leave
-    // through portals[i]; the last entry is the target sector.
-    const routeSectors: Sector[] = [startSector];
+    const routeSectors = this.sectorsThrough(grid, start.sector, portals);
+    if (!routeSectors) {
+      return pathNotFound();
+    }
+    return new FlowRoute(grid, this.flowStepsThrough(routeSectors, portals, target), request.target);
+  }
+
+  /**
+   * Sectors along the route: the one at index i is the sector we leave
+   * through portals[i]; the last entry is the target sector.
+   */
+  private sectorsThrough(grid: Grid, startSector: Sector, portals: readonly Portal[]): Sector[] | null {
+    const routeSectors = [startSector];
+    let current = startSector;
     for (const portal of portals) {
-      const next = grid.getSector(portal.getExitSector(routeSectors[routeSectors.length - 1]!.getId()));
+      const next = grid.getSector(portal.getExitSector(current.getId()));
       if (!next) {
-        return pathNotFound();
+        return null;
       }
       routeSectors.push(next);
+      current = next;
     }
+    return routeSectors;
+  }
 
+  private flowStepsThrough(
+    routeSectors: readonly Sector[],
+    portals: readonly Portal[],
+    target: SectorCell,
+  ): FlowStep[] {
     // --- Target sector: LOS integration toward the goal ---
     // (los_depth = 1: only the target sector gets LOS)
     const { flowField: targetFlow, integrationField: targetIntegration } = this.integrator.getTargetShared(
-      targetSector.getCostField(),
-      { ne: tLocalNe, se: tLocalSe },
+      target.sector.getCostField(),
+      target.cell,
     );
 
     // --- Remaining sectors, back to front: each integrates from the
     // portal leading towards the target, chained through portal fields. ---
     const steps: FlowStep[] = new Array(routeSectors.length);
-    steps[portals.length] = { sector: targetSector, flowField: targetFlow };
+    steps[portals.length] = { sector: target.sector, flowField: targetFlow };
 
     let nextIntegration: IntegrationField = targetIntegration;
     for (let i = portals.length - 1; i >= 0; i--) {
@@ -246,7 +213,7 @@ export class Pathfinder {
       nextIntegration = integrationField;
     }
 
-    return new FlowRoute(grid, steps, request.target);
+    return steps;
   }
 
   /**
@@ -299,8 +266,12 @@ export class Pathfinder {
     });
   }
 
-  private globalToLocalInSector(grid: Grid, ne: number, se: number): { localNe: number; localSe: number } {
+  private sectorCellAt(grid: Grid, { ne, se }: TileDelta): SectorCell | null {
+    const sector = grid.getSectorAt(ne, se);
+    if (!sector) {
+      return null;
+    }
     const { localNe, localSe } = grid.globalToLocal(ne, se);
-    return { localNe, localSe };
+    return { sector, cell: { ne: localNe, se: localSe } };
   }
 }

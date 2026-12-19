@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { CostField } from '../src/lib/core/cost-field.js';
 import { Grid } from '../src/lib/graph/grid.js';
+import { Portal } from '../src/lib/graph/portal.js';
 import { Sector } from '../src/lib/graph/sector.js';
 import { Pathfinder } from '../src/lib/pathfinding/pathfinder.js';
 import { COST_IMPASSABLE } from '../src/shared/constants.js';
 import { buildGrid } from '../src/shared/cost-map/cost-map.js';
-import { PathResult } from '../src/shared/types.js';
+import { PathResult, PortalDirection } from '../src/shared/types.js';
 
 describe('Grid and Sector', () => {
   it('creates a grid with sectors', () => {
@@ -214,6 +215,80 @@ describe('Pathfinder', () => {
     expect(path.result).toBe(PathResult.FOUND);
     // Path should go through the gap at y=2
     expect(path.waypoints.length).toBeGreaterThan(2);
+  });
+});
+
+describe('Pathfinder requests without a route', () => {
+  const SIZE = 8;
+  const inside = { ne: 1, se: 1 };
+
+  function openPathfinder(): Pathfinder {
+    const pf = new Pathfinder();
+    pf.addGrid(buildGrid(new Uint8Array(SIZE * SIZE).fill(1), { width: SIZE, height: SIZE }, 4));
+    return pf;
+  }
+
+  it('finds no route in a grid it does not know', () => {
+    const pf = openPathfinder();
+    const request = { gridId: 7, start: inside, target: { ne: 2, se: 2 } };
+
+    expect(pf.getGrid(0)?.getId()).toBe(0);
+    expect(pf.getGrid(7)).toBeUndefined();
+    expect(pf.getPath(request)).toEqual({ result: PathResult.NOT_FOUND, waypoints: [] });
+    expect(pf.getFlowRoute(request)).toBeNull();
+  });
+
+  it.each([
+    { ne: -1, se: 1 },
+    { ne: SIZE, se: 1 },
+    { ne: 1, se: -1 },
+    { ne: 1, se: SIZE },
+  ])('reports a start or target at $ne,$se as out of bounds', outside => {
+    const pf = openPathfinder();
+    const outOfBounds = { result: PathResult.OUT_OF_BOUNDS, waypoints: [] };
+
+    expect(pf.getPath({ gridId: 0, start: outside, target: inside })).toEqual(outOfBounds);
+    expect(pf.getPath({ gridId: 0, start: inside, target: outside })).toEqual(outOfBounds);
+    expect(pf.getFlowRoute({ gridId: 0, start: outside, target: inside })).toBeNull();
+  });
+
+  it('reports a point in a sector the grid does not have as out of bounds', () => {
+    const grid = new Grid(0, { width: 2, height: 1 }, 4);
+    const costField = new CostField(4);
+    costField.setCosts(new Uint8Array(16).fill(1));
+    grid.addSector(new Sector(0, { x: 0, y: 0 }, costField));
+    const pf = new Pathfinder();
+    pf.addGrid(grid);
+
+    expect(pf.getPath({ gridId: 0, start: inside, target: { ne: 5, se: 1 } }).result).toBe(PathResult.OUT_OF_BOUNDS);
+  });
+
+  it('finds no route through a portal into a sector the grid does not have', () => {
+    const grid = new Grid(0, { width: 2, height: 1 }, 4);
+    const costField = new CostField(4);
+    costField.setCosts(new Uint8Array(16).fill(1));
+    for (let ne = 0; ne < 4; ne++) {
+      costField.setCost(ne, 2, COST_IMPASSABLE);
+    }
+    const sector = new Sector(0, { x: 0, y: 0 }, costField);
+    sector.addPortal(new Portal(0, 0, 1, PortalDirection.EAST_WEST, { ne: 3, se: 0 }, { ne: 3, se: 3 }));
+    grid.addSector(sector);
+    grid.initPortalNodes();
+    const pf = new Pathfinder();
+    pf.addGrid(grid);
+
+    expect(pf.getPath({ gridId: 0, start: inside, target: { ne: 1, se: 3 } }).result).toBe(PathResult.NOT_FOUND);
+  });
+
+  it('checks the bounds of the start before the target cell', () => {
+    const costs = new Uint8Array(SIZE * SIZE).fill(1);
+    costs[0] = COST_IMPASSABLE;
+    const pf = new Pathfinder();
+    pf.addGrid(buildGrid(costs, { width: SIZE, height: SIZE }, 4));
+    const target = { ne: 0, se: 0 };
+
+    expect(pf.getPath({ gridId: 0, start: { ne: -1, se: 0 }, target }).result).toBe(PathResult.OUT_OF_BOUNDS);
+    expect(pf.getPath({ gridId: 0, start: inside, target }).result).toBe(PathResult.NOT_FOUND);
   });
 });
 
