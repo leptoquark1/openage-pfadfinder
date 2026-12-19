@@ -67,25 +67,26 @@ export function resolveWalls(nav: NavigationView, pos: Vec2, vel: Vec2 | null, r
     pushOut(nav, pos);
     touched = true;
   }
-  for (let pass = 0; pass < PASSES; pass++) {
-    let hit = false;
-    const ne0 = Math.floor(pos.x - radius);
-    const ne1 = Math.floor(pos.x + radius);
-    const se0 = Math.floor(pos.y - radius);
-    const se1 = Math.floor(pos.y + radius);
-    for (let se = se0; se <= se1; se++) {
-      for (let ne = ne0; ne <= ne1; ne++) {
-        if (nav.isBlocked(ne, se) && pushOffCell(nav, pos, vel, radius, ne, se)) {
-          hit = true;
-        }
-      }
-    }
-    if (!hit) {
-      break;
-    }
+  for (let pass = 0; pass < PASSES && pushOffCells(nav, pos, vel, radius); pass++) {
     touched = true;
   }
   return touched;
+}
+
+function pushOffCells(nav: NavigationView, pos: Vec2, vel: Vec2 | null, radius: number): boolean {
+  let hit = false;
+  const ne0 = Math.floor(pos.x - radius);
+  const ne1 = Math.floor(pos.x + radius);
+  const se0 = Math.floor(pos.y - radius);
+  const se1 = Math.floor(pos.y + radius);
+  for (let se = se0; se <= se1; se++) {
+    for (let ne = ne0; ne <= ne1; ne++) {
+      if (nav.isBlocked(ne, se) && pushOffCell(nav, pos, vel, radius, ne, se)) {
+        hit = true;
+      }
+    }
+  }
+  return hit;
 }
 
 function pushOffCell(
@@ -189,6 +190,10 @@ function distanceSqToCell(pos: Readonly<Vec2>, ne: number, se: number): number {
   return dx * dx + dy * dy;
 }
 
+function isOnMap(nav: NavigationView, ne: number, se: number): boolean {
+  return clamp(ne, 0, nav.width - 1) === ne && clamp(se, 0, nav.height - 1) === se;
+}
+
 function enqueueNeighbors(
   nav: NavigationView,
   queue: number[],
@@ -201,7 +206,7 @@ function enqueueNeighbors(
     const n = ne + dNe;
     const s = se + dSe;
     const key = n + s * nav.width;
-    if (n >= 0 && s >= 0 && n < nav.width && s < nav.height && !seen.has(key)) {
+    if (isOnMap(nav, n, s) && !seen.has(key)) {
       seen.add(key);
       queue.push(n, s, depth);
     }
