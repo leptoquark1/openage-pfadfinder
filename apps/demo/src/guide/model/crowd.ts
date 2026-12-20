@@ -4,8 +4,7 @@ import type { UnitPath } from './types.js';
 
 const CROWD_SIZE = 56;
 
-/** A crowd spread over the route's sectors, each unit following `route.next()`. */
-export function spawnUnits(scenario: Scenario, route: FlowRoute, grid: Grid): UnitPath[] {
+function routeSectorCandidates(grid: Grid, route: FlowRoute, scenario: Scenario): Cell[] {
   const routeSectors = new Set(route.getSectorIds());
   const candidates: Cell[] = [];
   for (let se = 0; se < ROWS; se++) {
@@ -24,6 +23,12 @@ export function spawnUnits(scenario: Scenario, route: FlowRoute, grid: Grid): Un
     const j = seed % (i + 1);
     [candidates[i], candidates[j]] = [candidates[j]!, candidates[i]!];
   }
+  return candidates;
+}
+
+/** A crowd spread over the route's sectors, each unit following `route.next()`. */
+export function spawnUnits(scenario: Scenario, route: FlowRoute, grid: Grid): UnitPath[] {
+  const candidates = routeSectorCandidates(grid, route, scenario);
 
   const units: UnitPath[] = [];
   for (const from of candidates) {
