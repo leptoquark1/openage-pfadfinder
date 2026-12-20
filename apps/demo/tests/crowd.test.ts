@@ -1,9 +1,11 @@
 import { buildGrid, COST_MIN, Pathfinder } from '@leptoquark1/openage-pfadfinder';
 import { describe, expect, it } from 'vitest';
 import {
+  CellCenterTargets,
   CrowdSimulation,
   DensityCostModel,
   FlowRouteGuidance,
+  HoldPosition,
   OrcaSolver,
   OverlapResolver,
   PathGuidance,
@@ -16,6 +18,7 @@ import {
 } from '@leptoquark1/openage-pfadfinder-crowd';
 import {
   activeOptionGroups,
+  createCrowd,
   CROWD_PARAMETERS,
   CROWD_PRESETS,
   type CrowdPreset,
@@ -412,6 +415,42 @@ describe('mobs as a crowd', () => {
     const mob = world.getMobs()[0]!;
     run(world, 30, 400);
     expect(mob.x).toBeGreaterThan(px(3));
+  });
+});
+
+describe('createCrowd', () => {
+  it('builds the parts selected by each axis of the settings', () => {
+    const { pathfinder, grid } = gridWorld();
+    const orca = createCrowd(pathfinder, grid.getId(), DEFAULT_CROWD_SETTINGS, () => []);
+    expect(orca.guidance).toBeInstanceOf(FlowRouteGuidance);
+    expect(orca.solver).toBeInstanceOf(OrcaSolver);
+    expect(orca.powerLaw).toBeNull();
+    expect(orca.separation).toBeNull();
+    expect(orca.sideRule).toBeNull();
+    expect(orca.targets).toBeInstanceOf(SlotTargets);
+    expect(orca.arrival).toBeInstanceOf(StepAsideReturnHome);
+    expect(orca.congestion).toBeNull();
+
+    const social = createCrowd(
+      pathfinder,
+      grid.getId(),
+      patchCrowdSettings(withCrowdPreset(DEFAULT_CROWD_SETTINGS, 'socialForce'), {
+        guidance: 'path',
+        targets: 'cellCenter',
+        arrival: 'hold',
+        sideRule: 'right',
+        congestion: true,
+      }),
+      () => [],
+    );
+    expect(social.guidance).toBeInstanceOf(PathGuidance);
+    expect(social.solver).toBeInstanceOf(SocialForceSolver);
+    expect(social.powerLaw).toBeInstanceOf(PowerLawAvoidance);
+    expect(social.separation).toBeInstanceOf(Separation);
+    expect(social.sideRule).toBeInstanceOf(SideRule);
+    expect(social.targets).toBeInstanceOf(CellCenterTargets);
+    expect(social.arrival).toBeInstanceOf(HoldPosition);
+    expect(social.congestion).toBeInstanceOf(DensityCostModel);
   });
 });
 

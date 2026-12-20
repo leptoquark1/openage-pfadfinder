@@ -722,6 +722,51 @@ function sideRuleOptions(settings: CrowdSettings): SideRuleOptions {
   return { ...settings.options.sideRule, side: settings.sideRule === 'left' ? 'left' : 'right' };
 }
 
+function createGuidance(
+  pathfinder: Pathfinder,
+  gridId: number,
+  settings: CrowdSettings,
+): FlowRouteGuidance | PathGuidance {
+  return settings.guidance === 'path'
+    ? new PathGuidance(pathfinder, gridId, settings.options.path)
+    : new FlowRouteGuidance(pathfinder, gridId, settings.options.flowRoute);
+}
+
+function createSolver(settings: CrowdSettings): {
+  solver: SocialForceSolver | OrcaSolver;
+  powerLaw: PowerLawAvoidance | null;
+  separation: Separation | null;
+} {
+  if (settings.solver !== 'socialForce') {
+    return { solver: new OrcaSolver(settings.options.orca), powerLaw: null, separation: null };
+  }
+  const powerLaw = new PowerLawAvoidance(settings.options.powerLaw);
+  const separation = new Separation(settings.options.separation);
+  return {
+    solver: new SocialForceSolver({ ...settings.options.socialForce, forces: [powerLaw, separation] }),
+    powerLaw,
+    separation,
+  };
+}
+
+function createSideRule(settings: CrowdSettings): SideRule | null {
+  return settings.sideRule === 'off' ? null : new SideRule(sideRuleOptions(settings));
+}
+
+function createTargets(settings: CrowdSettings): TargetAssigner {
+  return settings.targets === 'slots' ? new SlotTargets(settings.options.slots) : new CellCenterTargets();
+}
+
+function createArrival(settings: CrowdSettings): ArrivalBehavior {
+  return settings.arrival === 'stepAsideReturnHome'
+    ? new StepAsideReturnHome(settings.options.stepAside)
+    : new HoldPosition();
+}
+
+function createCongestion(settings: CrowdSettings): DensityCostModel | null {
+  return settings.congestion ? new DensityCostModel(settings.options.densityCost) : null;
+}
+
 export function createCrowd(
   pathfinder: Pathfinder,
   gridId: number,
@@ -730,22 +775,13 @@ export function createCrowd(
   snapshot?: Uint8Array,
 ): Crowd {
   const { options } = settings;
-  const guidance =
-    settings.guidance === 'path'
-      ? new PathGuidance(pathfinder, gridId, options.path)
-      : new FlowRouteGuidance(pathfinder, gridId, options.flowRoute);
-  const powerLaw = settings.solver === 'socialForce' ? new PowerLawAvoidance(options.powerLaw) : null;
-  const separation = settings.solver === 'socialForce' ? new Separation(options.separation) : null;
-  const solver =
-    powerLaw && separation
-      ? new SocialForceSolver({ ...options.socialForce, forces: [powerLaw, separation] })
-      : new OrcaSolver(options.orca);
-  const sideRule = settings.sideRule === 'off' ? null : new SideRule(sideRuleOptions(settings));
-  const targets = settings.targets === 'slots' ? new SlotTargets(options.slots) : new CellCenterTargets();
-  const arrival =
-    settings.arrival === 'stepAsideReturnHome' ? new StepAsideReturnHome(options.stepAside) : new HoldPosition();
+  const guidance = createGuidance(pathfinder, gridId, settings);
+  const { solver, powerLaw, separation } = createSolver(settings);
+  const sideRule = createSideRule(settings);
+  const targets = createTargets(settings);
+  const arrival = createArrival(settings);
   const overlap = new OverlapResolver(options.overlap);
-  const congestion = settings.congestion ? new DensityCostModel(options.densityCost) : null;
+  const congestion = createCongestion(settings);
   const modifiers: PreferredVelocityModifier[] = [...(sideRule ? [sideRule] : []), new ObstacleRepulsion(obstacles)];
   const crowdOptions: CrowdOptions = {
     timestep: CROWD_TIMESTEP,
