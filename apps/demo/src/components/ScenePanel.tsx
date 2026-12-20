@@ -8,6 +8,7 @@ import {
   SCENE_SPEEDS,
   type ScenePhase,
 } from '../world/scene.js';
+import { groupNote } from '../sceneUi.js';
 import { useDraggable } from './useDraggable.js';
 
 interface ScenePanelProps {
@@ -15,6 +16,13 @@ interface ScenePanelProps {
 }
 
 const REFRESH_MS = 200;
+
+const PLAY_LABELS: Record<ScenePhase, string> = {
+  setup: 'Start',
+  running: 'Pause',
+  paused: 'Resume',
+  ended: 'Resume',
+};
 
 interface Snapshot {
   readonly phase: ScenePhase;
@@ -36,6 +44,26 @@ function snapshotOf(scene: CrowdScene): Snapshot {
   };
 }
 
+function panelPlacement(position: { x: number; y: number } | null): {
+  readonly className: string;
+  readonly style: { readonly left: number; readonly top: number } | undefined;
+} {
+  return {
+    className: position ? '' : 'top-1/2 left-3.5 -translate-y-1/2',
+    style: position ? { left: position.x, top: position.y } : undefined,
+  };
+}
+
+function playAction(scene: CrowdScene, phase: ScenePhase): void {
+  if (phase === 'setup') {
+    scene.start();
+  } else if (phase === 'running') {
+    scene.pause();
+  } else if (phase === 'paused') {
+    scene.resume();
+  }
+}
+
 export function ScenePanel({ scene }: ScenePanelProps) {
   const [snap, setSnap] = useState<Snapshot>(() => snapshotOf(scene));
   const [editorOpen, setEditorOpen] = useState(false);
@@ -47,32 +75,23 @@ export function ScenePanel({ scene }: ScenePanelProps) {
     return () => clearInterval(id);
   }, [refresh]);
 
-  const act = (fn: () => void) => () => {
-    fn();
-    refresh();
-  };
+  const act =
+    <Args extends unknown[]>(fn: (...args: Args) => void) =>
+    (...args: Args) => {
+      fn(...args);
+      refresh();
+    };
 
   const selected = snap.groups.find(g => g.id === snap.selected) ?? null;
-  const running = snap.phase === 'running';
-  const playLabel = snap.phase === 'setup' ? 'Start' : running ? 'Pause' : 'Resume';
-  const onPlay = act(() => {
-    if (snap.phase === 'setup') {
-      scene.start();
-    } else if (running) {
-      scene.pause();
-    } else if (snap.phase === 'paused') {
-      scene.resume();
-    }
-  });
+  const placement = panelPlacement(position);
+  const onPlay = act(() => playAction(scene, snap.phase));
 
   return (
     <section
       ref={panelRef}
       aria-label="Crowd simulation"
-      className={`absolute flex max-h-[calc(100%-1.75rem)] w-72 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm scrollbar-subtle ${
-        position ? '' : 'top-1/2 left-3.5 -translate-y-1/2'
-      }`}
-      style={position ? { left: position.x, top: position.y } : undefined}
+      className={`absolute flex max-h-[calc(100%-1.75rem)] w-72 flex-col gap-2.5 overflow-y-auto rounded-lg border border-border bg-panel/85 px-3 py-2 font-mono text-[11px] text-muted backdrop-blur-sm scrollbar-subtle ${placement.className}`}
+      style={placement.style}
     >
       <div
         onPointerDown={onDragStart}
@@ -84,15 +103,11 @@ export function ScenePanel({ scene }: ScenePanelProps) {
       </div>
 
       <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={onPlay}
+        <PlayButton
+          phase={snap.phase}
           disabled={snap.phase === 'ended' || (snap.phase === 'setup' && snap.groups.every(g => g.total === 0))}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong bg-bg px-2 py-1.5 text-fg disabled:opacity-40"
-        >
-          {running ? <Pause size={14} /> : <Play size={14} />}
-          {playLabel}
-        </button>
+          onPlay={onPlay}
+        />
         <button
           type="button"
           onClick={act(() => scene.restart())}
@@ -104,22 +119,7 @@ export function ScenePanel({ scene }: ScenePanelProps) {
         </button>
       </div>
 
-      <div className="flex items-center justify-between">
-        <span>Speed</span>
-        <div role="radiogroup" aria-label="Simulation speed" className="flex rounded-md border border-border p-0.5">
-          {SCENE_SPEEDS.map(speed => (
-            <button
-              key={speed}
-              type="button"
-              aria-pressed={snap.speed === speed}
-              onClick={act(() => scene.setSpeed(speed))}
-              className={`rounded px-1.5 py-0.5 ${snap.speed === speed ? 'bg-bg text-fg' : 'hover:text-fg'}`}
-            >
-              {speed}×
-            </button>
-          ))}
-        </div>
-      </div>
+      <SpeedPicker speed={snap.speed} onSpeed={act((value: number) => scene.setSpeed(value))} />
 
       {snap.status && (
         <div className="rounded-md border border-border px-2 py-1.5 text-fg" aria-live="polite">
@@ -160,29 +160,12 @@ export function ScenePanel({ scene }: ScenePanelProps) {
 
       <ul className="flex flex-col gap-0.5">
         {snap.groups.map(group => (
-          <li key={group.id}>
-            <button
-              type="button"
-              onClick={act(() => scene.selectGroup(group.id))}
-              aria-pressed={group.id === snap.selected}
-              className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left ${
-                group.id === snap.selected ? 'bg-bg text-fg' : 'hover:text-fg'
-              }`}
-            >
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: group.color }} />
-              <span className="flex-1 truncate">{group.name}</span>
-              <span>
-                {group.arrived}/{group.total}
-              </span>
-              <span className="w-12 text-right text-[10px]">
-                {group.finishedAt !== null
-                  ? `${group.finishedAt.toFixed(1)} s`
-                  : group.stuck > 0
-                    ? `${group.stuck} stuck`
-                    : ''}
-              </span>
-            </button>
-          </li>
+          <GroupRow
+            key={group.id}
+            group={group}
+            selected={group.id === snap.selected}
+            onSelect={act(() => scene.selectGroup(group.id))}
+          />
         ))}
       </ul>
 
@@ -197,6 +180,63 @@ export function ScenePanel({ scene }: ScenePanelProps) {
         />
       )}
     </section>
+  );
+}
+
+function PlayButton({ phase, disabled, onPlay }: { phase: ScenePhase; disabled: boolean; onPlay: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onPlay}
+      disabled={disabled}
+      className="flex flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong bg-bg px-2 py-1.5 text-fg disabled:opacity-40"
+    >
+      {phase === 'running' ? <Pause size={14} /> : <Play size={14} />}
+      {PLAY_LABELS[phase]}
+    </button>
+  );
+}
+
+function SpeedPicker({ speed, onSpeed }: { speed: number; onSpeed: (speed: number) => void }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span>Speed</span>
+      <div role="radiogroup" aria-label="Simulation speed" className="flex rounded-md border border-border p-0.5">
+        {SCENE_SPEEDS.map(value => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={speed === value}
+            onClick={() => onSpeed(value)}
+            className={`rounded px-1.5 py-0.5 ${speed === value ? 'bg-bg text-fg' : 'hover:text-fg'}`}
+          >
+            {value}×
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function GroupRow({ group, selected, onSelect }: { group: CrowdGroup; selected: boolean; onSelect: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-pressed={selected}
+        className={`flex w-full items-center gap-2 rounded px-1.5 py-1 text-left ${
+          selected ? 'bg-bg text-fg' : 'hover:text-fg'
+        }`}
+      >
+        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: group.color }} />
+        <span className="flex-1 truncate">{group.name}</span>
+        <span>
+          {group.arrived}/{group.total}
+        </span>
+        <span className="w-12 text-right text-[10px]">{groupNote(group)}</span>
+      </button>
+    </li>
   );
 }
 

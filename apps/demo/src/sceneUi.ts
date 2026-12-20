@@ -1,6 +1,14 @@
 import type { Scene } from './components/SceneSwitch.js';
 import type { Mode } from './theme.js';
+import type { CrowdGroup } from './world/scene.js';
 import type { WorldStats } from './world/world.js';
+
+export function groupNote(group: CrowdGroup): string {
+  if (group.finishedAt !== null) {
+    return `${group.finishedAt.toFixed(1)} s`;
+  }
+  return group.stuck > 0 ? `${group.stuck} stuck` : '';
+}
 
 /** Replaces a mode the scene does not offer with its counterpart there. */
 export function modeForScene(mode: Mode | null, scene: Scene): Mode | null {
