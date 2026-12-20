@@ -34,7 +34,15 @@ import {
 import { DeterminismCheck, type DeterminismReport } from './determinism-check.js';
 import { fitsLabyrinth, generateLabyrinth, type LabyrinthCell } from './labyrinth.js';
 import { PerfMeter } from './perf.js';
-import { mapCell, mapChar, type SharedLayout, type SharedSandbox, type SharedScene, sharedSandbox } from './share.js';
+import {
+  mapCell,
+  mapChar,
+  type SharedLayout,
+  type SharedMob,
+  type SharedSandbox,
+  type SharedScene,
+  sharedSandbox,
+} from './share.js';
 import { type TerrainId, terrainById } from './terrain.js';
 
 /** Edge length of one grid cell in CSS pixels. */
@@ -111,6 +119,20 @@ const SCATTER_WALL_DENSITY = 0.22;
 /** Cell-count range of one scattered wall segment. */
 const SCATTER_SEGMENT_MIN = 2;
 const SCATTER_SEGMENT_MAX = 5;
+
+interface ScatterBounds {
+  minNe: number;
+  maxNe: number;
+  minSe: number;
+  maxSe: number;
+}
+
+interface ScatterSegment {
+  ne: number;
+  se: number;
+  horizontal: boolean;
+  len: number;
+}
 
 export class World {
   private sectorsX = 0;
@@ -381,9 +403,21 @@ export class World {
       this.resizeLayers(sectorsX, sectorsY);
     }
 
-    // Mobs and obstacles keep pixel positions when the view shrinks —
-    // pull anything now outside it back inside, so a mob never freezes
-    // forever on an impassable cell.
+    this.clampPositionsToView(viewCols, viewRows);
+    this.clampTargetToView(viewCols, viewRows);
+
+    // The passable area changed, so the grid needs a full rebuild.
+    this.gridDirtyAll = true;
+    this.markCellsDirty(0, 0, this.cols - 1, this.rows - 1);
+
+    if (this.pendingSandbox) {
+      const shared = this.pendingSandbox;
+      this.pendingSandbox = null;
+      this.importScene(shared);
+    }
+  }
+
+  private clampPositionsToView(viewCols: number, viewRows: number): void {
     const worldW = viewCols * CELL_SIZE;
     const worldH = viewRows * CELL_SIZE;
     for (const mob of this.mobs) {
@@ -401,24 +435,12 @@ export class World {
         o.patrol.by = Math.min(Math.max(o.patrol.by, margin), worldH - margin);
       }
     }
+  }
 
-    // The target is a cell, not a pixel position: pull it back inside as
-    // well, onto the nearest free cell if the clamped one is a wall. Left
-    // outside, it would sit on an impassable cell and every mob would turn
-    // blocked.
+  private clampTargetToView(viewCols: number, viewRows: number): void {
     if (this.target && (this.target.ne >= viewCols || this.target.se >= viewRows)) {
       const clamped = { ne: Math.min(this.target.ne, viewCols - 1), se: Math.min(this.target.se, viewRows - 1) };
       this.target = this.nearestFreeCell(clamped);
-    }
-
-    // The passable area changed, so the grid needs a full rebuild.
-    this.gridDirtyAll = true;
-    this.markCellsDirty(0, 0, this.cols - 1, this.rows - 1);
-
-    if (this.pendingSandbox) {
-      const shared = this.pendingSandbox;
-      this.pendingSandbox = null;
-      this.importScene(shared);
     }
   }
 
@@ -429,10 +451,10 @@ export class World {
     // Carry painted walls over into the resized layer, and the labyrinth's
     // snapshot with them so it can still be removed. New cells are free in
     // both, so removal leaves them alone.
-    const next = resizeLayer(this.staticCost, this.cols, this.rows, cols, rows);
-    const terrain = resizeLayer(this.terrain, this.cols, this.rows, cols, rows);
+    const next = resizeLayer({ layer: this.staticCost, oldCols: this.cols, oldRows: this.rows, cols, rows });
+    const terrain = resizeLayer({ layer: this.terrain, oldCols: this.cols, oldRows: this.rows, cols, rows });
     if (this.labyrinth) {
-      this.labyrinth = resizeLayer(this.labyrinth, this.cols, this.rows, cols, rows);
+      this.labyrinth = resizeLayer({ layer: this.labyrinth, oldCols: this.cols, oldRows: this.rows, cols, rows });
     }
 
     this.sectorsX = sectorsX;
@@ -564,19 +586,33 @@ export class World {
     if (!target || this.cols === 0 || this.rows === 0) {
       return false;
     }
+    const bounds = this.scatterBounds(target);
+    this.clearScatterArea(bounds);
+    this.stampScatterWalls(bounds, this.scatterProtectedSet(target));
+    this.carveScatterCorridors(target);
+    this.recountWalls();
+    this.markCellsDirty(bounds.minNe, bounds.minSe, bounds.maxNe, bounds.maxSe);
+    return true;
+  }
 
-    const minNe = Math.max(0, target.ne - SCATTER_RADIUS);
-    const maxNe = Math.min(this.viewCols - 1, target.ne + SCATTER_RADIUS);
-    const minSe = Math.max(0, target.se - SCATTER_RADIUS);
-    const maxSe = Math.min(this.viewRows - 1, target.se + SCATTER_RADIUS);
+  private scatterBounds(target: Waypoint): ScatterBounds {
+    return {
+      minNe: Math.max(0, target.ne - SCATTER_RADIUS),
+      maxNe: Math.min(this.viewCols - 1, target.ne + SCATTER_RADIUS),
+      minSe: Math.max(0, target.se - SCATTER_RADIUS),
+      maxSe: Math.min(this.viewRows - 1, target.se + SCATTER_RADIUS),
+    };
+  }
 
-    // Start from a clean slate inside the scatter area.
-    for (let se = minSe; se <= maxSe; se++) {
-      for (let ne = minNe; ne <= maxNe; ne++) {
+  private clearScatterArea(bounds: ScatterBounds): void {
+    for (let se = bounds.minSe; se <= bounds.maxSe; se++) {
+      for (let ne = bounds.minNe; ne <= bounds.maxNe; ne++) {
         this.staticCost[ne + se * this.cols] = COST_MIN;
       }
     }
+  }
 
+  private scatterProtectedSet(target: Waypoint): Set<number> {
     const protectedSet = new Set<number>();
     const keepFree = (ne: number, se: number) => {
       if (ne < 0 || se < 0 || ne >= this.viewCols || se >= this.viewRows) {
@@ -591,7 +627,6 @@ export class World {
       keepFree(ne, se - 1);
       keepFree(ne, se + 1);
     };
-
     protectAround(target.ne, target.se);
     for (const mob of this.mobs) {
       const cell = this.cellAt(mob.x, mob.y);
@@ -611,37 +646,52 @@ export class World {
         }
       }
     }
+    return protectedSet;
+  }
 
-    const area = (maxNe - minNe + 1) * (maxSe - minSe + 1);
+  private stampScatterWalls(bounds: ScatterBounds, protectedSet: Set<number>): void {
+    const area = (bounds.maxNe - bounds.minNe + 1) * (bounds.maxSe - bounds.minSe + 1);
     const wallBudget = Math.floor(area * SCATTER_WALL_DENSITY);
-
-    // Stamp random straight segments until the density target is met.
     let stamped = 0;
     let guard = 0;
     while (stamped < wallBudget && guard < wallBudget * 20) {
       guard++;
       const horizontal = Math.random() < 0.5;
       const len = SCATTER_SEGMENT_MIN + Math.floor(Math.random() * (SCATTER_SEGMENT_MAX - SCATTER_SEGMENT_MIN + 1));
-      const ne = minNe + Math.floor(Math.random() * (maxNe - minNe + 1));
-      const se = minSe + Math.floor(Math.random() * (maxSe - minSe + 1));
+      const ne = bounds.minNe + Math.floor(Math.random() * (bounds.maxNe - bounds.minNe + 1));
+      const se = bounds.minSe + Math.floor(Math.random() * (bounds.maxSe - bounds.minSe + 1));
+      stamped += this.stampScatterSegment({ ne, se, horizontal, len }, bounds, protectedSet);
+    }
+  }
 
-      for (let i = 0; i < len; i++) {
-        const cNe = horizontal ? ne + i : ne;
-        const cSe = horizontal ? se : se + i;
-        if (cNe < minNe || cNe > maxNe || cSe < minSe || cSe > maxSe) {
-          break;
-        }
-        const idx = cNe + cSe * this.cols;
-        if (this.staticCost[idx] === COST_IMPASSABLE || protectedSet.has(idx)) {
-          continue;
-        }
-        this.staticCost[idx] = COST_IMPASSABLE;
+  private stampScatterSegment(segment: ScatterSegment, bounds: ScatterBounds, protectedSet: Set<number>): number {
+    let stamped = 0;
+    for (let i = 0; i < segment.len; i++) {
+      const { ne: cNe, se: cSe } = this.scatterCellAt(segment, i);
+      if (cNe < bounds.minNe || cNe > bounds.maxNe || cSe < bounds.minSe || cSe > bounds.maxSe) {
+        break;
+      }
+      if (this.stampScatterCell(cNe, cSe, protectedSet)) {
         stamped++;
       }
     }
+    return stamped;
+  }
 
-    // Corridor from the target to every mob inside the area, so the flow
-    // fields always find a route no matter how the segments landed.
+  private scatterCellAt(segment: ScatterSegment, i: number): Waypoint {
+    return segment.horizontal ? { ne: segment.ne + i, se: segment.se } : { ne: segment.ne, se: segment.se + i };
+  }
+
+  private stampScatterCell(ne: number, se: number, protectedSet: Set<number>): boolean {
+    const idx = ne + se * this.cols;
+    if (this.staticCost[idx] === COST_IMPASSABLE || protectedSet.has(idx)) {
+      return false;
+    }
+    this.staticCost[idx] = COST_IMPASSABLE;
+    return true;
+  }
+
+  private carveScatterCorridors(target: Waypoint): void {
     for (const mob of this.mobs) {
       const cell = this.cellAt(mob.x, mob.y);
       if (!cell) {
@@ -652,10 +702,6 @@ export class World {
       }
       this.carveCorridor(target.ne, target.se, cell.ne, cell.se);
     }
-
-    this.recountWalls();
-    this.markCellsDirty(minNe, minSe, maxNe, maxSe);
-    return true;
   }
 
   /** Clear the cells along the straight line between two points (Bresenham). */
@@ -732,24 +778,32 @@ export class World {
     const { target } = shared;
     this.target = target && !this.cellBlocked(target.ne, target.se) ? target : null;
     this.markDirty();
-    for (const { x, y, speed } of shared.mobs) {
-      const cell = this.cellAt(x * CELL_SIZE, y * CELL_SIZE);
-      if (!cell || cell.ne >= this.viewCols || cell.se >= this.viewRows) {
-        continue;
-      }
-      const spawn = this.nearestFreeCell(cell);
-      if (!spawn) {
-        continue;
-      }
-      const pxPerSecond = Math.min(MOB_SPEED_MAX, Math.max(MOB_SPEED_MIN, speed * CELL_SIZE));
-      const sameCell = spawn.ne === cell.ne && spawn.se === cell.se;
-      this.spawnMob(
-        sameCell ? x * CELL_SIZE : spawn.ne * CELL_SIZE + CELL_SIZE / 2,
-        sameCell ? y * CELL_SIZE : spawn.se * CELL_SIZE + CELL_SIZE / 2,
-        pxPerSecond,
-        -1,
-      );
+    this.restoreImportedMobs(shared);
+  }
+
+  private restoreImportedMobs(shared: SharedSandbox): void {
+    for (const mob of shared.mobs) {
+      this.restoreImportedMob(mob);
     }
+  }
+
+  private restoreImportedMob({ x, y, speed }: SharedMob): void {
+    const cell = this.cellAt(x * CELL_SIZE, y * CELL_SIZE);
+    if (!cell || cell.ne >= this.viewCols || cell.se >= this.viewRows) {
+      return;
+    }
+    const spawn = this.nearestFreeCell(cell);
+    if (!spawn) {
+      return;
+    }
+    const pxPerSecond = Math.min(MOB_SPEED_MAX, Math.max(MOB_SPEED_MIN, speed * CELL_SIZE));
+    const sameCell = spawn.ne === cell.ne && spawn.se === cell.se;
+    this.spawnMob(
+      sameCell ? x * CELL_SIZE : spawn.ne * CELL_SIZE + CELL_SIZE / 2,
+      sameCell ? y * CELL_SIZE : spawn.se * CELL_SIZE + CELL_SIZE / 2,
+      pxPerSecond,
+      -1,
+    );
   }
 
   exportLayout(): SharedLayout {
@@ -787,6 +841,12 @@ export class World {
       });
     });
     this.recountWalls();
+    this.restoreImportedObstacles(obstacles);
+    this.gridDirtyAll = true;
+    this.markCellsDirty(0, 0, this.cols - 1, this.rows - 1);
+  }
+
+  private restoreImportedObstacles(obstacles: SharedLayout['obstacles']): void {
     const inWorld = (x: number, y: number) =>
       x >= 0 && y >= 0 && x < this.viewCols * CELL_SIZE && y < this.viewRows * CELL_SIZE;
     this.obstacles.length = 0;
@@ -797,10 +857,9 @@ export class World {
         bx: patrol.bx * CELL_SIZE,
         by: patrol.by * CELL_SIZE,
       };
-      if (
-        !inWorld(x * CELL_SIZE, y * CELL_SIZE) ||
-        (route && !(inWorld(route.ax, route.ay) && inWorld(route.bx, route.by)))
-      ) {
+      const positionInWorld = inWorld(x * CELL_SIZE, y * CELL_SIZE);
+      const routeInWorld = !route || (inWorld(route.ax, route.ay) && inWorld(route.bx, route.by));
+      if (!positionInWorld || !routeInWorld) {
         continue;
       }
       this.obstacles.push({
@@ -813,8 +872,6 @@ export class World {
         headingToB: true,
       });
     }
-    this.gridDirtyAll = true;
-    this.markCellsDirty(0, 0, this.cols - 1, this.rows - 1);
   }
 
   /** Place the target at a pixel position. Only free cells are valid. Returns true when placed. */
@@ -1072,18 +1129,17 @@ export class World {
     if (this.staticCost[ne + se * this.cols] === COST_IMPASSABLE) {
       return true;
     }
-    for (const o of this.obstacles) {
-      const half = o.size / 2;
-      if (
-        ne >= Math.floor((o.x - half) / CELL_SIZE) &&
-        ne <= Math.floor((o.x + half) / CELL_SIZE) &&
-        se >= Math.floor((o.y - half) / CELL_SIZE) &&
-        se <= Math.floor((o.y + half) / CELL_SIZE)
-      ) {
-        return true;
-      }
-    }
-    return false;
+    return this.obstacles.some(o => this.obstacleCoversCell(o, ne, se));
+  }
+
+  private obstacleCoversCell(o: MovingObstacle, ne: number, se: number): boolean {
+    const half = o.size / 2;
+    return (
+      ne >= Math.floor((o.x - half) / CELL_SIZE) &&
+      ne <= Math.floor((o.x + half) / CELL_SIZE) &&
+      se >= Math.floor((o.y - half) / CELL_SIZE) &&
+      se <= Math.floor((o.y + half) / CELL_SIZE)
+    );
   }
 
   /** True when the target can be placed at the pixel position. */
@@ -1330,48 +1386,59 @@ export class World {
       if (o.patrol) {
         this.movePatrolObstacle(o, stuck, dt);
       } else {
-        const stepX = Math.cos(o.angle) * o.speed * dt;
-        const stepY = Math.sin(o.angle) * o.speed * dt;
-
-        // Walls and the target cell are checked one axis at a time, so a
-        // diagonal hit still lets the obstacle slide along the blocker
-        // instead of sticking to it.
-        o.x += stepX;
-        if (!stuck && this.blockedForObstacle(o.x, o.y)) {
-          o.x -= stepX;
-          o.angle = Math.PI - o.angle;
-        }
-
-        o.y += stepY;
-        if (!stuck && this.blockedForObstacle(o.x, o.y)) {
-          o.y -= stepY;
-          o.angle = -o.angle;
-        }
-
-        // Bounce off the world edges.
-        if (o.x < margin || o.x > w - margin) {
-          o.angle = Math.PI - o.angle;
-          o.x = Math.min(Math.max(o.x, margin), w - margin);
-        }
-        if (o.y < margin || o.y > h - margin) {
-          o.angle = -o.angle;
-          o.y = Math.min(Math.max(o.y, margin), h - margin);
-        }
+        this.moveFreeObstacle(o, stuck, dt, { w, h, margin });
       }
-
-      // Only a cell change alters the cost layer, so only that needs a rebuild.
-      const nextNe = Math.floor(o.x / CELL_SIZE);
-      const nextSe = Math.floor(o.y / CELL_SIZE);
-      if (nextNe !== prevNe || nextSe !== prevSe) {
-        // Both the cells the box left and the ones it now covers changed.
-        const half = o.size / 2;
-        const minNe = Math.max(0, Math.min(prevNe, nextNe) - Math.ceil(half / CELL_SIZE));
-        const maxNe = Math.min(this.cols - 1, Math.max(prevNe, nextNe) + Math.ceil(half / CELL_SIZE));
-        const minSe = Math.max(0, Math.min(prevSe, nextSe) - Math.ceil(half / CELL_SIZE));
-        const maxSe = Math.min(this.rows - 1, Math.max(prevSe, nextSe) + Math.ceil(half / CELL_SIZE));
-        this.markCellsDirty(minNe, minSe, maxNe, maxSe);
-      }
+      this.markObstacleCellsIfMoved(o, prevNe, prevSe);
     }
+  }
+
+  private moveFreeObstacle(
+    o: MovingObstacle,
+    stuck: boolean,
+    dt: number,
+    bounds: { w: number; h: number; margin: number },
+  ): void {
+    this.slideFreeObstacle(o, Math.cos(o.angle) * o.speed * dt, Math.sin(o.angle) * o.speed * dt, stuck);
+    this.clampObstacleToBounds(o, bounds);
+  }
+
+  /** Slide along both axes, bouncing off blockers on a fresh entry only. */
+  private slideFreeObstacle(o: MovingObstacle, stepX: number, stepY: number, stuck: boolean): void {
+    o.x += stepX;
+    if (!stuck && this.blockedForObstacle(o.x, o.y)) {
+      o.x -= stepX;
+      o.angle = Math.PI - o.angle;
+    }
+    o.y += stepY;
+    if (!stuck && this.blockedForObstacle(o.x, o.y)) {
+      o.y -= stepY;
+      o.angle = -o.angle;
+    }
+  }
+
+  private clampObstacleToBounds(o: MovingObstacle, bounds: { w: number; h: number; margin: number }): void {
+    if (o.x < bounds.margin || o.x > bounds.w - bounds.margin) {
+      o.angle = Math.PI - o.angle;
+      o.x = Math.min(Math.max(o.x, bounds.margin), bounds.w - bounds.margin);
+    }
+    if (o.y < bounds.margin || o.y > bounds.h - bounds.margin) {
+      o.angle = -o.angle;
+      o.y = Math.min(Math.max(o.y, bounds.margin), bounds.h - bounds.margin);
+    }
+  }
+
+  private markObstacleCellsIfMoved(o: MovingObstacle, prevNe: number, prevSe: number): void {
+    const nextNe = Math.floor(o.x / CELL_SIZE);
+    const nextSe = Math.floor(o.y / CELL_SIZE);
+    if (nextNe === prevNe && nextSe === prevSe) {
+      return;
+    }
+    const half = o.size / 2;
+    const minNe = Math.max(0, Math.min(prevNe, nextNe) - Math.ceil(half / CELL_SIZE));
+    const maxNe = Math.min(this.cols - 1, Math.max(prevNe, nextNe) + Math.ceil(half / CELL_SIZE));
+    const minSe = Math.max(0, Math.min(prevSe, nextSe) - Math.ceil(half / CELL_SIZE));
+    const maxSe = Math.min(this.rows - 1, Math.max(prevSe, nextSe) + Math.ceil(half / CELL_SIZE));
+    this.markCellsDirty(minNe, minSe, maxNe, maxSe);
   }
 
   /**
@@ -1382,46 +1449,47 @@ export class World {
    * continues (or turns) once it is past.
    */
   private movePatrolObstacle(o: MovingObstacle, stuck: boolean, dt: number): void {
-    const route = o.patrol!;
     let remaining = o.speed * dt;
-
-    // Turn leftovers of an oversized frame step into the next swing.
     while (remaining > 0) {
-      const toX = o.headingToB ? route.bx : route.ax;
-      const toY = o.headingToB ? route.by : route.ay;
-      const dx = toX - o.x;
-      const dy = toY - o.y;
-      const dist = Math.hypot(dx, dy);
-
-      if (dist <= remaining) {
-        o.x = toX;
-        o.y = toY;
-        remaining -= dist;
-        o.headingToB = !o.headingToB;
-        // A degenerate route (both endpoints equal) must not spin the loop.
-        if (dist < 0.001) {
-          break;
-        }
-        continue;
-      }
-
-      const stepX = (dx / dist) * remaining;
-      const stepY = (dy / dist) * remaining;
-
-      o.x += stepX;
-      if (!stuck && this.blockedForObstacle(o.x, o.y)) {
-        o.x -= stepX;
+      const step = this.advancePatrolObstacle(o, stuck, remaining);
+      if (step.done) {
         break;
       }
-
-      o.y += stepY;
-      if (!stuck && this.blockedForObstacle(o.x, o.y)) {
-        o.y -= stepY;
-        break;
-      }
-
-      remaining = 0;
+      remaining = step.remaining;
     }
+  }
+
+  private advancePatrolObstacle(
+    o: MovingObstacle,
+    stuck: boolean,
+    remaining: number,
+  ): { remaining: number; done: boolean } {
+    const route = o.patrol!;
+    const toX = o.headingToB ? route.bx : route.ax;
+    const toY = o.headingToB ? route.by : route.ay;
+    const dx = toX - o.x;
+    const dy = toY - o.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= remaining) {
+      o.x = toX;
+      o.y = toY;
+      remaining -= dist;
+      o.headingToB = !o.headingToB;
+      return { remaining, done: dist < 0.001 };
+    }
+    const stepX = (dx / dist) * remaining;
+    const stepY = (dy / dist) * remaining;
+    o.x += stepX;
+    if (!stuck && this.blockedForObstacle(o.x, o.y)) {
+      o.x -= stepX;
+      return { remaining: 0, done: true };
+    }
+    o.y += stepY;
+    if (!stuck && this.blockedForObstacle(o.x, o.y)) {
+      o.y -= stepY;
+      return { remaining: 0, done: true };
+    }
+    return { remaining: 0, done: false };
   }
 
   private plan(nowMs: number): void {
@@ -1429,14 +1497,25 @@ export class World {
       return;
     }
     this.lastPlanMs = nowMs;
+    this.rebuildDirtyGrid();
+    this.planRoutes();
+    this.refreshRoutes();
+    this.flowOverlayStale = true;
+    this.updateGraphCounters();
+    this.traceBudget();
+  }
 
-    if (this.costDirty) {
-      this.costDirty = false;
-      this.perf.begin('Grid');
-      this.rebuildGrid();
-      this.perf.end('Grid');
+  private rebuildDirtyGrid(): void {
+    if (!this.costDirty) {
+      return;
     }
+    this.costDirty = false;
+    this.perf.begin('Grid');
+    this.rebuildGrid();
+    this.perf.end('Grid');
+  }
 
+  private planRoutes(): void {
     if (this.crowd && this.planVersion !== this.version) {
       this.planVersion = this.version;
       this.perf.begin('Flow');
@@ -1447,26 +1526,18 @@ export class World {
       this.planVersion = this.version;
       this.directRoutes.clear();
     }
-    this.refreshRoutes();
-    this.flowOverlayStale = true;
+  }
 
-    this.updateGraphCounters();
-
+  private traceBudget(): void {
     if (this.mobs.length === 0) {
       this.perf.setCounter('Traces', 0);
       return;
     }
-
-    // Round-robin, so a large crowd spreads over ticks. Mobs whose trace
-    // predates the current version go first: a fresh spawn (traceVersion
-    // -1) or a mob whose route a repaint invalidated must not wait a full
-    // round-robin cycle for its first valid flow.
     const staleFirst: Mob[] = [];
     const rest: Mob[] = [];
     for (const mob of this.mobs) {
       (mob.traceVersion < this.version ? staleFirst : rest).push(mob);
     }
-
     this.perf.begin('Traces');
     let traced = 0;
     for (const mob of staleFirst) {
@@ -1476,8 +1547,6 @@ export class World {
       this.traceMob(mob);
       traced++;
     }
-    // The round-robin cursor only walks the up-to-date mobs, so it never
-    // skips past the stale ones above.
     const roundRobin = Math.min(TRACES_PER_TICK - traced, rest.length);
     for (let i = 0; i < roundRobin; i++) {
       this.traceMob(rest[(this.traceCursor + i) % rest.length]!);
@@ -1516,14 +1585,11 @@ export class World {
       return;
     }
 
-    // Cells that left an obstacle's box turn walkable again; cells it now
-    // covers turn impassable. Everything else keeps its stamped value.
-    this.restampDirtyCells(dirtySectors);
+    this.rebuildDirtySectors(dirtySectors);
+  }
 
-    // Hand every cell of the dirty sectors to the grid. updateCosts writes
-    // only cells whose cost differs, through setCost(), so each touched
-    // CostField bumps its version; sectors left unchanged keep theirs, and
-    // with it the fields the pathfinder has cached for them.
+  private rebuildDirtySectors(dirtySectors: Sector[]): void {
+    this.restampDirtyCells(dirtySectors);
     const rect = this.dirtyRectOf(dirtySectors);
     const changes: { ne: number; se: number; cost: number }[] = [];
     for (let se = rect.minSe; se <= rect.maxSe; se++) {
@@ -1534,7 +1600,7 @@ export class World {
     if (this.crowd) {
       this.crowd.applyTerrain(changes);
     } else {
-      this.grid.updateCosts(changes);
+      this.grid!.updateCosts(changes);
     }
   }
 
@@ -1709,30 +1775,40 @@ export class World {
       return;
     }
 
-    const trace: Waypoint[] = [start];
     const guidance = this.guidance;
     if (guidance && !(guidance instanceof FlowRouteGuidance)) {
-      const path = mob.agent >= 0 ? guidance.getPath(mob.agent) : null;
-      mob.trace = path ? [start, ...path] : trace;
-      mob.blocked = this.unreachable(mob);
+      this.traceViaPathGuidance(mob, start, guidance);
       return;
     }
+    this.traceViaRoute(mob, start, target);
+  }
+
+  private traceViaPathGuidance(mob: Mob, start: Waypoint, guidance: PathGuidance): void {
+    const path = mob.agent >= 0 ? guidance.getPath(mob.agent) : null;
+    mob.trace = path ? [start, ...path] : [start];
+    mob.blocked = this.unreachable(mob);
+  }
+
+  private traceViaRoute(mob: Mob, start: Waypoint, target: Waypoint): void {
     const route = mob.route;
     if (!route) {
       const approach = this.straightApproach(mob, start);
-      mob.trace = approach ? [start, approach] : trace;
+      mob.trace = approach ? [start, approach] : [start];
       mob.blocked = this.unreachable(mob);
       return;
     }
+    const walked = this.walkRouteTrace(route, start, target);
+    mob.trace = walked.trace;
+    mob.blocked = walked.reached ? false : this.unreachable(mob);
+  }
 
-    // A route visits a cell at most once, so the cell count bounds the walk.
+  private walkRouteTrace(route: FlowRoute, start: Waypoint, target: Waypoint): { trace: Waypoint[]; reached: boolean } {
+    const trace: Waypoint[] = [start];
     let current = start;
     const maxSteps = this.cols * this.rows;
     for (let i = 0; i < maxSteps; i++) {
       if (current.ne === target.ne && current.se === target.se) {
-        mob.trace = trace;
-        mob.blocked = false;
-        return;
+        return { trace, reached: true };
       }
       const next = route.next(current.ne, current.se);
       if (!next) {
@@ -1741,9 +1817,7 @@ export class World {
       trace.push(next);
       current = next;
     }
-
-    mob.trace = trace;
-    mob.blocked = this.unreachable(mob);
+    return { trace, reached: false };
   }
 
   private unreachable(mob: Mob): boolean {
@@ -1764,28 +1838,41 @@ export class World {
 
     while (queue.length > 0) {
       const cell = queue.shift()!;
-      for (const neighbour of [
-        { ne: cell.ne - 1, se: cell.se },
-        { ne: cell.ne + 1, se: cell.se },
-        { ne: cell.ne, se: cell.se - 1 },
-        { ne: cell.ne, se: cell.se + 1 },
-      ]) {
-        if (neighbour.ne < 0 || neighbour.se < 0 || neighbour.ne >= this.cols || neighbour.se >= this.rows) {
-          continue;
+      for (const neighbour of this.neighborsOf(cell)) {
+        const found = this.visitNeighbor(neighbour, visited, queue);
+        if (found) {
+          return found;
         }
-        const key = neighbour.ne + neighbour.se * this.cols;
-        if (visited.has(key)) {
-          continue;
-        }
-        visited.add(key);
-        if (!this.cellBlocked(neighbour.ne, neighbour.se)) {
-          return neighbour;
-        }
-        queue.push(neighbour);
       }
     }
 
     return null;
+  }
+
+  /** Mark an unvisited in-bounds neighbour; return it when it is the free cell sought. */
+  private visitNeighbor(neighbour: Waypoint, visited: Set<number>, queue: Waypoint[]): Waypoint | null {
+    if (neighbour.ne < 0 || neighbour.se < 0 || neighbour.ne >= this.cols || neighbour.se >= this.rows) {
+      return null;
+    }
+    const key = neighbour.ne + neighbour.se * this.cols;
+    if (visited.has(key)) {
+      return null;
+    }
+    visited.add(key);
+    if (!this.cellBlocked(neighbour.ne, neighbour.se)) {
+      return neighbour;
+    }
+    queue.push(neighbour);
+    return null;
+  }
+
+  private neighborsOf(cell: Waypoint): Waypoint[] {
+    return [
+      { ne: cell.ne - 1, se: cell.se },
+      { ne: cell.ne + 1, se: cell.se },
+      { ne: cell.ne, se: cell.se - 1 },
+      { ne: cell.ne, se: cell.se + 1 },
+    ];
   }
 
   private moveMobs(dt: number): void {
@@ -1797,6 +1884,16 @@ export class World {
     if (!crowd) {
       return;
     }
+    this.stepCrowd(dt);
+    this.syncMobPositions(crowd);
+    this.refreshRoutes();
+    if (this.determinismCheck?.done) {
+      this.stopDeterminismCheck();
+    }
+  }
+
+  private stepCrowd(dt: number): void {
+    const crowd = this.crowd!;
     const maxSteps = MAX_CROWD_STEPS * Math.max(1, Math.ceil(this.timeScale));
     this.crowdAccumulator = Math.min(this.crowdAccumulator + dt, CROWD_TIMESTEP * maxSteps);
     this.obstacleViews = this.obstacles.map(o => ({
@@ -1804,7 +1901,6 @@ export class World {
       y: o.y / CELL_SIZE,
       half: o.size / 2 / CELL_SIZE,
     }));
-
     while (this.crowdAccumulator >= CROWD_TIMESTEP) {
       this.crowdAccumulator -= CROWD_TIMESTEP;
       for (const mob of this.mobs) {
@@ -1818,16 +1914,14 @@ export class World {
         }
       }
     }
+  }
 
+  private syncMobPositions(crowd: CrowdSimulation): void {
     const p = { x: 0, y: 0 };
     for (const mob of this.mobs) {
       crowd.getPosition(mob.agent, p);
       mob.x = p.x * CELL_SIZE;
       mob.y = p.y * CELL_SIZE;
-    }
-    this.refreshRoutes();
-    if (this.determinismCheck?.done) {
-      this.stopDeterminismCheck();
     }
   }
 
@@ -1837,48 +1931,79 @@ export class World {
       return;
     }
     this.refreshRoutes();
-    const targetX = target.ne * CELL_SIZE + CELL_SIZE / 2;
-    const targetY = target.se * CELL_SIZE + CELL_SIZE / 2;
     for (const mob of this.mobs) {
-      const cell = this.cellAt(mob.x, mob.y);
-      if (!cell) {
-        continue;
-      }
-      const stuck = this.cellBlocked(cell.ne, cell.se);
-      const inTarget = cell.ne === target.ne && cell.se === target.se;
-      const aim = inTarget ? target : stuck ? this.nearestFreeCell(cell) : (mob.route?.next(cell.ne, cell.se) ?? null);
-      const aimX = aim ? (inTarget ? targetX : aim.ne * CELL_SIZE + CELL_SIZE / 2) : mob.x;
-      const aimY = aim ? (inTarget ? targetY : aim.se * CELL_SIZE + CELL_SIZE / 2) : mob.y;
-      const speed = stuck ? mob.speed : mob.speed * terrainSpeedFactor(this.terrain[cell.ne + cell.se * this.cols]!);
-      const dist = Math.hypot(aimX - mob.x, aimY - mob.y);
-      let vx = dist > 0.001 ? ((aimX - mob.x) / dist) * speed : 0;
-      let vy = dist > 0.001 ? ((aimY - mob.y) / dist) * speed : 0;
+      this.moveMobAlongRoute(mob, target, dt);
+    }
+  }
 
-      for (const o of this.obstacles) {
-        const dx = mob.x - o.x;
-        const dy = mob.y - o.y;
-        const obstacleDist = Math.hypot(dx, dy);
-        const minDist = o.size / 2 + MOB_RADIUS + 8;
-        if (obstacleDist < minDist && obstacleDist > 0.001) {
-          const push = ((minDist - obstacleDist) / minDist) * REPULSION_STRENGTH;
-          vx += (dx / obstacleDist) * push;
-          vy += (dy / obstacleDist) * push;
-        }
-      }
+  private moveMobAlongRoute(mob: Mob, target: Waypoint, dt: number): void {
+    const cell = this.cellAt(mob.x, mob.y);
+    if (!cell) {
+      return;
+    }
+    const stuck = this.cellBlocked(cell.ne, cell.se);
+    const aim = this.aimPointFor(mob, cell, target, stuck);
+    const speed = stuck ? mob.speed : mob.speed * terrainSpeedFactor(this.terrain[cell.ne + cell.se * this.cols]!);
+    const velocity = this.repelMob(mob, this.directionalVelocity(mob, aim, speed));
+    this.slideMobAxis(mob, velocity.vx * dt, stuck, 'x');
+    this.slideMobAxis(mob, velocity.vy * dt, stuck, 'y');
+    const targetPoint = this.cellCenter(target);
+    if (Math.hypot(mob.x - targetPoint.x, mob.y - targetPoint.y) < ARRIVAL_DISTANCE) {
+      this.onArrived(mob);
+    }
+  }
 
-      const prevX = mob.x;
-      mob.x += vx * dt;
-      if (!stuck && this.cellBlocked(Math.floor(mob.x / CELL_SIZE), Math.floor(mob.y / CELL_SIZE))) {
-        mob.x = prevX;
-      }
-      const prevY = mob.y;
-      mob.y += vy * dt;
-      if (!stuck && this.cellBlocked(Math.floor(mob.x / CELL_SIZE), Math.floor(mob.y / CELL_SIZE))) {
-        mob.y = prevY;
-      }
+  private aimPointFor(mob: Mob, cell: Waypoint, target: Waypoint, stuck: boolean): { x: number; y: number } | null {
+    if (cell.ne === target.ne && cell.se === target.se) {
+      return this.cellCenter(target);
+    }
+    const next = stuck ? this.nearestFreeCell(cell) : (mob.route?.next(cell.ne, cell.se) ?? null);
+    return next ? this.cellCenter(next) : null;
+  }
 
-      if (Math.hypot(mob.x - targetX, mob.y - targetY) < ARRIVAL_DISTANCE) {
-        this.onArrived(mob);
+  private cellCenter(cell: Waypoint): { x: number; y: number } {
+    return { x: cell.ne * CELL_SIZE + CELL_SIZE / 2, y: cell.se * CELL_SIZE + CELL_SIZE / 2 };
+  }
+
+  private directionalVelocity(
+    mob: Mob,
+    aim: { x: number; y: number } | null,
+    speed: number,
+  ): { vx: number; vy: number } {
+    const dx = aim ? aim.x - mob.x : 0;
+    const dy = aim ? aim.y - mob.y : 0;
+    const dist = Math.hypot(dx, dy);
+    return dist > 0.001 ? { vx: (dx / dist) * speed, vy: (dy / dist) * speed } : { vx: 0, vy: 0 };
+  }
+
+  private repelMob(mob: Mob, velocity: { vx: number; vy: number }): { vx: number; vy: number } {
+    let { vx, vy } = velocity;
+    for (const o of this.obstacles) {
+      const dx = mob.x - o.x;
+      const dy = mob.y - o.y;
+      const obstacleDist = Math.hypot(dx, dy);
+      const minDist = o.size / 2 + MOB_RADIUS + 8;
+      if (obstacleDist < minDist && obstacleDist > 0.001) {
+        const push = ((minDist - obstacleDist) / minDist) * REPULSION_STRENGTH;
+        vx += (dx / obstacleDist) * push;
+        vy += (dy / obstacleDist) * push;
+      }
+    }
+    return { vx, vy };
+  }
+
+  private slideMobAxis(mob: Mob, delta: number, stuck: boolean, axis: 'x' | 'y'): void {
+    const prev = axis === 'x' ? mob.x : mob.y;
+    if (axis === 'x') {
+      mob.x += delta;
+    } else {
+      mob.y += delta;
+    }
+    if (!stuck && this.cellBlocked(Math.floor(mob.x / CELL_SIZE), Math.floor(mob.y / CELL_SIZE))) {
+      if (axis === 'x') {
+        mob.x = prev;
+      } else {
+        mob.y = prev;
       }
     }
   }
@@ -2028,13 +2153,19 @@ export function terrainSpeedFactor(cost: number): number {
  * Copy a cell layer into a new size, keeping the overlapping top-left part.
  * Cells outside the old layer are free.
  */
-function resizeLayer(
-  layer: Uint8Array,
-  oldCols: number,
-  oldRows: number,
-  cols: number,
-  rows: number,
-): Uint8Array<ArrayBuffer> {
+function resizeLayer({
+  layer,
+  oldCols,
+  oldRows,
+  cols,
+  rows,
+}: {
+  layer: Uint8Array;
+  oldCols: number;
+  oldRows: number;
+  cols: number;
+  rows: number;
+}): Uint8Array<ArrayBuffer> {
   const next = new Uint8Array(cols * rows).fill(COST_MIN);
   const copyCols = Math.min(cols, oldCols);
   const copyRows = Math.min(rows, oldRows);
