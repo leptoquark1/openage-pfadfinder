@@ -9,31 +9,35 @@ import { clamp01, disc, lerp, px, py, rgba, segment, tag } from '../primitives.j
 /** Cells per second of the crowd looping after the story ended. */
 const CROWD_LOOP_SPEED = 4.5;
 
+function drawRouteSectors(ctx: CanvasRenderingContext2D, model: GuideModel, scene: Scene, v: View): void {
+  ctx.save();
+  ctx.globalAlpha = scene.route;
+  const size = SECTOR_SIZE * v.s;
+  const seen = new Set<number>();
+  for (const id of model.routeSectors) {
+    const sector = model.sectors[id]!;
+    ctx.strokeStyle = INK.chain;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(px(v, sector.ne) + 1, py(v, sector.se) + 1, size - 2, size - 2);
+    if (!seen.has(id)) {
+      seen.add(id);
+      const label = model.routeSectors.flatMap((other, i) => (other === id ? [i + 1] : [])).join('+');
+      tag(
+        ctx,
+        `#${label}`,
+        px(v, sector.ne + SECTOR_SIZE) - v.s * 0.72,
+        py(v, sector.se) + v.s * 0.4,
+        Math.max(9, v.s * 0.3),
+        INK.chain,
+      );
+    }
+  }
+  ctx.restore();
+}
+
 export function drawRoute(ctx: CanvasRenderingContext2D, model: GuideModel, scene: Scene, v: View, now: number): void {
   if (scene.route > 0) {
-    ctx.save();
-    ctx.globalAlpha = scene.route;
-    const size = SECTOR_SIZE * v.s;
-    const seen = new Set<number>();
-    for (const id of model.routeSectors) {
-      const sector = model.sectors[id]!;
-      ctx.strokeStyle = INK.chain;
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(px(v, sector.ne) + 1, py(v, sector.se) + 1, size - 2, size - 2);
-      if (!seen.has(id)) {
-        seen.add(id);
-        const label = model.routeSectors.flatMap((other, i) => (other === id ? [i + 1] : [])).join('+');
-        tag(
-          ctx,
-          `#${label}`,
-          px(v, sector.ne + SECTOR_SIZE) - v.s * 0.72,
-          py(v, sector.se) + v.s * 0.4,
-          Math.max(9, v.s * 0.3),
-          INK.chain,
-        );
-      }
-    }
-    ctx.restore();
+    drawRouteSectors(ctx, model, scene, v);
   }
 
   if (scene.walk <= 0 || model.waypoints.length < 2) {
