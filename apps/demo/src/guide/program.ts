@@ -61,6 +61,21 @@ export interface Token {
 const TOKEN =
   /(\/\/.*$)|('[^']*')|\b(import|from|const|let|new|for|return)\b|\b(\d+)\b|\b([A-Z][A-Za-z0-9_]*)\b|\b([a-z][A-Za-z0-9]*)(?=\()/g;
 
+function pushMatchToken(match: RegExpExecArray, tokens: Token[]): void {
+  const kind: TokenKind = match[1]
+    ? 'comment'
+    : match[2]
+      ? 'string'
+      : match[3]
+        ? 'keyword'
+        : match[4]
+          ? 'number'
+          : match[5]
+            ? 'type'
+            : 'call';
+  tokens.push({ text: match[0], kind });
+}
+
 /** A small highlighter for the snippets shown in the guide. */
 export function tokenize(line: string): Token[] {
   const tokens: Token[] = [];
@@ -69,18 +84,7 @@ export function tokenize(line: string): Token[] {
     if (match.index > at) {
       tokens.push({ text: line.slice(at, match.index), kind: 'plain' });
     }
-    const kind: TokenKind = match[1]
-      ? 'comment'
-      : match[2]
-        ? 'string'
-        : match[3]
-          ? 'keyword'
-          : match[4]
-            ? 'number'
-            : match[5]
-              ? 'type'
-              : 'call';
-    tokens.push({ text: match[0], kind });
+    pushMatchToken(match, tokens);
     at = match.index + match[0].length;
   }
   if (at < line.length) {
