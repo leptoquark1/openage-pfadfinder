@@ -120,17 +120,11 @@ export function scanEdges(grid: Grid, costs: Uint8Array): EdgeScan[] {
 }
 
 export function graphEdges(grid: Grid): GraphEdge[] {
-  const edges: GraphEdge[] = [];
-  for (const [id, node] of grid.getPortalMap()) {
-    for (const [sector, exits] of node.exits) {
-      for (const [other, cost] of exits) {
-        if (id < other) {
-          edges.push({ a: id, b: other, sector, cost });
-        }
-      }
-    }
-  }
-  return edges;
+  return [...grid.getPortalMap()].flatMap(([id, node]) =>
+    [...node.exits].flatMap(([sector, exits]) =>
+      [...exits].filter(([other]) => id < other).map(([other, cost]) => ({ a: id, b: other, sector, cost })),
+    ),
+  );
 }
 
 export function portalsReachableFrom(sector: Sector, local: Cell): Portal[] {

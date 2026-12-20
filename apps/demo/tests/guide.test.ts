@@ -123,6 +123,18 @@ describe('guide: recorded data matches the real library', () => {
       expect(edge.portalIds.length).toBe(runs);
     }
 
+    const collected: { a: number; b: number; sector: number; cost: number }[] = [];
+    for (const [id, node] of model.grid.getPortalMap()) {
+      for (const [sector, exits] of node.exits) {
+        for (const [other, cost] of exits) {
+          if (id < other) {
+            collected.push({ a: id, b: other, sector, cost });
+          }
+        }
+      }
+    }
+    expect([...model.graphEdges]).toEqual(collected);
+
     // Every unit of the crowd arrives on passable cells.
     for (const unit of model.units) {
       expect(unit.cells.at(-1)).toEqual(scenario.target);
@@ -156,6 +168,15 @@ describe('guide: scenarios', () => {
     expect(base.costs[wall.ne + wall.se * COLS]).toBe(COST_IMPASSABLE);
     expect(withPin(base, 'target', wall)).toBe(base);
     expect(withPin(base, 'target', base.start)).toBe(base);
+  });
+
+  it('empties the search and both portal lists when start and target share an area', () => {
+    const base = SCENARIOS.find(s => s.id === 'open')!;
+    const model = buildModel(withPin(base, 'target', { ne: base.start.ne + 1, se: base.start.se }));
+    expect(model.sameArea).toBe(true);
+    expect(model.search).toBeNull();
+    expect(model.startPortals).toEqual([]);
+    expect(model.targetPortals).toEqual([]);
   });
 });
 
