@@ -40,6 +40,7 @@ import { type Scene, SceneSwitch } from './SceneSwitch.js';
 import { ShareButton } from './ShareButton.js';
 import { type CanvasPoint, glidePreview, type HintPreference, placeHint } from './canvasPointer.js';
 import { drawCanvasTitle } from './canvasTitle.js';
+import { eraseAt, placeAt } from './pointerTool.js';
 import { ViewPanel } from './ViewPanel.js';
 
 interface PathfinderCanvasProps {
@@ -210,77 +211,11 @@ export function PathfinderCanvas({
         return;
       }
       const { x, y } = toCanvasPos(e);
-      const terrain = terrainOfMode(mode);
-
-      // Right button erases the element the current mode places.
       if (erasing) {
-        if (terrain) {
-          world.eraseTerrain(x, y);
-          return;
-        }
-        switch (mode) {
-          case 'obstacle':
-            world.eraseWall(x, y);
-            break;
-          case 'movingObstacle':
-            if (!isDrag) {
-              world.removeMovingObstacle(x, y);
-            }
-            break;
-          case 'patrolObstacle':
-            // A pending anchor falls first; only without one does the
-            // click remove the patrol obstacle under the cursor.
-            if (world.getPatrolAnchor()) {
-              world.cancelPatrolAnchor();
-            } else if (!isDrag) {
-              world.removeMovingObstacle(x, y);
-            }
-            break;
-          case 'mob':
-            if (!isDrag) {
-              world.removeMob(x, y);
-            }
-            break;
-        }
+        eraseAt(world, mode, x, y, isDrag);
         return;
       }
-
-      if (terrain) {
-        world.paintTerrain(x, y, terrain);
-        return;
-      }
-
-      switch (mode) {
-        case 'target':
-          if (world.setTargetAt(x, y)) {
-            onTargetPlacedRef.current();
-          }
-          break;
-        case 'start':
-          if (world instanceof CrowdScene) {
-            world.setStartAt(x, y);
-          }
-          break;
-        case 'mob':
-          if (!isDrag) {
-            world.addMob(x, y);
-          }
-          break;
-        case 'obstacle':
-          world.paintWall(x, y);
-          break;
-        case 'movingObstacle':
-          if (!isDrag) {
-            world.addMovingObstacle(x, y);
-          }
-          break;
-        case 'patrolObstacle':
-          // First click anchors endpoint A, the second spawns the obstacle.
-          if (!isDrag) {
-            world.addPatrolObstacle(x, y);
-          }
-          break;
-      }
+      placeAt(world, mode, x, y, onTargetPlacedRef.current, isDrag);
     };
 
     const onDown = (e: PointerEvent) => {
@@ -294,13 +229,7 @@ export function PathfinderCanvas({
     const onMove = (e: PointerEvent) => {
       cursor = toCanvasPos(e);
       lastPointerActivity = performance.now();
-      if (erasing) {
-        if (isPaintMode(modeRef.current)) {
-          handlePointer(e, true);
-        }
-        return;
-      }
-      if (painting && isPaintMode(modeRef.current)) {
+      if ((erasing || painting) && isPaintMode(modeRef.current)) {
         handlePointer(e, true);
       }
     };
@@ -680,25 +609,28 @@ function drawFlowField(ctx: CanvasRenderingContext2D, world: World, grid: Grid):
     const position = sector.getPosition();
     const originX = position.x * SECTOR_SIZE * CELL_SIZE;
     const originY = position.y * SECTOR_SIZE * CELL_SIZE;
+    drawSectorFlow(ctx, cells, originX, originY);
+  }
+}
 
-    for (let y = 0; y < SECTOR_SIZE; y++) {
-      for (let x = 0; x < SECTOR_SIZE; x++) {
-        const cell = cells[x + y * SECTOR_SIZE]!;
-        if ((cell & FLOW_PATHABLE_MASK) === 0) {
-          continue;
-        }
-
-        const [dx, dy] = FLOW_VECTORS[cell & FLOW_DIR_MASK] ?? [0, 0];
-        const cx = originX + x * CELL_SIZE + CELL_SIZE / 2;
-        const cy = originY + y * CELL_SIZE + CELL_SIZE / 2;
-
-        // Cells with line of sight to the target get the brighter stroke.
-        ctx.strokeStyle = (cell & FLOW_LOS_MASK) !== 0 ? COLORS.flowStrong : COLORS.flow;
-        ctx.beginPath();
-        ctx.moveTo(cx - dx * 6, cy - dy * 6);
-        ctx.lineTo(cx + dx * 8, cy + dy * 8);
-        ctx.stroke();
+function drawSectorFlow(ctx: CanvasRenderingContext2D, cells: Uint8Array, originX: number, originY: number): void {
+  for (let y = 0; y < SECTOR_SIZE; y++) {
+    for (let x = 0; x < SECTOR_SIZE; x++) {
+      const cell = cells[x + y * SECTOR_SIZE]!;
+      if ((cell & FLOW_PATHABLE_MASK) === 0) {
+        continue;
       }
+
+      const [dx, dy] = FLOW_VECTORS[cell & FLOW_DIR_MASK] ?? [0, 0];
+      const cx = originX + x * CELL_SIZE + CELL_SIZE / 2;
+      const cy = originY + y * CELL_SIZE + CELL_SIZE / 2;
+
+      // Cells with line of sight to the target get the brighter stroke.
+      ctx.strokeStyle = (cell & FLOW_LOS_MASK) !== 0 ? COLORS.flowStrong : COLORS.flow;
+      ctx.beginPath();
+      ctx.moveTo(cx - dx * 6, cy - dy * 6);
+      ctx.lineTo(cx + dx * 8, cy + dy * 8);
+      ctx.stroke();
     }
   }
 }
