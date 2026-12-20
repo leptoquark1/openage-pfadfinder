@@ -1,9 +1,19 @@
 import { ArrowLeft } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type Ref,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { GUIDE_TOUR_KEY, isUnseen, markSeen, WELCOME_KEY } from '../seen.js';
 import { GuideCanvas, type HoverPoint } from './GuideCanvas.js';
 import { GuideTour } from './GuideTour.js';
-import { introInsets, layoutGuide, makeView } from './layout.js';
+import { type GuideLayout, type Insets, introInsets, layoutGuide, makeView } from './layout.js';
 import { ChapterMenu, StepDock } from './navigation.js';
 import { ApiCall, InspectorTip, Legend, OpenSet, StepStory, TryIt } from './panels.js';
 import { Player } from './player.js';
@@ -13,8 +23,8 @@ import { buildTimeline } from './story/timeline.js';
 import type { ChapterId } from './story/chapters.js';
 import { inspectCell } from './story/inspect.js';
 import { type ReaderPlace, readerPlace, stepForPlace } from './story/place.js';
-import type { GuideStep, Timeline, Tool } from './story/types.js';
-import { tourPosition, tourSceneStep, tourStopsFor } from './tour.js';
+import type { GuideStep, StepInteraction, Timeline, Tool } from './story/types.js';
+import { type IntroSlide, tourPosition, tourSceneStep, tourStopsFor } from './tour.js';
 
 const NO_TOOLS: readonly Tool[] = [];
 
@@ -57,34 +67,24 @@ function CellInspector({ timeline, step, hover, view }: CellInspectorProps) {
   return info && <InspectorTip info={info} x={hover.x} y={hover.y} view={view} />;
 }
 
-export function GuideApp() {
-  const player = useMemo(() => new Player(), []);
-  const [scenario, setScenario] = useState<Scenario>(SCENARIOS[0]!);
+function useChosenTool(step: GuideStep) {
   const [chosen, setChosen] = useState<ChosenTool | null>(null);
-  const [hover, setHover] = useState<HoverPoint | null>(null);
-  const [settled, setSettled] = useState(false);
-  // While the tour runs, `resume` is the step to return to afterwards.
-  const [tour, setTour] = useState<{ at: number; resume: number } | null>(() =>
-    isUnseen(GUIDE_TOUR_KEY) ? { at: 0, resume: 0 } : null,
-  );
-  const userTimeline = useMemo(() => buildTimeline(scenario), [scenario]);
-  // The tour always tells its story on the first map, whichever map the reader has open.
-  const tourTimeline = useMemo(() => buildTimeline(SCENARIOS[0]!), []);
-  const timeline = tour ? tourTimeline : userTimeline;
-  useSyncExternalStore(player.subscribe, player.getVersion);
+  const tools = step.interaction?.tools ?? NO_TOOLS;
+  const tool = activeTool(chosen, step.chapter, tools);
+  const chooseTool = (next: Tool) => setChosen({ tool: next === tool ? 'inspect' : next, chapter: step.chapter });
+  return { tool, tools, chooseTool };
+}
 
+function useTimelineLoading(
+  player: Player,
+  userTimeline: Timeline,
+  tourTimeline: Timeline,
+  tourRef: RefObject<{ at: number; resume: number } | null>,
+) {
   // Fast Refresh recreates the player but keeps refs, so remember which player was loaded.
   const loaded = useRef<{ player: Player; timeline: Timeline } | null>(null);
   // Where an edit pushed the reader out of their chapter; they return once it exists again.
   const displaced = useRef<{ place: ReaderPlace; landed: number } | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
-  const cardRef = useRef<HTMLDivElement>(null);
-  const cardHeight = useMeasured(cardRef, heightOf, 0);
-  const viewport = useMeasured(rootRef, innerSizeOf, { width: window.innerWidth, height: window.innerHeight });
-  const tourRef = useRef(tour);
-  tourRef.current = tour;
-  const userTimelineRef = useRef(userTimeline);
-  userTimelineRef.current = userTimeline;
 
   useLayoutEffect(() => {
     const previous = loaded.current;
@@ -103,13 +103,121 @@ export function GuideApp() {
       player.load(durationsOf(userTimeline), 0);
     }
     loaded.current = { player, timeline: userTimeline };
-  }, [player, userTimeline, tourTimeline]);
+  }, [player, userTimeline, tourTimeline, tourRef]);
+}
+
+interface GuideMapProps {
+  player: Player;
+  timeline: Timeline;
+  tool: Tool;
+  tools: readonly Tool[];
+  interaction: StepInteraction | null;
+  touring: boolean;
+  insets: Insets;
+  slide: IntroSlide | null;
+  tourAt: number;
+  width: number;
+  height: number;
+  onEdit: (edit: (scenario: Scenario) => Scenario) => void;
+  onHover: (hover: HoverPoint | null) => void;
+}
+
+function GuideMap({
+  player,
+  timeline,
+  tool,
+  tools,
+  interaction,
+  touring,
+  insets,
+  slide,
+  tourAt,
+  width,
+  height,
+  onEdit,
+  onHover,
+}: GuideMapProps) {
+  return (
+    <GuideCanvas
+      player={player}
+      timeline={timeline}
+      tool={tool}
+      tools={tools}
+      interactive={interaction !== null && !touring}
+      insets={slide ? introInsets(width, height) : insets}
+      reveal={slide?.reveal ?? null}
+      plainMap={slide?.plainMap === true}
+      slide={slide && tourAt}
+      onEdit={onEdit}
+      onHover={onHover}
+    />
+  );
+}
+
+interface StepCardProps {
+  step: GuideStep;
+  timeline: Timeline;
+  interaction: StepInteraction | null;
+  tool: Tool;
+  onTool: (next: Tool) => void;
+  card: GuideLayout['card'];
+  ref?: Ref<HTMLDivElement>;
+}
+
+function StepCard({ step, timeline, interaction, tool, onTool, card, ref }: StepCardProps) {
+  const [settled, setSettled] = useState(false);
 
   useEffect(() => {
     // The card only glides between steps, not into its first position.
     const frame = requestAnimationFrame(() => setSettled(true));
     return () => cancelAnimationFrame(frame);
   }, []);
+
+  return (
+    <div
+      ref={ref}
+      className={`absolute top-0 left-0 z-10 flex flex-col gap-3 overflow-y-auto rounded-2xl border border-border-strong bg-panel/92 p-4 shadow-[0_14px_40px_rgba(0,0,0,0.5)] backdrop-blur-md ${
+        settled ? 'transition-transform duration-500 ease-out motion-reduce:transition-none' : ''
+      }`}
+      style={{
+        width: card.width,
+        maxHeight: card.maxHeight,
+        transform: `translate(${card.x}px, ${card.y}px)`,
+      }}
+    >
+      <StepStory step={step} />
+      <ApiCall step={step} />
+      {step.event >= 0 && <OpenSet timeline={timeline} step={step} />}
+      <Legend chapter={step.chapter} />
+      {interaction && <TryIt interaction={interaction} tool={tool} onTool={onTool} />}
+    </div>
+  );
+}
+
+export function GuideApp() {
+  const player = useMemo(() => new Player(), []);
+  const [scenario, setScenario] = useState<Scenario>(SCENARIOS[0]!);
+  const [hover, setHover] = useState<HoverPoint | null>(null);
+  // While the tour runs, `resume` is the step to return to afterwards.
+  const [tour, setTour] = useState<{ at: number; resume: number } | null>(() =>
+    isUnseen(GUIDE_TOUR_KEY) ? { at: 0, resume: 0 } : null,
+  );
+  const userTimeline = useMemo(() => buildTimeline(scenario), [scenario]);
+  // The tour always tells its story on the first map, whichever map the reader has open.
+  const tourTimeline = useMemo(() => buildTimeline(SCENARIOS[0]!), []);
+  const timeline = tour ? tourTimeline : userTimeline;
+  useSyncExternalStore(player.subscribe, player.getVersion);
+
+  const rootRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const cardHeight = useMeasured(cardRef, heightOf, 0);
+  const viewport = useMeasured(rootRef, innerSizeOf, { width: window.innerWidth, height: window.innerHeight });
+  const tourRef = useRef(tour);
+  tourRef.current = tour;
+  const userTimelineRef = useRef(userTimeline);
+  userTimelineRef.current = userTimeline;
+
+  useTimelineLoading(player, userTimeline, tourTimeline, tourRef);
 
   const handleEdit = useCallback((edit: (current: Scenario) => Scenario) => setScenario(edit), []);
 
@@ -144,9 +252,7 @@ export function GuideApp() {
   useGuideShortcuts(player, seekChapter, tourRef);
 
   const { interaction } = step;
-  const tools = interaction?.tools ?? NO_TOOLS;
-  const tool = activeTool(chosen, step.chapter, tools);
-  const chooseTool = (next: Tool) => setChosen({ tool: next === tool ? 'inspect' : next, chapter: step.chapter });
+  const { tool, tools, chooseTool } = useChosenTool(step);
 
   const layout = layoutGuide(viewport.width, viewport.height, step.side, step.focus, step.scene.camera, cardHeight);
   const inspects = interaction?.inspect === true && tool === 'inspect' && !tour;
@@ -161,16 +267,18 @@ export function GuideApp() {
         Inside <span className="text-secondary">Pfadfinder</span>
       </h1>
 
-      <GuideCanvas
+      <GuideMap
         player={player}
         timeline={timeline}
         tool={tool}
         tools={tools}
-        interactive={interaction !== null && !tour}
-        insets={slide ? introInsets(viewport.width, viewport.height) : layout.insets}
-        reveal={slide?.reveal ?? null}
-        plainMap={slide?.plainMap === true}
-        slide={slide && tourAt}
+        interaction={interaction}
+        touring={tour !== null}
+        insets={layout.insets}
+        slide={slide}
+        tourAt={tourAt}
+        width={viewport.width}
+        height={viewport.height}
         onEdit={handleEdit}
         onHover={setHover}
       />
@@ -209,23 +317,15 @@ export function GuideApp() {
           onTour={startTour}
         />
 
-        <div
+        <StepCard
           ref={cardRef}
-          className={`absolute top-0 left-0 z-10 flex flex-col gap-3 overflow-y-auto rounded-2xl border border-border-strong bg-panel/92 p-4 shadow-[0_14px_40px_rgba(0,0,0,0.5)] backdrop-blur-md ${
-            settled ? 'transition-transform duration-500 ease-out motion-reduce:transition-none' : ''
-          }`}
-          style={{
-            width: layout.card.width,
-            maxHeight: layout.card.maxHeight,
-            transform: `translate(${layout.card.x}px, ${layout.card.y}px)`,
-          }}
-        >
-          <StepStory step={step} />
-          <ApiCall step={step} />
-          {step.event >= 0 && <OpenSet timeline={timeline} step={step} />}
-          <Legend chapter={step.chapter} />
-          {interaction && <TryIt interaction={interaction} tool={tool} onTool={chooseTool} />}
-        </div>
+          step={step}
+          timeline={timeline}
+          interaction={interaction}
+          tool={tool}
+          onTool={chooseTool}
+          card={layout.card}
+        />
 
         <StepDock
           timeline={timeline}
