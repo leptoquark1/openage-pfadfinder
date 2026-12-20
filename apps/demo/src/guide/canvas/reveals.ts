@@ -25,6 +25,7 @@ import {
   heat,
   lerp,
   portalPoint,
+  type Point,
   px,
   py,
   rgba,
@@ -63,6 +64,10 @@ export function drawGridReveal(ctx: CanvasRenderingContext2D, model: GuideModel,
       }
     }
   }
+  drawSectorBordersAndOutline(ctx, seconds, v);
+}
+
+function drawSectorBordersAndOutline(ctx: CanvasRenderingContext2D, seconds: number, v: View): void {
   ctx.stroke();
 
   const borders = [
@@ -113,16 +118,13 @@ function drawGateOpening(ctx: CanvasRenderingContext2D, portal: PortalView, v: V
   );
 }
 
-/** The recorded A* search as a calm spread over the open gates, settling on the route it found. */
-export function drawSearchReveal(ctx: CanvasRenderingContext2D, model: GuideModel, v: View, seconds: number): void {
-  const events = model.search?.events.length ?? 0;
-  const { reached, closedAt } = searchOrder(model);
-  const edge = Math.max(3, events * 0.14);
-  const at = (events + edge) * searchProgress(seconds);
-  const arrived = (event: number) => smooth(clamp01((at - event) / edge));
-  const chain = smooth(searchChainProgress(seconds));
-  const tree = 1 - chain;
-  const radius = Math.max(4, v.s * 0.2);
+/** The open gates and their links, then the start of the reached-chain path; returns the portal lookup. */
+function drawSearchBase(
+  ctx: CanvasRenderingContext2D,
+  model: GuideModel,
+  tree: number,
+  v: View,
+): (id: number) => Point {
   const point = (id: number) => portalPoint(model, v, id);
 
   ctx.save();
@@ -146,6 +148,16 @@ export function drawSearchReveal(ctx: CanvasRenderingContext2D, model: GuideMode
   ctx.strokeStyle = rgba(INK.open, 0.55 * tree);
   ctx.lineWidth = Math.max(1.5, v.s * 0.05);
   ctx.beginPath();
+  return point;
+}
+
+function drawReachedTree(
+  arrived: (event: number) => number,
+  ctx: CanvasRenderingContext2D,
+  model: GuideModel,
+  point: (id: number) => Point,
+  reached: SearchOrder['reached'],
+): ReadonlySet<number> {
   for (const [id, { event, prev }] of reached) {
     const grown = arrived(event);
     if (prev !== null && grown > 0) {
@@ -156,8 +168,21 @@ export function drawSearchReveal(ctx: CanvasRenderingContext2D, model: GuideMode
     }
   }
   ctx.stroke();
+  return new Set(model.search?.chain ?? []);
+}
 
-  const onRoute = new Set(model.search?.chain ?? []);
+/** The recorded A* search as a calm spread over the open gates, settling on the route it found. */
+export function drawSearchReveal(ctx: CanvasRenderingContext2D, model: GuideModel, v: View, seconds: number): void {
+  const events = model.search?.events.length ?? 0;
+  const { reached, closedAt } = searchOrder(model);
+  const edge = Math.max(3, events * 0.14);
+  const at = (events + edge) * searchProgress(seconds);
+  const arrived = (event: number) => smooth(clamp01((at - event) / edge));
+  const chain = smooth(searchChainProgress(seconds));
+  const tree = 1 - chain;
+  const radius = Math.max(4, v.s * 0.2);
+  const point = drawSearchBase(ctx, model, tree, v);
+  const onRoute = drawReachedTree(arrived, ctx, model, point, reached);
   for (const portal of model.portals.values()) {
     const { x, y } = point(portal.id);
     const dot = (color: string, alpha: number) => {
