@@ -52,6 +52,13 @@ const CELL_SLOTS: readonly [number, number][] = [
   [8, 8],
 ];
 
+const NEIGHBOR_OFFSETS: readonly [number, number][] = [
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+  [0, -1],
+];
+
 interface GroupState {
   readonly id: number;
   config: GroupConfig;
@@ -397,21 +404,25 @@ export class CrowdScene extends World {
     }
     const untouched = this.fingerprint() === this.defaultFingerprint;
     for (const group of this.groups) {
-      const prevGoal = group.config.goal;
-      group.config = {
-        ...group.config,
-        start: this.clampToView(group.config.start),
-        goal: this.clampToView(group.config.goal),
-      };
-      if (group.released && (prevGoal.ne !== group.config.goal.ne || prevGoal.se !== group.config.goal.se)) {
-        this.resendGroup(group);
-      }
+      this.clampGroupEndpointsToView(group);
     }
     if (this.phase === 'setup') {
       this.placeMobs();
     }
     if (untouched) {
       this.defaultFingerprint = this.fingerprint();
+    }
+  }
+
+  private clampGroupEndpointsToView(group: GroupState): void {
+    const prevGoal = group.config.goal;
+    group.config = {
+      ...group.config,
+      start: this.clampToView(group.config.start),
+      goal: this.clampToView(group.config.goal),
+    };
+    if (group.released && (prevGoal.ne !== group.config.goal.ne || prevGoal.se !== group.config.goal.se)) {
+      this.resendGroup(group);
     }
   }
 
@@ -446,18 +457,22 @@ export class CrowdScene extends World {
     this.dropMobs(() => true);
     const taken = new Set<number>();
     for (const group of this.groups) {
-      const cells = this.spawnCells(group.config.start, Math.ceil(group.config.count / CELL_SLOTS.length), taken);
-      let placed = 0;
-      for (const cell of cells) {
-        for (const [dx, dy] of CELL_SLOTS) {
-          if (placed >= group.config.count) {
-            break;
-          }
-          const x = cell.ne * CELL_SIZE + CELL_SIZE / 2 + dx;
-          const y = cell.se * CELL_SIZE + CELL_SIZE / 2 + dy;
-          this.spawnMob(x, y, this.mobSpeed(group.config), group.id);
-          placed++;
+      this.placeGroupMobs(group, taken);
+    }
+  }
+
+  private placeGroupMobs(group: GroupState, taken: Set<number>): void {
+    const cells = this.spawnCells(group.config.start, Math.ceil(group.config.count / CELL_SLOTS.length), taken);
+    let placed = 0;
+    for (const cell of cells) {
+      for (const [dx, dy] of CELL_SLOTS) {
+        if (placed >= group.config.count) {
+          return;
         }
+        const x = cell.ne * CELL_SIZE + CELL_SIZE / 2 + dx;
+        const y = cell.se * CELL_SIZE + CELL_SIZE / 2 + dy;
+        this.spawnMob(x, y, this.mobSpeed(group.config), group.id);
+        placed++;
       }
     }
   }
@@ -474,21 +489,20 @@ export class CrowdScene extends World {
         cells.push(cell);
         taken.add(key);
       }
-      for (const [dNe, dSe] of [
-        [1, 0],
-        [0, 1],
-        [-1, 0],
-        [0, -1],
-      ] as const) {
-        const next = { ne: cell.ne + dNe, se: cell.se + dSe };
-        const nextKey = next.ne + next.se * cols;
-        if (this.inView(next) && !seen.has(nextKey)) {
-          seen.add(nextKey);
-          queue.push(next);
-        }
-      }
+      this.enqueueNeighbors(cell, cols, seen, queue);
     }
     return cells;
+  }
+
+  private enqueueNeighbors(cell: Waypoint, cols: number, seen: Set<number>, queue: Waypoint[]): void {
+    for (const [dNe, dSe] of NEIGHBOR_OFFSETS) {
+      const next = { ne: cell.ne + dNe, se: cell.se + dSe };
+      const nextKey = next.ne + next.se * cols;
+      if (this.inView(next) && !seen.has(nextKey)) {
+        seen.add(nextKey);
+        queue.push(next);
+      }
+    }
   }
 
   private inView(cell: Waypoint): boolean {
@@ -535,24 +549,10 @@ export class CrowdScene extends World {
     let open = 0;
     let stuck = 0;
     for (const group of this.groups) {
-      let total = 0;
-      let arrived = 0;
-      for (const mob of this.mobs) {
-        if (mob.group !== group.id) {
-          continue;
-        }
-        total++;
-        const state = this.agentState(mob);
-        if (this.hasArrived(mob)) {
-          arrived++;
-        } else {
-          open++;
-          if (group.released && (state === 'STUCK' || state === 'UNREACHABLE')) {
-            stuck++;
-          }
-        }
-      }
-      if (group.finishedAt === null && total > 0 && arrived === total) {
+      const tally = this.tallyGroup(group);
+      open += tally.open;
+      stuck += tally.stuck;
+      if (group.finishedAt === null && tally.total > 0 && tally.arrived === tally.total) {
         group.finishedAt = this.simTime;
       }
     }
@@ -563,13 +563,40 @@ export class CrowdScene extends World {
       this.end('arrived');
       return;
     }
-    if (stuck === open) {
-      this.stuckSince ??= this.simTime;
-      if (this.simTime - this.stuckSince >= STUCK_GRACE) {
-        this.end('stuck');
+    this.updateStuckGrace(open, stuck);
+  }
+
+  private tallyGroup(group: GroupState): { total: number; arrived: number; open: number; stuck: number } {
+    let total = 0;
+    let arrived = 0;
+    let open = 0;
+    let stuck = 0;
+    for (const mob of this.mobs) {
+      if (mob.group !== group.id) {
+        continue;
       }
-    } else {
+      total++;
+      if (this.hasArrived(mob)) {
+        arrived++;
+      } else {
+        open++;
+        const state = this.agentState(mob);
+        if (group.released && (state === 'STUCK' || state === 'UNREACHABLE')) {
+          stuck++;
+        }
+      }
+    }
+    return { total, arrived, open, stuck };
+  }
+
+  private updateStuckGrace(open: number, stuck: number): void {
+    if (stuck !== open) {
       this.stuckSince = null;
+      return;
+    }
+    this.stuckSince ??= this.simTime;
+    if (this.simTime - this.stuckSince >= STUCK_GRACE) {
+      this.end('stuck');
     }
   }
 
