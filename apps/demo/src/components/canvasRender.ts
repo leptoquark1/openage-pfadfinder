@@ -172,11 +172,11 @@ function drawSectorFlow(ctx: CanvasRenderingContext2D, cells: Uint8Array, origin
   }
 }
 
-/** Painted terrain, one translucent path per terrain type. Cells under a wall are left to the wall. */
-function drawTerrain(ctx: CanvasRenderingContext2D, world: World): void {
-  const terrain = world.getTerrain();
-  const walls = world.getStaticCost();
-  const cols = world.getCols();
+function collectTerrainCells(
+  terrain: Uint8Array,
+  walls: Uint8Array,
+  cols: number,
+): { paths: Map<TerrainId, Path2D>; cells: { id: TerrainId; x: number; y: number }[] } {
   const paths = new Map<TerrainId, Path2D>();
   const cells: { id: TerrainId; x: number; y: number }[] = [];
   for (let i = 0; i < terrain.length; i++) {
@@ -198,6 +198,12 @@ function drawTerrain(ctx: CanvasRenderingContext2D, world: World): void {
     path.rect(x, y, CELL_SIZE, CELL_SIZE);
     cells.push({ id: type.id, x, y });
   }
+  return { paths, cells };
+}
+
+/** Painted terrain, one translucent path per terrain type. Cells under a wall are left to the wall. */
+function drawTerrain(ctx: CanvasRenderingContext2D, world: World): void {
+  const { paths, cells } = collectTerrainCells(world.getTerrain(), world.getStaticCost(), world.getCols());
   if (paths.size === 0) {
     return;
   }
