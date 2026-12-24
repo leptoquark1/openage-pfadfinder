@@ -46,22 +46,31 @@ export function isPaintMode(mode: Mode | null): boolean {
   return mode === 'obstacle' || terrainOfMode(mode) !== null;
 }
 
-export function previewHint({ mode, valid, eraseCandidate, patrolAnchor }: Preview, crowds: boolean): string | null {
-  if (!valid && !eraseCandidate) {
+function terrainHint(mode: Mode, eraseCandidate: Preview['eraseCandidate']): string | null {
+  const terrain = TERRAINS.find(t => t.id === mode);
+  if (!terrain) {
     return null;
   }
-  const terrain = TERRAINS.find(t => t.id === mode);
-  if (terrain) {
-    const name = terrain.label.toLowerCase();
-    return eraseCandidate ? `Right-click to erase ${name}` : `Paint ${name}, cost ${terrain.cost}`;
-  }
+  const name = terrain.label.toLowerCase();
+  return eraseCandidate ? `Right-click to erase ${name}` : `Paint ${name}, cost ${terrain.cost}`;
+}
+
+function placementHint(preview: Preview, crowds: boolean): string {
+  const { mode, eraseCandidate, patrolAnchor } = preview;
   const [verb, placed, erased] = PLACEMENT_HINTS[mode as Exclude<Mode, TerrainId>];
-  const thing =
-    mode === 'target' && crowds ? 'the goal' : mode === 'patrolObstacle' && patrolAnchor ? 'the patrol end' : placed;
   if (eraseCandidate) {
     return `Remove ${erased}`;
   }
+  const thing =
+    mode === 'target' && crowds ? 'the goal' : mode === 'patrolObstacle' && patrolAnchor ? 'the patrol end' : placed;
   return `${verb} ${thing}`;
+}
+
+export function previewHint(preview: Preview, crowds: boolean): string | null {
+  if (!preview.valid && !preview.eraseCandidate) {
+    return null;
+  }
+  return terrainHint(preview.mode, preview.eraseCandidate) ?? placementHint(preview, crowds);
 }
 
 /** Pointer over an object right-click removes, not-allowed when placing is impossible. */
