@@ -497,10 +497,12 @@ export class FlowRouteGuidance implements GuidanceProvider {
       return null;
     }
     const costFields: CostField[] = [];
+    const seenCostFields = new Set<CostField>();
     const sectorIds: SectorId[] = [];
     for (const step of route.getSteps()) {
       const cf = step.sector.getCostField();
-      if (!costFields.includes(cf)) {
+      if (!seenCostFields.has(cf)) {
+        seenCostFields.add(cf);
         costFields.push(cf);
         sectorIds.push(step.sector.getId());
       }
