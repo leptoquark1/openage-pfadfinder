@@ -7,69 +7,7 @@ import { borderBox, GRAPH_HOVER, PAINT, plural, portalList, sectorBox, type Stor
 /** From the flat cost map to the finished portal graph. */
 export function addBuildSteps(story: Story, model: GuideModel): void {
   const { sectors, edges, portals, graphEdges } = model;
-  const { start, costs } = model.scenario;
-
-  // --- Cost map ---------------------------------------------------------
-  let walls = 0;
-  let mud = 0;
-  for (const cost of costs) {
-    if (cost === COST_IMPASSABLE) {
-      walls++;
-    } else if (cost > 1) {
-      mud++;
-    }
-  }
-  story.add(
-    {
-      chapter: 'memory',
-      title: 'A map is just bytes',
-      body: `The whole map starts as one flat \`Uint8Array\` with ${COLS * ROWS} entries, one byte of movement cost per cell. There is no 2D structure yet.`,
-      line: 'alloc',
-      call: `new Uint8Array(${COLS} * ${ROWS})`,
-      returns: `Uint8Array(${COLS * ROWS})`,
-      duration: 3200,
-    },
-    {},
-  );
-  story.add(
-    {
-      chapter: 'memory',
-      title: 'Folding it into rows',
-      body: `Every ${COLS} bytes form a row. A cell's index is \`ne + se × ${COLS}\`, so \`ne\` walks east and \`se\` walks south. This row-major layout is used on every level of the library.`,
-      line: 'paint',
-      call: 'costs[ne + se * 24]',
-      returns: `(${start.ne}, ${start.se}) → index ${start.ne + start.se * COLS}`,
-      duration: 3600,
-    },
-    { fold: 1, camera: FULL },
-  );
-  story.add(
-    {
-      chapter: 'memory',
-      title: 'What a byte means',
-      body: `\`1\` is normal ground, up to \`254\` is passable but expensive, and \`255\` blocks movement. This map has ${plural(walls, 'wall')} and ${mud} mud cells (cost ${COST_MUD}).`,
-      line: 'paint',
-      call: 'costs[idx] = COST_IMPASSABLE',
-      returns: `${walls} × 255 · ${mud} × ${COST_MUD} · ${COLS * ROWS - walls - mud} × 1`,
-      duration: 2800,
-      interaction: PAINT,
-    },
-    {},
-  );
-
-  // --- Sectors ----------------------------------------------------------
-  story.add(
-    {
-      chapter: 'sectors',
-      title: 'Cutting the map into sectors',
-      body: `A \`Grid\` divides the map into ${SECTORS_X} × ${SECTORS_Y} square sectors of ${SECTOR_SIZE} × ${SECTOR_SIZE} cells. Later, each search only has to think about sectors, not about all ${COLS * ROWS} cells.`,
-      line: 'grid',
-      call: `new Grid(0, { width: ${SECTORS_X}, height: ${SECTORS_Y} }, ${SECTOR_SIZE})`,
-      returns: 'Grid',
-      duration: 2800,
-    },
-    { frames: 1 },
-  );
+  addCostMapAndSectorIntroSteps(model, story);
   for (const sector of sectors) {
     story.add(
       {
@@ -170,5 +108,71 @@ export function addBuildSteps(story: Story, model: GuideModel): void {
       interaction: GRAPH_HOVER,
     },
     { graph: 1 },
+  );
+}
+
+function addCostMapAndSectorIntroSteps(model: GuideModel, story: Story): void {
+  const { start, costs } = model.scenario;
+
+  // --- Cost map ---------------------------------------------------------
+  let walls = 0;
+  let mud = 0;
+  for (const cost of costs) {
+    if (cost === COST_IMPASSABLE) {
+      walls++;
+    } else if (cost > 1) {
+      mud++;
+    }
+  }
+  story.add(
+    {
+      chapter: 'memory',
+      title: 'A map is just bytes',
+      body: `The whole map starts as one flat \`Uint8Array\` with ${COLS * ROWS} entries, one byte of movement cost per cell. There is no 2D structure yet.`,
+      line: 'alloc',
+      call: `new Uint8Array(${COLS} * ${ROWS})`,
+      returns: `Uint8Array(${COLS * ROWS})`,
+      duration: 3200,
+    },
+    {},
+  );
+  story.add(
+    {
+      chapter: 'memory',
+      title: 'Folding it into rows',
+      body: `Every ${COLS} bytes form a row. A cell's index is \`ne + se × ${COLS}\`, so \`ne\` walks east and \`se\` walks south. This row-major layout is used on every level of the library.`,
+      line: 'paint',
+      call: 'costs[ne + se * 24]',
+      returns: `(${start.ne}, ${start.se}) → index ${start.ne + start.se * COLS}`,
+      duration: 3600,
+    },
+    { fold: 1, camera: FULL },
+  );
+  story.add(
+    {
+      chapter: 'memory',
+      title: 'What a byte means',
+      body: `\`1\` is normal ground, up to \`254\` is passable but expensive, and \`255\` blocks movement. This map has ${plural(walls, 'wall')} and ${mud} mud cells (cost ${COST_MUD}).`,
+      line: 'paint',
+      call: 'costs[idx] = COST_IMPASSABLE',
+      returns: `${walls} × 255 · ${mud} × ${COST_MUD} · ${COLS * ROWS - walls - mud} × 1`,
+      duration: 2800,
+      interaction: PAINT,
+    },
+    {},
+  );
+
+  // --- Sectors ----------------------------------------------------------
+  story.add(
+    {
+      chapter: 'sectors',
+      title: 'Cutting the map into sectors',
+      body: `A \`Grid\` divides the map into ${SECTORS_X} × ${SECTORS_Y} square sectors of ${SECTOR_SIZE} × ${SECTOR_SIZE} cells. Later, each search only has to think about sectors, not about all ${COLS * ROWS} cells.`,
+      line: 'grid',
+      call: `new Grid(0, { width: ${SECTORS_X}, height: ${SECTORS_Y} }, ${SECTOR_SIZE})`,
+      returns: 'Grid',
+      duration: 2800,
+    },
+    { frames: 1 },
   );
 }
