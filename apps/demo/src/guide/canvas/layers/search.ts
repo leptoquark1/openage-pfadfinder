@@ -244,36 +244,9 @@ function drawNode(pass: GraphPass, id: number, inChain: boolean, expanding: bool
   }
 }
 
-export function drawGraph(
-  ctx: CanvasRenderingContext2D,
-  model: GuideModel,
-  scene: Scene,
-  v: View,
-  now: number,
-  hover: Cell | null,
-): void {
-  if (scene.graph <= 0 && scene.astar <= 0) {
-    return;
-  }
-  const alpha = clamp01(scene.graph);
-  const searching = scene.astar > 0;
+function drawSearchAndNodes(pass: GraphPass): void {
+  const { model, scene, searching } = pass;
   const chain = model.search?.chain ?? [];
-  const pass: GraphPass = {
-    ctx,
-    model,
-    scene,
-    v,
-    now,
-    alpha,
-    states: searchStates(model, scene),
-    searching,
-    radius: Math.max(4, v.s * 0.2),
-    point: id => portalPoint(model, v, id),
-  };
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  drawLinks(pass, scene.graph > 0.5 ? hoveredPortal(model, hover) : null);
   if (scene.chain < 1) {
     drawSearchTree(pass);
     if (searching) {
@@ -290,5 +263,37 @@ export function drawGraph(
   for (const id of model.portals.keys()) {
     drawNode(pass, id, inChain.has(id), id === expanding);
   }
+}
+
+export function drawGraph(
+  ctx: CanvasRenderingContext2D,
+  model: GuideModel,
+  scene: Scene,
+  v: View,
+  now: number,
+  hover: Cell | null,
+): void {
+  if (scene.graph <= 0 && scene.astar <= 0) {
+    return;
+  }
+  const alpha = clamp01(scene.graph);
+  const searching = scene.astar > 0;
+  const pass: GraphPass = {
+    ctx,
+    model,
+    scene,
+    v,
+    now,
+    alpha,
+    states: searchStates(model, scene),
+    searching,
+    radius: Math.max(4, v.s * 0.2),
+    point: id => portalPoint(model, v, id),
+  };
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  drawLinks(pass, scene.graph > 0.5 ? hoveredPortal(model, hover) : null);
+  drawSearchAndNodes(pass);
   ctx.restore();
 }
