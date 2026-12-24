@@ -1,5 +1,5 @@
 import { Share2 } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { copyToClipboard } from '../clipboard.js';
 import { errorMessage } from '../errorMessage.js';
 import { CrowdScene } from '../world/scene.js';
@@ -24,6 +24,39 @@ interface ShareSectionProps {
   onToggleLoad: () => void;
   onCopyLink: () => void;
   onCopyJson: () => void;
+}
+
+export function initialLoadOpen(customized: boolean, initialError: string | null): boolean {
+  return !customized || initialError !== null;
+}
+
+interface DialogSyncParams {
+  dialogRef: RefObject<HTMLDialogElement | null>;
+  open: boolean;
+  onOpen: (dialog: HTMLDialogElement) => void;
+}
+
+function useDialogSync({ dialogRef, open, onOpen }: DialogSyncParams) {
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) {
+      return;
+    }
+    if (open && !dialog.open) {
+      onOpen(dialog);
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [dialogRef, onOpen, open]);
+}
+
+function shareLink(world: World): Promise<string> {
+  const { origin, pathname, search } = window.location;
+  return encodeShareHash(world.exportScene()).then(hash => `${origin}${pathname}${search}${hash}`);
+}
+
+function shareJson(world: World): Promise<string> {
+  return Promise.resolve(JSON.stringify(world.exportScene(), null, 2));
 }
 
 function describeScene(world: World): string {
@@ -60,6 +93,74 @@ function ShareSection({ world, loadOpen, loadSectionId, onToggleLoad, onCopyLink
   );
 }
 
+interface LoadInputProps {
+  loadOpen: boolean;
+  loadSectionId: string;
+  input: string;
+  onInputChange: (value: string) => void;
+}
+
+function LoadInput({ loadOpen, loadSectionId, input, onInputChange }: LoadInputProps) {
+  if (!loadOpen) {
+    return null;
+  }
+  return (
+    <textarea
+      id={loadSectionId}
+      aria-label="Link or JSON"
+      placeholder="Paste a link or JSON"
+      rows={4}
+      value={input}
+      onChange={e => onInputChange(e.target.value)}
+      className="resize-none rounded-md border border-border bg-bg p-2 text-fg placeholder:text-muted/60 scrollbar-subtle"
+      spellCheck={false}
+    />
+  );
+}
+
+interface StatusMessageProps {
+  error: string | null;
+  message: string | null;
+}
+
+interface DialogFooterProps {
+  loadOpen: boolean;
+  input: string;
+  onClose: () => void;
+  onLoad: () => void;
+}
+
+function DialogFooter({ loadOpen, input, onClose, onLoad }: DialogFooterProps) {
+  return (
+    <div className="flex justify-end gap-2 pt-1">
+      <button
+        type="button"
+        onClick={onClose}
+        className="rounded-md border border-border px-3 py-1.5 text-muted transition-colors hover:text-fg"
+      >
+        Close
+      </button>
+      {loadOpen && (
+        <button type="button" className={buttonClass} disabled={input.trim() === ''} onClick={onLoad}>
+          Load
+        </button>
+      )}
+    </div>
+  );
+}
+
+function StatusMessage({ error, message }: StatusMessageProps) {
+  const text = error ?? message;
+  if (!text) {
+    return null;
+  }
+  return (
+    <p role="status" className={error ? 'text-obstacle' : 'text-mob'}>
+      {text}
+    </p>
+  );
+}
+
 export function ShareDialog({ open, world, initialError, onImport, onClose }: ShareDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const loadSectionId = useId();
@@ -69,23 +170,20 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const dialog = ref.current;
-    if (!dialog) {
-      return;
-    }
-    if (open && !dialog.open) {
+  const handleDialogOpen = useCallback(
+    (dialog: HTMLDialogElement) => {
       const sceneCustomized = world.isCustomized();
       setCustomized(sceneCustomized);
-      setLoadOpen(!sceneCustomized || initialError !== null);
+      setLoadOpen(initialLoadOpen(sceneCustomized, initialError));
       setInput('');
       setMessage(null);
       setError(initialError);
       dialog.showModal();
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open, initialError, world]);
+    },
+    [initialError, world],
+  );
+
+  useDialogSync({ dialogRef: ref, open, onOpen: handleDialogOpen });
 
   const copy = (text: Promise<string>, done: string) =>
     copyToClipboard(text).then(
@@ -99,15 +197,9 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
       },
     );
 
-  const copyLink = () => {
-    const { origin, pathname, search } = window.location;
-    void copy(
-      encodeShareHash(world.exportScene()).then(hash => `${origin}${pathname}${search}${hash}`),
-      'Link copied.',
-    );
-  };
+  const copyLink = () => void copy(shareLink(world), 'Link copied.');
 
-  const copyJson = () => void copy(Promise.resolve(JSON.stringify(world.exportScene(), null, 2)), 'JSON copied.');
+  const copyJson = () => void copy(shareJson(world), 'JSON copied.');
 
   const load = async () => {
     try {
@@ -151,37 +243,9 @@ export function ShareDialog({ open, world, initialError, onImport, onClose }: Sh
         ) : (
           <p className="leading-relaxed">Paste a shared link or JSON to load its scene.</p>
         )}
-        {loadOpen && (
-          <textarea
-            id={loadSectionId}
-            aria-label="Link or JSON"
-            placeholder="Paste a link or JSON"
-            rows={4}
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            className="resize-none rounded-md border border-border bg-bg p-2 text-fg placeholder:text-muted/60 scrollbar-subtle"
-            spellCheck={false}
-          />
-        )}
-        {(error ?? message) && (
-          <p role="status" className={error ? 'text-obstacle' : 'text-mob'}>
-            {error ?? message}
-          </p>
-        )}
-        <div className="flex justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-border px-3 py-1.5 text-muted transition-colors hover:text-fg"
-          >
-            Close
-          </button>
-          {loadOpen && (
-            <button type="button" className={buttonClass} disabled={input.trim() === ''} onClick={() => void load()}>
-              Load
-            </button>
-          )}
-        </div>
+        <LoadInput loadOpen={loadOpen} loadSectionId={loadSectionId} input={input} onInputChange={setInput} />
+        <StatusMessage error={error} message={message} />
+        <DialogFooter loadOpen={loadOpen} input={input} onClose={onClose} onLoad={() => void load()} />
       </div>
     </dialog>
   );
