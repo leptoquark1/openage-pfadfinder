@@ -32,31 +32,44 @@ export const inMap = (cell: Cell): boolean => cell.ne >= 0 && cell.se >= 0 && ce
 
 const sameCell = (a: Cell, b: Cell): boolean => a.ne === b.ne && a.se === b.se;
 
-/** Maps are drawn as text: `#` wall, `~` mud, `.` free, `S` start, `T` target. */
-function scenario(id: string, name: string, hint: string, watch: ChapterId, rows: readonly string[]): Scenario {
+function assertScenarioShape(id: string, rows: readonly string[]): void {
   if (rows.length !== ROWS || rows.some(row => row.length !== COLS)) {
     throw new Error(`scenario ${id} must be ${COLS}x${ROWS}`);
   }
+}
+
+function applyScenarioChar(
+  char: string,
+  ne: number,
+  se: number,
+  costs: Uint8Array,
+  pins: { start: Cell | null; target: Cell | null },
+): void {
+  if (char === '#') {
+    costs[ne + se * COLS] = COST_IMPASSABLE;
+  } else if (char === '~') {
+    costs[ne + se * COLS] = COST_MUD;
+  } else if (char === 'S') {
+    pins.start = { ne, se };
+  } else if (char === 'T') {
+    pins.target = { ne, se };
+  }
+}
+
+/** Maps are drawn as text: `#` wall, `~` mud, `.` free, `S` start, `T` target. */
+function scenario(id: string, name: string, hint: string, watch: ChapterId, rows: readonly string[]): Scenario {
+  assertScenarioShape(id, rows);
   const costs = new Uint8Array(COLS * ROWS).fill(COST_MIN);
-  let start: Cell | null = null;
-  let target: Cell | null = null;
+  const pins: { start: Cell | null; target: Cell | null } = { start: null, target: null };
   rows.forEach((row, se) => {
     [...row].forEach((char, ne) => {
-      if (char === '#') {
-        costs[ne + se * COLS] = COST_IMPASSABLE;
-      } else if (char === '~') {
-        costs[ne + se * COLS] = COST_MUD;
-      } else if (char === 'S') {
-        start = { ne, se };
-      } else if (char === 'T') {
-        target = { ne, se };
-      }
+      applyScenarioChar(char, ne, se, costs, pins);
     });
   });
-  if (!start || !target) {
+  if (!pins.start || !pins.target) {
     throw new Error(`scenario ${id} needs a start and a target`);
   }
-  return { id, name, hint, watch, costs, start, target };
+  return { id, name, hint, watch, costs, start: pins.start, target: pins.target };
 }
 
 export const SCENARIOS: readonly Scenario[] = [
