@@ -168,16 +168,7 @@ export function GuideCanvas({
       }
     };
 
-    const onMove = (e: PointerEvent) => {
-      const cell = trackPointer(e);
-      // A stroke that leaves the map starts afresh where it comes back.
-      if (!cell) {
-        lastPaint = null;
-      }
-      if (sameCell(cell, hover)) {
-        return;
-      }
-      hover = cell;
+    const applyMove = (cell: Cell | null) => {
       if (cell && (drag === 'start' || drag === 'target')) {
         const pin = drag;
         live.current.onEdit(scenario => withPin(scenario, pin, cell));
@@ -186,6 +177,18 @@ export function GuideCanvas({
       } else if (!drag) {
         reportHover();
       }
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const cell = trackPointer(e);
+      if (!cell) {
+        lastPaint = null;
+      }
+      if (sameCell(cell, hover)) {
+        return;
+      }
+      hover = cell;
+      applyMove(cell);
     };
 
     const onUp = () => {
