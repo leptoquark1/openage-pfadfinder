@@ -7,9 +7,10 @@ simulation `@leptoquark1/openage-pfadfinder-crowd`. Installation and usage are i
 | --- | --- | --- |
 | [API reference](API.md) | Every class, field and helper with its signature | Every class, option and extension point with its signature |
 | [Architecture](ARCHITECTURE.md) | Domains, data flows, caching, contracts (sections 1–12) | How the plugin relies on the core, its strategy axes (section 13) |
-| [Benchmarks](BENCHMARK.md) | `updateCosts`, single vs. batched | Time per `step()` by crowd size and strategy |
-| [Releasing](RELEASING.md) | Changesets, versioning and publishing for both packages | Same flow, own version |
 | [Crowd](CROWD.md) | — | Tick, strategies, defaults, congestion, determinism, snapshots, extension points |
+| [Benchmarks](BENCHMARK.md) | `updateCosts`, single vs. batched | Time per `step()` by crowd size and strategy |
+| [Releasing](RELEASING.md) | —  | —  |
+| [Development](DEVELOPMENT.md) | —  | —  |
 
 ## Contents
 
@@ -19,7 +20,6 @@ simulation `@leptoquark1/openage-pfadfinder-crowd`. Installation and usage are i
 4. [Performance](#performance)
 5. [Project structure](#project-structure)
 6. [Demo](#demo)
-7. [License](#license)
 
 ## Architecture
 
@@ -150,7 +150,3 @@ The demo in `apps/demo` uses both packages. The playground shows the pathfinder'
 and moving obstacles. The crowd scene runs groups of mobs on the crowd package; its panel switches every crowd strategy
 and option live, and the performance panel offers a determinism check. Section 10 of the
 [architecture document](ARCHITECTURE.md) describes it in detail.
-
-## License
-
-Both packages are licensed under [GPL-3.0-or-later](../LICENSE), the same license as openage.

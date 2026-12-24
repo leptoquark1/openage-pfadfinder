@@ -16,8 +16,13 @@ coverage/
 /packages/pfadfinder/LICENSE
 /packages/crowd/LICENSE
 
-# gemini-cli settings
+# Agents
 .gemini/
+.claude/
+.opencode/
+opencode.json
+.mcp.json
+AGENTS.md
 
 # GitHub App credentials
 gha-creds-*.json
