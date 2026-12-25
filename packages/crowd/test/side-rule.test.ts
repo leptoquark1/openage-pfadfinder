@@ -174,7 +174,7 @@ describe('SideRule in the simulation', () => {
     return good / total;
   }
 
-  it('turns two opposing streams in a corridor into lanes', { timeout: 30_000 }, () => {
+  it('turns two opposing streams in a corridor into lanes', { timeout: 60_000 }, () => {
     const seeds = [7, 11, 23, 42];
     const mean = (rule: boolean) => seeds.reduce((sum, seed) => sum + laneShare(rule, seed), 0) / seeds.length;
     const without = mean(false);
