@@ -63,3 +63,7 @@ export function neighborsOf({ ne, se }: Waypoint): Waypoint[] {
     { ne, se: se + 1 },
   ];
 }
+
+export function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}

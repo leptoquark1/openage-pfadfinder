@@ -32,23 +32,16 @@ import {
   type ObstacleView,
 } from './crowd.js';
 import { DeterminismCheck, type DeterminismReport } from './determinism-check.js';
-import {
-  CELL_SIZE,
-  type CellRange,
-  cellCenter,
-  cellsIn,
-  cellsUnderBox,
-  intersect,
-  type Point,
-  rangeContains,
-  SECTOR_SIZE,
-} from './geometry.js';
+import { CELL_SIZE, type CellRange, cellCenter, cellsIn, cellsUnderBox, type Point, SECTOR_SIZE } from './geometry.js';
 import { MapLayers } from './map-layers.js';
+import { type MovingObstacle, ObstacleSystem } from './obstacle-system.js';
 import { PerfMeter } from './perf.js';
 import { type SharedLayout, type SharedMob, type SharedSandbox, type SharedScene, sharedSandbox } from './share.js';
 import { type TerrainId, terrainById } from './terrain.js';
 
 export { CELL_SIZE, SECTOR_SIZE } from './geometry.js';
+export type { MovingObstacle, PatrolRoute } from './obstacle-system.js';
+export { OBSTACLE_SIZE } from './obstacle-system.js';
 export { SCATTER_RADIUS } from './scatter.js';
 
 /** A unit steered by the flow fields towards the target. */
@@ -71,27 +64,6 @@ export interface Mob {
   readonly group: number;
 }
 
-/** Endpoints of a patrol route, in canvas pixels. */
-export interface PatrolRoute {
-  ax: number;
-  ay: number;
-  bx: number;
-  by: number;
-}
-
-/** A free-floating obstacle that bounces around and re-stamps the cost field. */
-export interface MovingObstacle {
-  x: number;
-  y: number;
-  angle: number;
-  readonly speed: number;
-  readonly size: number;
-  /** Route the obstacle pendles between; null for free-floating ones. */
-  readonly patrol: PatrolRoute | null;
-  /** True while the obstacle heads for endpoint B, false back towards A. */
-  headingToB: boolean;
-}
-
 export interface WorldStats {
   readonly mobs: number;
   readonly obstacles: number;
@@ -107,8 +79,6 @@ const DETERMINISM_CHECK_TICKS = 600;
 export const MOB_SPEED_MIN = 70; // px/s
 export const MOB_SPEED_MAX = 160; // px/s
 export const MOB_RADIUS = 6;
-const OBSTACLE_SPEED = 42; // px/s
-export const OBSTACLE_SIZE = 26;
 const REPULSION_STRENGTH = 260;
 const ARRIVAL_DISTANCE = MOB_RADIUS + 4;
 
@@ -124,10 +94,12 @@ export class World {
   protected readonly mobs: Mob[] = [];
   protected timeScale = 1;
   protected paused = false;
-  private readonly obstacles: MovingObstacle[] = [];
+  private readonly obstacles = new ObstacleSystem(
+    this.layers,
+    ({ ne, se }) => this.target?.ne === ne && this.target.se === se,
+    range => this.markCellsDirty(range),
+  );
 
-  /** First endpoint of the patrol route being placed — pending until the second click. */
-  private patrolAnchor: Point | null = null;
   private pendingSandbox: SharedSandbox | null = null;
 
   /** Bumped whenever anything invalidates the routes. */
@@ -186,7 +158,7 @@ export class World {
   }
 
   getObstacles(): readonly MovingObstacle[] {
-    return this.obstacles;
+    return this.obstacles.list;
   }
 
   getStaticCost(): Uint8Array {
@@ -341,7 +313,7 @@ export class World {
     }
     return {
       mobs: this.mobs.length,
-      obstacles: this.layers.wallCount + this.obstacles.length,
+      obstacles: this.layers.wallCount + this.obstacles.list.length,
       blocked,
       hasTarget: this.target !== null,
     };
@@ -389,17 +361,7 @@ export class World {
       mob.x = Math.min(Math.max(mob.x, CELL_SIZE / 2), worldW - CELL_SIZE / 2);
       mob.y = Math.min(Math.max(mob.y, CELL_SIZE / 2), worldH - CELL_SIZE / 2);
     }
-    for (const o of this.obstacles) {
-      const margin = o.size / 2 + 2;
-      o.x = Math.min(Math.max(o.x, margin), worldW - margin);
-      o.y = Math.min(Math.max(o.y, margin), worldH - margin);
-      if (o.patrol) {
-        o.patrol.ax = Math.min(Math.max(o.patrol.ax, margin), worldW - margin);
-        o.patrol.ay = Math.min(Math.max(o.patrol.ay, margin), worldH - margin);
-        o.patrol.bx = Math.min(Math.max(o.patrol.bx, margin), worldW - margin);
-        o.patrol.by = Math.min(Math.max(o.patrol.by, margin), worldH - margin);
-      }
-    }
+    this.obstacles.clampToView();
   }
 
   private clampTargetToView(viewCols: number, viewRows: number): void {
@@ -412,8 +374,7 @@ export class World {
   reset(): void {
     this.layers.clear();
     this.mobs.length = 0;
-    this.obstacles.length = 0;
-    this.patrolAnchor = null;
+    this.obstacles.clear();
     this.target = null;
     this.disposeCrowd();
     this.gridDirtyAll = true;
@@ -444,8 +405,7 @@ export class World {
       return;
     }
 
-    this.obstacles.length = 0;
-    this.patrolAnchor = null;
+    this.obstacles.clear();
 
     this.layers.generateLabyrinth(this.cellsKeptByLabyrinth());
     this.markCellsDirty(this.layers.allCells);
@@ -492,15 +452,13 @@ export class World {
       return false;
     }
     const mobCells = this.mobs.map(mob => this.cellAt(mob.x, mob.y)).filter(cell => cell !== null);
-    const obstacleCells = this.obstacles.flatMap(o =>
-      cellsIn(intersect(cellsUnderBox(o.x, o.y, o.size), this.layers.allCells)),
-    );
+    const obstacleCells = this.obstacles.cellsCoveredWithin(this.layers.allCells);
     this.markCellsDirty(this.layers.scatterWalls({ target, mobCells, obstacleCells }));
     return true;
   }
 
   isCustomized(): boolean {
-    return this.layers.isPainted() || this.obstacles.length > 0 || this.target !== null || this.mobs.length > 0;
+    return this.layers.isPainted() || this.obstacles.list.length > 0 || this.target !== null || this.mobs.length > 0;
   }
 
   exportScene(): SharedScene {
@@ -555,55 +513,14 @@ export class World {
   }
 
   exportLayout(): SharedLayout {
-    const obstacles = this.obstacles.map(({ x, y, patrol }) => ({
-      x: x / CELL_SIZE,
-      y: y / CELL_SIZE,
-      ...(patrol && {
-        patrol: {
-          ax: patrol.ax / CELL_SIZE,
-          ay: patrol.ay / CELL_SIZE,
-          bx: patrol.bx / CELL_SIZE,
-          by: patrol.by / CELL_SIZE,
-        },
-      }),
-    }));
-    return { map: this.layers.exportRows(), obstacles };
+    return { map: this.layers.exportRows(), obstacles: this.obstacles.export() };
   }
 
   importLayout({ map, obstacles }: SharedLayout): void {
-    this.patrolAnchor = null;
     this.layers.importRows(map);
-    this.restoreImportedObstacles(obstacles);
+    this.obstacles.import(obstacles);
     this.gridDirtyAll = true;
     this.markCellsDirty(this.layers.allCells);
-  }
-
-  private restoreImportedObstacles(obstacles: SharedLayout['obstacles']): void {
-    const inWorld = (x: number, y: number) =>
-      x >= 0 && y >= 0 && x < this.layers.viewCols * CELL_SIZE && y < this.layers.viewRows * CELL_SIZE;
-    this.obstacles.length = 0;
-    for (const { x, y, patrol } of obstacles) {
-      const route = patrol && {
-        ax: patrol.ax * CELL_SIZE,
-        ay: patrol.ay * CELL_SIZE,
-        bx: patrol.bx * CELL_SIZE,
-        by: patrol.by * CELL_SIZE,
-      };
-      const positionInWorld = inWorld(x * CELL_SIZE, y * CELL_SIZE);
-      const routeInWorld = !route || (inWorld(route.ax, route.ay) && inWorld(route.bx, route.by));
-      if (!positionInWorld || !routeInWorld) {
-        continue;
-      }
-      this.obstacles.push({
-        x: x * CELL_SIZE,
-        y: y * CELL_SIZE,
-        angle: route ? 0 : Math.random() * Math.PI * 2,
-        speed: OBSTACLE_SPEED,
-        size: OBSTACLE_SIZE,
-        patrol: route ?? null,
-        headingToB: true,
-      });
-    }
   }
 
   /** Place the target at a pixel position. Only free cells are valid. Returns true when placed. */
@@ -701,21 +618,12 @@ export class World {
     if (!this.canPlaceMovingObstacle(px, py)) {
       return;
     }
-    this.obstacles.push({
-      x: px,
-      y: py,
-      angle: Math.random() * Math.PI * 2,
-      speed: OBSTACLE_SPEED,
-      size: OBSTACLE_SIZE,
-      patrol: null,
-      headingToB: true,
-    });
-    this.markObstacleCellsDirty(px, py, OBSTACLE_SIZE);
+    this.obstacles.add(px, py);
   }
 
   /** First endpoint of the patrol route being placed, null once complete or cancelled. */
   getPatrolAnchor(): Point | null {
-    return this.patrolAnchor;
+    return this.obstacles.patrolAnchor;
   }
 
   /**
@@ -723,10 +631,7 @@ export class World {
    * click (`addPatrolObstacle`) sets endpoint B and spawns the obstacle.
    */
   beginPatrolObstacle(px: number, py: number): void {
-    if (!this.canPlacePatrolObstacle(px, py)) {
-      return;
-    }
-    this.patrolAnchor = { x: px, y: py };
+    this.obstacles.beginPatrol(px, py);
   }
 
   /**
@@ -735,32 +640,12 @@ export class World {
    * route instead. Returns true when the obstacle was spawned.
    */
   addPatrolObstacle(px: number, py: number): boolean {
-    const anchor = this.patrolAnchor;
-    if (!anchor) {
-      this.beginPatrolObstacle(px, py);
-      return false;
-    }
-    if (!this.canPlacePatrolObstacle(px, py)) {
-      return false;
-    }
-
-    this.obstacles.push({
-      x: anchor.x,
-      y: anchor.y,
-      angle: 0,
-      speed: OBSTACLE_SPEED,
-      size: OBSTACLE_SIZE,
-      patrol: { ax: anchor.x, ay: anchor.y, bx: px, by: py },
-      headingToB: true,
-    });
-    this.patrolAnchor = null;
-    this.markObstacleCellsDirty(anchor.x, anchor.y, OBSTACLE_SIZE);
-    return true;
+    return this.obstacles.completePatrol(px, py);
   }
 
   /** Abandon a half-placed patrol route (mode switch, pointer leaving the canvas). */
   cancelPatrolAnchor(): void {
-    this.patrolAnchor = null;
+    this.obstacles.cancelPatrol();
   }
 
   /**
@@ -769,34 +654,12 @@ export class World {
    * cover a wall, the target or another obstacle.
    */
   canPlacePatrolObstacle(px: number, py: number): boolean {
-    if (!this.cellAt(px, py)) {
-      return false;
-    }
-    if (this.blockedForObstacle(px, py)) {
-      return false;
-    }
-    const half = OBSTACLE_SIZE / 2;
-    for (const o of this.obstacles) {
-      const dx = Math.abs(o.x - px);
-      const dy = Math.abs(o.y - py);
-      if (dx < half + o.size / 2 && dy < half + o.size / 2) {
-        return false;
-      }
-    }
-    return true;
+    return this.obstacles.canPlacePatrol(px, py);
   }
 
   /** Remove the moving obstacle covering the position, if any. */
   removeMovingObstacle(px: number, py: number): void {
-    const idx = this.obstacles.findIndex(o => coversObstacle(o, px, py));
-    if (idx < 0) {
-      return;
-    }
-    const removed = this.obstacles.splice(idx, 1)[0];
-    if (removed === undefined) {
-      return;
-    }
-    this.markObstacleCellsDirty(removed.x, removed.y, removed.size);
+    this.obstacles.removeAt(px, py);
   }
 
   /** Remove the mob covering the position, if any. */
@@ -837,11 +700,7 @@ export class World {
     if (!this.layers.isInView({ ne, se }) || this.layers.isWall({ ne, se })) {
       return true;
     }
-    return this.obstacles.some(o => this.obstacleCoversCell(o, ne, se));
-  }
-
-  private obstacleCoversCell(o: MovingObstacle, ne: number, se: number): boolean {
-    return rangeContains(cellsUnderBox(o.x, o.y, o.size), ne, se);
+    return this.obstacles.covers({ ne, se });
   }
 
   /** True when the target can be placed at the pixel position. */
@@ -886,12 +745,7 @@ export class World {
    * cell its box covers must be free.
    */
   canPlaceMovingObstacle(px: number, py: number): boolean {
-    if (!this.cellAt(px, py)) {
-      return false;
-    }
-    return !cellsIn(intersect(cellsUnderBox(px, py, OBSTACLE_SIZE), this.layers.allCells)).some(({ ne, se }) =>
-      this.cellOccupied(ne, se),
-    );
+    return this.obstacles.canPlace(px, py, ({ ne, se }) => this.cellOccupied(ne, se));
   }
 
   /** Wall cell at the pixel position — the erase candidate of the obstacle mode. */
@@ -912,12 +766,7 @@ export class World {
 
   /** Moving obstacle covering the pixel position, if any. */
   movingObstacleAt(px: number, py: number): MovingObstacle | null {
-    for (const o of this.obstacles) {
-      if (coversObstacle(o, px, py)) {
-        return o;
-      }
-    }
-    return null;
+    return this.obstacles.at(px, py);
   }
 
   /** Mob covering the pixel position, if any. */
@@ -939,7 +788,7 @@ export class World {
     this.elapsedMs += dtMs;
 
     this.perf.begin('Obstacles');
-    this.moveObstacles(dt);
+    this.obstacles.move(dt);
     this.perf.end('Obstacles');
 
     this.plan(nowMs);
@@ -981,14 +830,6 @@ export class World {
     this.markCellsDirty({ minNe: ne, maxNe: ne, minSe: se, maxSe: se });
   }
 
-  /** Mark the cells covered by an obstacle's bounding box as dirty. */
-  private markObstacleCellsDirty(px: number, py: number, size: number): void {
-    const range = intersect(cellsUnderBox(px, py, size), this.layers.allCells);
-    if (range.maxNe >= range.minNe && range.maxSe >= range.minSe) {
-      this.markCellsDirty(range);
-    }
-  }
-
   /** True when a cell range is tracked as dirty, and its covering sectors. */
   private popDirtySectors(): Sector[] | null {
     if (this.dirtyMaxNe < this.dirtyMinNe || !this.grid) {
@@ -1019,140 +860,6 @@ export class World {
 
   protected cellAt(px: number, py: number): Waypoint | null {
     return this.layers.cellAt(px, py);
-  }
-
-  /** True when an obstacle-sized box at (px, py) overlaps the target cell. */
-  private coversTarget(px: number, py: number): boolean {
-    return this.target !== null && rangeContains(cellsUnderBox(px, py, OBSTACLE_SIZE), this.target.ne, this.target.se);
-  }
-
-  /** True when a position is blocked for a moving obstacle: wall or target cell. */
-  private blockedForObstacle(px: number, py: number): boolean {
-    return this.layers.hasWallUnderBox(px, py, OBSTACLE_SIZE) || this.coversTarget(px, py);
-  }
-
-  private moveObstacles(dt: number): void {
-    const w = this.layers.viewCols * CELL_SIZE;
-    const h = this.layers.viewRows * CELL_SIZE;
-    const margin = OBSTACLE_SIZE / 2 + 2;
-
-    for (const o of this.obstacles) {
-      const prevNe = Math.floor(o.x / CELL_SIZE);
-      const prevSe = Math.floor(o.y / CELL_SIZE);
-      // A wall painted on top of an obstacle must not trap it: moves out of
-      // an already-hit wall are allowed, only fresh entries bounce.
-      const stuck = this.layers.hasWallUnderBox(o.x, o.y, OBSTACLE_SIZE);
-
-      if (o.patrol) {
-        this.movePatrolObstacle(o, stuck, dt);
-      } else {
-        this.moveFreeObstacle(o, stuck, dt, { w, h, margin });
-      }
-      this.markObstacleCellsIfMoved(o, prevNe, prevSe);
-    }
-  }
-
-  private moveFreeObstacle(
-    o: MovingObstacle,
-    stuck: boolean,
-    dt: number,
-    bounds: { w: number; h: number; margin: number },
-  ): void {
-    this.slideFreeObstacle(o, Math.cos(o.angle) * o.speed * dt, Math.sin(o.angle) * o.speed * dt, stuck);
-    this.clampObstacleToBounds(o, bounds);
-  }
-
-  /** Slide along both axes, bouncing off blockers on a fresh entry only. */
-  private slideFreeObstacle(o: MovingObstacle, stepX: number, stepY: number, stuck: boolean): void {
-    o.x += stepX;
-    if (!stuck && this.blockedForObstacle(o.x, o.y)) {
-      o.x -= stepX;
-      o.angle = Math.PI - o.angle;
-    }
-    o.y += stepY;
-    if (!stuck && this.blockedForObstacle(o.x, o.y)) {
-      o.y -= stepY;
-      o.angle = -o.angle;
-    }
-  }
-
-  private clampObstacleToBounds(o: MovingObstacle, bounds: { w: number; h: number; margin: number }): void {
-    if (o.x < bounds.margin || o.x > bounds.w - bounds.margin) {
-      o.angle = Math.PI - o.angle;
-      o.x = Math.min(Math.max(o.x, bounds.margin), bounds.w - bounds.margin);
-    }
-    if (o.y < bounds.margin || o.y > bounds.h - bounds.margin) {
-      o.angle = -o.angle;
-      o.y = Math.min(Math.max(o.y, bounds.margin), bounds.h - bounds.margin);
-    }
-  }
-
-  private markObstacleCellsIfMoved(o: MovingObstacle, prevNe: number, prevSe: number): void {
-    const nextNe = Math.floor(o.x / CELL_SIZE);
-    const nextSe = Math.floor(o.y / CELL_SIZE);
-    if (nextNe === prevNe && nextSe === prevSe) {
-      return;
-    }
-    const reach = Math.ceil(o.size / 2 / CELL_SIZE);
-    this.markCellsDirty(
-      intersect(this.layers.allCells, {
-        minNe: Math.min(prevNe, nextNe) - reach,
-        maxNe: Math.max(prevNe, nextNe) + reach,
-        minSe: Math.min(prevSe, nextSe) - reach,
-        maxSe: Math.max(prevSe, nextSe) + reach,
-      }),
-    );
-  }
-
-  /**
-   * Move a patrolling obstacle along its route, at most to the endpoint it
-   * is heading for — the remainder of a frame's step carries into the swing
-   * back, so the speed stays constant through the turn. Walls block like
-   * they do for free-floating obstacles: the slide stops at the blocker and
-   * continues (or turns) once it is past.
-   */
-  private movePatrolObstacle(o: MovingObstacle, stuck: boolean, dt: number): void {
-    let remaining = o.speed * dt;
-    while (remaining > 0) {
-      const step = this.advancePatrolObstacle(o, stuck, remaining);
-      if (step.done) {
-        break;
-      }
-      remaining = step.remaining;
-    }
-  }
-
-  private advancePatrolObstacle(
-    o: MovingObstacle,
-    stuck: boolean,
-    remaining: number,
-  ): { remaining: number; done: boolean } {
-    const route = o.patrol!;
-    const toX = o.headingToB ? route.bx : route.ax;
-    const toY = o.headingToB ? route.by : route.ay;
-    const dx = toX - o.x;
-    const dy = toY - o.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist <= remaining) {
-      o.x = toX;
-      o.y = toY;
-      remaining -= dist;
-      o.headingToB = !o.headingToB;
-      return { remaining, done: dist < 0.001 };
-    }
-    const stepX = (dx / dist) * remaining;
-    const stepY = (dy / dist) * remaining;
-    o.x += stepX;
-    if (!stuck && this.blockedForObstacle(o.x, o.y)) {
-      o.x -= stepX;
-      return { remaining: 0, done: true };
-    }
-    o.y += stepY;
-    if (!stuck && this.blockedForObstacle(o.x, o.y)) {
-      o.y -= stepY;
-      return { remaining: 0, done: true };
-    }
-    return { remaining: 0, done: false };
   }
 
   private plan(nowMs: number): void {
@@ -1288,10 +995,8 @@ export class World {
     for (const cell of cellsIn(range)) {
       this.dynamicCost[cell.ne + cell.se * cols] = this.layers.groundCostAt(cell);
     }
-    for (const o of this.obstacles) {
-      for (const { ne, se } of cellsIn(intersect(cellsUnderBox(o.x, o.y, o.size), range))) {
-        this.dynamicCost[ne + se * cols] = COST_IMPASSABLE;
-      }
+    for (const { ne, se } of this.obstacles.cellsCoveredWithin(range)) {
+      this.dynamicCost[ne + se * cols] = COST_IMPASSABLE;
     }
   }
 
@@ -1460,11 +1165,7 @@ export class World {
     const crowd = this.crowd!;
     const maxSteps = MAX_CROWD_STEPS * Math.max(1, Math.ceil(this.timeScale));
     this.crowdAccumulator = Math.min(this.crowdAccumulator + dt, CROWD_TIMESTEP * maxSteps);
-    this.obstacleViews = this.obstacles.map(o => ({
-      x: o.x / CELL_SIZE,
-      y: o.y / CELL_SIZE,
-      half: o.size / 2 / CELL_SIZE,
-    }));
+    this.obstacleViews = this.obstacles.viewsInCells();
     while (this.crowdAccumulator >= CROWD_TIMESTEP) {
       this.crowdAccumulator -= CROWD_TIMESTEP;
       for (const mob of this.mobs) {
@@ -1534,7 +1235,7 @@ export class World {
 
   private repelMob(mob: Mob, velocity: { vx: number; vy: number }): { vx: number; vy: number } {
     let { vx, vy } = velocity;
-    for (const o of this.obstacles) {
+    for (const o of this.obstacles.list) {
       const dx = mob.x - o.x;
       const dy = mob.y - o.y;
       const obstacleDist = Math.hypot(dx, dy);
@@ -1703,10 +1404,4 @@ export class World {
  */
 export function terrainSpeedFactor(cost: number): number {
   return COST_MIN / Math.max(cost, COST_MIN);
-}
-
-/** True when a click at (px, py) lands inside the obstacle's bounding box. */
-function coversObstacle(o: MovingObstacle, px: number, py: number): boolean {
-  const half = o.size / 2;
-  return px >= o.x - half && px <= o.x + half && py >= o.y - half && py <= o.y + half;
 }
