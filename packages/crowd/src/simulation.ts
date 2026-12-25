@@ -1,4 +1,5 @@
 import type { CostField, Grid, GridId, Pathfinder, Sector, SectorId, TileDelta } from '@leptoquark1/openage-pfadfinder';
+import { ARRIVAL_STATUS, isGuided, STATUS_OK, STATUS_UNREACHABLE, updateStates } from './agent-states.js';
 import { AgentStore, stateCode } from './agents.js';
 import { OverlapResolver } from './collision/overlap.js';
 import { moveWithWalls, resolveWalls } from './collision/walls.js';
@@ -20,7 +21,7 @@ import { SideRule } from './steering/side-rule.js';
 import { SocialForceSolver } from './solvers/social-force.js';
 import type { VelocitySolver } from './solvers/types.js';
 import { HoldPosition } from './arrival/hold-position.js';
-import type { ArrivalAction, ArrivalBehavior } from './arrival/types.js';
+import type { ArrivalBehavior } from './arrival/types.js';
 import { CellCenterTargets } from './targets/cell-center.js';
 import { assignPendingTargets, reassignTargetsNear } from './targets/pending-targets.js';
 import type { TargetAssigner } from './targets/types.js';
@@ -474,7 +475,7 @@ export class CrowdSimulation {
     this.guidance.prepare(this.ctx);
     const unreachable = stateCode(AgentState.UNREACHABLE);
     for (let i = 0; i < store.count; i++) {
-      if (!this.isGuided(i)) {
+      if (!isGuided(this.store, i)) {
         continue;
       }
       const status = this.guidance.preferredVelocity(this.ctx, i, this.pref);
@@ -511,7 +512,8 @@ export class CrowdSimulation {
     this.overlap?.resolve(store, this.hash, this.nav);
     this.hash.build(store);
     this.hashDirty = false;
-    this.updateStates(this.timestep);
+    const { hash, status, options: tuning, timestep: dt } = this;
+    updateStates({ store, hash, status, tuning, dt });
   }
 
   private updateCongestion(): void {
@@ -542,7 +544,7 @@ export class CrowdSimulation {
   }
 
   private preferVelocity(i: number, neighbors: NeighborList, out: Vec2): number {
-    if (!this.isGuided(i)) {
+    if (!isGuided(this.store, i)) {
       return ARRIVAL_STATUS[this.arrival.preferredVelocity(this.ctx, i, neighbors, out)];
     }
     const status = this.guidance.preferredVelocity(this.ctx, i, out);
@@ -713,103 +715,6 @@ export class CrowdSimulation {
     this.hash.build(this.store);
   }
 
-  private isGuided(i: number): boolean {
-    return this.store.goalSet[i] === 1 && !this.isResting(i);
-  }
-
-  private isResting(i: number): boolean {
-    const state = this.store.stateCode[i];
-    return state === ARRIVED_CODE || state === YIELDING_CODE;
-  }
-
-  private sharesGoal(i: number, j: number): boolean {
-    const { goalSet, grp, goalX, goalY } = this.store;
-    return goalSet[j] === 1 && grp[j] === grp[i] && goalX[j] === goalX[i] && goalY[j] === goalY[i];
-  }
-
-  private updateStates(dt: number): void {
-    const store = this.store;
-    for (let i = 0; i < store.count; i++) {
-      if (!this.isGuided(i)) {
-        this.updateRestingState(i, store.goalSet[i] ? ARRIVED_CODE : IDLE_CODE);
-        continue;
-      }
-      if (this.reachesTarget(i) || this.touchesArrived(i)) {
-        store.stateCode[i] = ARRIVED_CODE;
-        store.settle(i);
-      } else if (this.status[i] === STATUS_UNREACHABLE) {
-        store.stateCode[i] = stateCode(AgentState.UNREACHABLE);
-        this.restartStallTimer(i);
-      } else {
-        this.updateStallTimer(i, dt);
-        store.stateCode[i] = stateCode(store.stall[i]! >= this.stuckTime ? AgentState.STUCK : AgentState.MOVING);
-      }
-    }
-  }
-
-  private reachesTarget(i: number): boolean {
-    const store = this.store;
-    const gx = store.tgtX[i]! - store.px[i]!;
-    const gy = store.tgtY[i]! - store.py[i]!;
-    return gx * gx + gy * gy <= this.arrivalRadius * this.arrivalRadius;
-  }
-
-  private updateStallTimer(i: number, dt: number): void {
-    const store = this.store;
-    const mx = store.px[i]! - store.refX[i]!;
-    const my = store.py[i]! - store.refY[i]!;
-    const limit = Math.min(this.stuckDistance, STUCK_PROGRESS * store.speed[i]! * this.stuckTime);
-    if (mx * mx + my * my >= limit * limit) {
-      this.restartStallTimer(i);
-    } else {
-      store.stall[i]! += dt;
-    }
-  }
-
-  private restartStallTimer(i: number): void {
-    const store = this.store;
-    store.refX[i] = store.px[i]!;
-    store.refY[i] = store.py[i]!;
-    store.stall[i] = 0;
-  }
-
-  private updateRestingState(i: number, rest: number): void {
-    const store = this.store;
-    const action = this.status[i];
-    if (action === STATUS_YIELD) {
-      store.stateCode[i] = YIELDING_CODE;
-      return;
-    }
-    if (action === STATUS_SETTLE) {
-      store.settle(i);
-    }
-    store.stateCode[i] = rest;
-  }
-
-  private touchesArrived(i: number): boolean {
-    if (this.chainGap <= 0) {
-      return false;
-    }
-    const store = this.store;
-    const ri = store.rad[i]!;
-    const reach = ri + store.maxRadius + this.chainGap;
-    const n = this.hash.gather(store.px[i]!, store.py[i]!, reach);
-    const cand = this.hash.candidates();
-    for (let c = 0; c < n; c++) {
-      const j = cand[c]!;
-      if (j === i || !this.isResting(j) || !this.sharesGoal(i, j)) {
-        continue;
-      }
-      const limit = ri + store.rad[j]! + this.chainGap;
-      const dx = store.px[j]! - store.px[i]!;
-      const dy = store.py[j]! - store.py[i]!;
-      if (dx * dx + dy * dy <= limit * limit) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   private components(): readonly CrowdLifecycle[] {
     return [this.targets, ...this.modifiers, this.solver, this.arrival];
   }
@@ -868,20 +773,6 @@ interface MutableContext extends CrowdContext {
   neighbors: NeighborQuery;
 }
 
-const STATUS_OK = 1;
-const STATUS_UNREACHABLE = 2;
-const STATUS_HOLD = 3;
-const STATUS_YIELD = 4;
-const STATUS_SETTLE = 5;
-const ARRIVAL_STATUS: Readonly<Record<ArrivalAction, number>> = {
-  hold: STATUS_HOLD,
-  yield: STATUS_YIELD,
-  settle: STATUS_SETTLE,
-};
-const IDLE_CODE = stateCode(AgentState.IDLE);
-const ARRIVED_CODE = stateCode(AgentState.ARRIVED);
-const YIELDING_CODE = stateCode(AgentState.YIELDING);
-
 const FLOAT64_BITS = new DataView(new ArrayBuffer(8));
 
 interface SectorCosts {
@@ -899,8 +790,6 @@ function restoreSectorCosts(grid: Grid, sectorCosts: readonly SectorCosts[]): vo
     }
   }
 }
-
-const STUCK_PROGRESS = 0.25;
 
 function assertTiming({ timestep, math }: CrowdOptions): void {
   positive('timestep', timestep);
