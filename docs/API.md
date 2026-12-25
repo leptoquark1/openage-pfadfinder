@@ -110,7 +110,7 @@ function portalAStar(
 ): PortalStarResult;
 ```
 
-A* on the portal graph with a Euclidean heuristic (costs are `round(euclidean × 10)`). Search state is kept in lightweight wrappers. While a search runs, each reached `PortalNode` refers to its wrapper in `search`; the reference is cleared at the end. If no target is reachable, the closest node's backtrace is returned with `partial: true`.
+A* on the portal graph with a Euclidean heuristic (`round(euclidean × 10)`). The costs between portals come from the sectors' exit tables, see [Portal costs](#portal-costs). Search state is kept in lightweight wrappers. While a search runs, each reached `PortalNode` refers to its wrapper in `search`; the reference is cleared at the end. If no target is reachable, the closest node's backtrace is returned with `partial: true`.
 
 ### `PortalNode`
 
@@ -123,7 +123,7 @@ A* search data for one portal, pre-built by `grid.initPortalNodes()`.
 | `currentCost`, `heuristicCost`, `futureCost`, `wasBest` | A* bookkeeping. |
 | `prevPortal` | Previous node in the search tree. |
 | `search` | This node's state while `portalAStar()` runs; `undefined` between searches. |
-| `exits: Map<SectorId, Map<PortalId, number>>` | Distance cost to each reachable exit portal, per side of this portal (two portals between the same sectors are exits of each other on both sides at different distances). Read-only and built fresh on every read from the sectors' exit tables (see `Sector.connectExits()`); for inspection, A* reads the tables directly. |
+| `exits: Map<SectorId, Map<PortalId, number>>` | Cost to each reachable exit portal, per side of this portal (two portals between the same sectors are exits of each other on both sides at different distances). Read-only and built fresh on every read from the sectors' exit tables (see `Sector.connectExits()`); for inspection, A* reads the tables directly. |
 | `initExits(nodeMap)` | Limit the exits to portals with a node in `nodeMap`; before the first call a node has no exits. Called by the grid. |
 | `getExits(sectorId)` | Exit costs for one side, restricted to portals in the node map given to `initExits()`. |
 | `generateBacktrace()` | Portal chain from this node back to the start. |
@@ -137,8 +137,12 @@ A* search data for one portal, pre-built by `grid.initPortalNodes()`.
 A rectangular collection of square sectors plus the portal graph between them. Coordinates on a grid are **global** (whole-map) cell indices; sector fields use **local** coordinates.
 
 ```typescript
-new Grid(id, size: Size2s, sectorSize: number);   // empty grid, add sectors later
-new Grid(id, size: Size2s, sectors: Sector[]);    // grid pre-filled with sectors
+new Grid(id, size: Size2s, sectorSize: number, options?: GridOptions);   // empty grid, add sectors later
+new Grid(id, size: Size2s, sectors: Sector[], options?: GridOptions);    // grid pre-filled with sectors
+
+interface GridOptions {
+  portalCosts?: PortalCosts;   // 'distance' (default) | 'terrain', see "Portal costs"
+}
 ```
 
 | Member | Description |
@@ -155,8 +159,34 @@ new Grid(id, size: Size2s, sectors: Sector[]);    // grid pre-filled with sector
 | `rebuildPortalNodes(changedSectors?)` | Sync the `PortalNode`s after `rebuildPortals()`: drop nodes of vanished portals, add nodes for new ones, recompute exit data; surviving nodes keep their identity. Given the sectors `rebuildPortals()` returned, only the nodes of their portals are touched (a node's exits lie in its portal's two sectors); without them, or while the grid never built its portal graph (`initPortalNodes()`), all nodes are refreshed. |
 | `updateCosts(changes: { ne, se, cost }[]): Set<SectorId>` | High-level dynamic map edit at global coordinates: applies the changes to sector cost fields (bumping their versions so cached fields are invalidated), rebuilds portals of touched sectors and refreshes the portal nodes of the changed sectors. Returns sectors whose portals changed; out-of-bounds cells are ignored. Throws a `RangeError` before any change when a coordinate is not an integer or a cost is not an integer from 0 to 255. Each call rebuilds the touched sectors' portals, so pass changes that happen together in one call. |
 | `renumberPortals(): Map<PortalId, PortalId>` | Give every portal the id a fresh build from the same costs would (`initPortals()` order: sector by sector, row by row, the edge below before the edge to the right, by position). Portal nodes keep their identity under the new ids, in `initPortalNodes()` order, in the same map; nodes of portals no longer in a sector are dropped. Later portals continue after the last id. Returns the changed ids, old → new. Optional: routes do not depend on ids. Portals of sectors shared with another grid change for that grid too. |
+| `getPortalCosts(): PortalCosts` | The option the grid was built with. |
+| `refreshPortalCosts(sectorIds: Iterable<SectorId>)` | Recompute the portal costs of these sectors from their cost fields, without a portal rebuild. For cost fields written directly, e.g. with `CostField.setCosts()`; the write must not change which cells are passable. Does nothing for `'distance'` costs. `updateCosts()` and `rebuildPortals()` already include it. |
 | `getPortalMap()` | The `Map<PortalId, PortalNode>` used by A*. |
 | `getTotalCells()` | Whole-map dimensions in cells (`sectors × sectorSize`). |
+
+#### Portal costs
+
+`portalCosts` decides what a walk from one portal to another inside a sector costs in the portal search, and thereby which sectors a route passes:
+
+| Value | Cost between two portals of a sector | Properties |
+| ----- | ------------------------------------ | ---------- |
+| `'distance'` (default) | `round(euclidean × 10)` between the entry centers | Ignores terrain: a swamp costs as much as a road |
+| `'terrain'` | Cells on the cheapest 4-connected way between the entry centers, both included, × 10 | Routes avoid expensive sectors; building and updating a sector takes longer |
+
+Mean route cost relative to an optimal search, on random 96×96 maps (`test/integration/route-quality.test.ts`; 1.00 is optimal):
+
+| Map | Sector size | `'distance'` | `'terrain'` |
+| --- | ----------: | -----------: | ----------: |
+| Open | 16 | 1.13 | 1.13 |
+| 15 % walls | 8 | 1.10 | 1.10 |
+| 15 % walls | 16 | 1.07 | 1.08 |
+| Terrain | 8 | 3.11 | 1.96 |
+| Terrain | 16 | 1.98 | 1.78 |
+| Terrain and 10 % walls | 16 | 2.39 | 1.62 |
+
+`'terrain'` costs time. With sectors of 16×16 cells and 15 % walls, `updateCosts()` takes about 7 times as long (0.29 instead of 0.04 ms for 10 single changes on a 32×32 map). Planning searches more portals, because the distance heuristic underestimates the way over terrain: a repeated request takes 107 instead of 16 µs on a 256×256 map and 17 instead of 15 µs on a 64×64 map. `pnpm benchmark main --terrain` measures it.
+
+Both modes find a route to the same cells. The way from the start to the first portal and from the last portal to the target counts as distance in both. Grids that share sectors also share their portal costs; the grid that updated a sector last decides.
 
 ### `Sector`
 
@@ -172,7 +202,7 @@ findPortals(                                     // portals on the shared edge w
   reuse?: readonly Portal[],                     // existing portals to return again when they span a found range
 ): Portal[]
 getAreas(): Uint16Array | Int32Array;            // area id per local cell: 4-connected passable cells share one (from 1), walls have 0
-connectExits();                                  // make portals exits of each other when their entry cells share an area, with their distance costs in one table per sector
+connectExits(portalCosts?: PortalCosts);         // make portals exits of each other when their entry cells share an area, with their costs in one table per sector
 ```
 
 `getAreas()` answers whether two cells of a sector reach each other inside it: they do exactly when they have the same area. The labels are computed on first use and again after the cost field changed (by its version), so asking is an array read; `connectExits()` and the pathfinder use them. Do not write to the returned array.
@@ -474,7 +504,7 @@ For applications that keep their map as one global cost array (`costs[ne + se * 
 // Build a Grid (with sectors, portals and portal nodes initialized) from a global cost map.
 // size is in cells and must be a multiple of sectorSize (a positive integer) on both axes; throws otherwise.
 // Sector sizes above 16 can exceed the integrated cost limit on long detours over expensive terrain.
-buildGrid(costs: Uint8Array, size: Size2s, sectorSize: number, gridId?: GridId): Grid;
+buildGrid(costs: Uint8Array, size: Size2s, sectorSize: number, gridId?: GridId, options?: GridOptions): Grid;
 
 // 4-connected flood fill over passable cells; mask with 1 per reachable cell,
 // all zeros if `start` is impassable or out of bounds.

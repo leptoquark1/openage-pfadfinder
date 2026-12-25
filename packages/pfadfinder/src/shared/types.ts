@@ -24,6 +24,8 @@ export enum PortalDirection {
   EAST_WEST = 1,
 }
 
+export type PortalCosts = 'distance' | 'terrain';
+
 export interface TileDelta {
   readonly ne: number;
   readonly se: number;

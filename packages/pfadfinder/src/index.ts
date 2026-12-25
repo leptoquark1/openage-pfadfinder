@@ -8,6 +8,7 @@ export type { IntegrationFlowPair, IntegratorOptions } from './lib/core/integrat
 export { Integrator } from './lib/core/integrator.js';
 
 // --- Library: spatial graph (src/lib/graph) ---
+export type { GridOptions } from './lib/graph/grid.js';
 export { Grid } from './lib/graph/grid.js';
 export { Portal } from './lib/graph/portal.js';
 export { Sector } from './lib/graph/sector.js';

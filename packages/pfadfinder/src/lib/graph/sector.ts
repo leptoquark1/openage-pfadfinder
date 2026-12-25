@@ -1,8 +1,16 @@
-import { COST_IMPASSABLE } from '../../shared/constants.js';
-import { xyToIndex } from '../../shared/coordinates.js';
-import { PortalDirection, type PortalId, type SectorId, type Vector2s } from '../../shared/types.js';
+import { COST_IMPASSABLE, COST_MAX, COST_MIN } from '../../shared/constants.js';
+import { tileToIndex, xyToIndex } from '../../shared/coordinates.js';
+import {
+  type PortalCosts,
+  PortalDirection,
+  type PortalId,
+  type SectorId,
+  type TileDelta,
+  type Vector2s,
+} from '../../shared/types.js';
 import type { CostField } from '../core/cost-field.js';
-import { makeExitTable, Portal, portalDistanceCost } from './portal.js';
+import { IntegrationField } from '../core/integration-field.js';
+import { COST_PER_CELL, makeExitTable, Portal, portalDistanceCost } from './portal.js';
 
 /**
  * Sector — a square subdivision of a Grid.
@@ -135,12 +143,14 @@ export class Sector {
   /**
    * Connect mutually reachable portals within this sector: two portals are
    * exits of each other when their entry cells share an area (`getAreas()`),
-   * i.e. are not split by walls. Their distance costs (`portalDistanceCost`
-   * between the entry centers) go into one table for the whole sector, which
-   * every portal of the sector reads its exits from (`Portal.getConnected()`).
+   * i.e. are not split by walls. Their costs go into one table for the whole
+   * sector, which every portal of the sector reads its exits from
+   * (`Portal.getConnected()`): the distance between the entry centers
+   * (`portalDistanceCost`), or for `'terrain'` the cost of the cells on the
+   * cheapest way between them, both centers included.
    * Must be called after all sectors and portals are initialized.
    */
-  connectExits(): void {
+  connectExits(portalCosts: PortalCosts = 'distance'): void {
     const size = this.costField.getSize();
     const areas = this.getAreas();
     const portals = this.portals.slice();
@@ -163,15 +173,16 @@ export class Sector {
     });
     const centers = portals.map(portal => portal.getEntryCenter(this.id));
 
-    // Entry centers lie inside the sector, so no cost exceeds its diagonal.
-    const table = makeExitTable(portals, portalDistanceCost({ ne: 0, se: 0 }, { ne: size, se: size }));
+    const { maxCost, costsFrom } = portalCosts === 'terrain' ? this.terrainCosts() : this.distanceCosts();
+    const table = makeExitTable(portals, maxCost);
     const { costs } = table;
     for (let i = 0; i < count; i++) {
       const id = portals[i]!.getId();
+      const costTo = costsFrom(centers[i]!);
       for (let j = i + 1; j < count; j++) {
         if (portals[j]!.getId() !== id && sharesArea(portalAreas[i]!, portalAreas[j]!)) {
-          // the distance is symmetric, and stored plus one (0 means no exit)
-          const cost = portalDistanceCost(centers[i]!, centers[j]!) + 1;
+          // the cost is symmetric, and stored plus one (0 means no exit)
+          const cost = costTo(centers[j]!) + 1;
           costs[i * count + j] = cost;
           costs[j * count + i] = cost;
         }
@@ -179,6 +190,35 @@ export class Sector {
       portals[i]!.setExitRow(this.id, table, i);
     }
   }
+
+  private distanceCosts(): CenterCosts {
+    const size = this.costField.getSize();
+    return {
+      // Entry centers lie inside the sector, so no cost exceeds its diagonal.
+      maxCost: portalDistanceCost({ ne: 0, se: 0 }, { ne: size, se: size }),
+      costsFrom: from => to => portalDistanceCost(from, to),
+    };
+  }
+
+  private terrainCosts(): CenterCosts {
+    const costField = this.costField;
+    const size = costField.getSize();
+    const integration = new IntegrationField(size);
+    return {
+      maxCost: size * size * COST_MAX * COST_PER_CELL,
+      costsFrom: from => {
+        integration.reset();
+        integration.integrateCost(costField, from);
+        const ownCost = Math.max(costField.getCost(from), COST_MIN);
+        return to => (integration.getCost(tileToIndex(to, size)) + ownCost) * COST_PER_CELL;
+      },
+    };
+  }
+}
+
+interface CenterCosts {
+  readonly maxCost: number;
+  readonly costsFrom: (from: TileDelta) => (to: TileDelta) => number;
 }
 
 function openBorderRanges(near: CostField, far: CostField, northSouth: boolean): { from: number; to: number }[] {

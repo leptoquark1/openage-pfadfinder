@@ -819,9 +819,10 @@ placed wall can therefore step onto a neighboring cell and follow the route from
 
 Anyone using or extending the package should know these properties:
 
-- **Portal selection ignores terrain cost.** Portal A\* works with Euclidean distances. An expensive but passable
-  corridor is chosen even when a longer detour over cheap cells would cost less overall. Terrain costs only take effect
-  inside sectors.
+- **Portal selection ignores terrain cost by default.** Portal A\* works with Euclidean distances. An expensive but
+  passable corridor is chosen even when a longer detour over cheap cells would cost less overall. Terrain costs only take
+  effect inside sectors. With `portalCosts: 'terrain'`, the exit tables hold the cost of the cheapest way through the
+  sector instead. The first and last leg of a route still count as distance.
 - **Routes are not guaranteed to be optimal.** The search approximates each portal by its center cell and keeps a single
   state per portal.
 - **`Pathfinder` routes have LOS in the target sector only.** This matches `los_depth = 1` in openage.
@@ -967,7 +968,7 @@ Tests mirror the folders of `src`. Tests that cover behavior across several modu
 | Goal                            | Start at                                         | Watch out for                                                |
 | ------------------------------- | ------------------------------------------------ | ------------------------------------------------------------ |
 | New meaning for cell costs      | `shared/constants.ts`, `IntegrationField`        | LOS treats everything above `COST_MIN` as an obstacle        |
-| Portal selection by terrain cost | `Sector.connectExits()`, `portalAStar()`        | Recompute exits after cost changes, keep the heuristic admissible |
+| Portal selection by terrain cost | `Sector.connectExits()`, `portalAStar()`        | Refresh exit costs after cost changes, keep the heuristic admissible |
 | LOS across several sectors      | `Pathfinder.getPathMultiSector()`, `getPortal()` | Fields with LOS depend on the target and must not be shared  |
 | New cache level                 | `Integrator`, `FieldCache`                       | The key must cover every input of the field                  |
 | New flag                        | `shared/constants.ts`                            | Keep integration and flow bits from colliding                |

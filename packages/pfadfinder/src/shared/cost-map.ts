@@ -1,5 +1,5 @@
 import { CostField } from '../lib/core/cost-field.js';
-import { Grid } from '../lib/graph/grid.js';
+import { Grid, type GridOptions } from '../lib/graph/grid.js';
 import { Sector } from '../lib/graph/sector.js';
 import { COST_IMPASSABLE } from './constants.js';
 import type { GridId, Size2s, TileDelta } from './types.js';
@@ -13,7 +13,13 @@ import type { GridId, Size2s, TileDelta } from './types.js';
  * Build a `Grid` with initialized portals from a global cost map.
  * `size` is in cells and must be a multiple of `sectorSize` on both axes.
  */
-export function buildGrid(costs: Uint8Array, size: Size2s, sectorSize: number, gridId: GridId = 0): Grid {
+export function buildGrid(
+  costs: Uint8Array,
+  size: Size2s,
+  sectorSize: number,
+  gridId: GridId = 0,
+  options: GridOptions = {},
+): Grid {
   if (!Number.isInteger(sectorSize) || sectorSize <= 0) {
     throw new RangeError(`sector size must be a positive integer, got ${sectorSize}`);
   }
@@ -26,7 +32,7 @@ export function buildGrid(costs: Uint8Array, size: Size2s, sectorSize: number, g
 
   const sectorsX = size.width / sectorSize;
   const sectorsY = size.height / sectorSize;
-  const grid = new Grid(gridId, { width: sectorsX, height: sectorsY }, sectorSize);
+  const grid = new Grid(gridId, { width: sectorsX, height: sectorsY }, sectorSize, options);
 
   let sectorId = 0;
   for (let sy = 0; sy < sectorsY; sy++) {

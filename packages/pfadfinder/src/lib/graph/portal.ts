@@ -9,7 +9,7 @@ import { type CacheKey, PortalDirection, type PortalId, type SectorId, type Tile
 export type ExitCosts = Uint8Array | Uint16Array | Uint32Array;
 
 /**
- * The exits of a sector's portals with their distance costs, as
+ * The exits of a sector's portals with their costs, as
  * `Sector.connectExits()` leaves them: row `i` belongs to `portals[i]`, and
  * `costs[i * portals.length + j]` is the cost from it to exit `portals[j]`
  * plus one, or 0 where `portals[j]` is no exit of it. One table serves all
@@ -24,9 +24,11 @@ export interface ExitTable {
   readonly costs: ExitCosts;
 }
 
+export const COST_PER_CELL = 10;
+
 /** Distance cost of the walk between two portal centers in one sector frame: `round(euclidean × 10)`. */
 export function portalDistanceCost(a: TileDelta, b: TileDelta): number {
-  return Math.round(tileEuclidean(a, b) * 10);
+  return Math.round(tileEuclidean(a, b) * COST_PER_CELL);
 }
 
 /**

@@ -51,6 +51,7 @@ pnpm benchmark main             # compare with a git ref (branch, tag, commit ha
 pnpm benchmark latest --silent  # only the exit code
 pnpm benchmark --docs           # updates the results above (+larger run)
 pnpm benchmark latest --md      # the results block on stdout (also with --full)
+pnpm benchmark main --terrain   # grids with terrain portal costs; builds before 2.3.0 ignore the option
 ```
 
 | Exit code | Meaning |

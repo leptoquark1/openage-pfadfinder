@@ -28,6 +28,7 @@ const ROUNDS = IS_EXTENDED ? 60 : 40;
 const NOISE = 0.05;
 const PRECISION = 2;
 const SECTOR_SIZE = 16;
+const GRID_OPTIONS: Core.GridOptions = { portalCosts: args.includes('--terrain') ? 'terrain' : 'distance' };
 const SIZES = IS_EXTENDED ? [512, 240, 64] : [64, 32];
 const CHANGES = IS_EXTENDED ? [500, 100, 50, 10] : [35, 10];
 const PLAN_SIZES = IS_EXTENDED ? [1024, 512, 240] : [256, 64];
@@ -356,7 +357,7 @@ type UpdateRun = { name: string; grid: Grid };
 const updateRunsOn = (costs: Uint8Array, size: number): UpdateRun[] =>
   builds.map(({ name, lib }) => ({
     name,
-    grid: lib.buildGrid(costs.slice(), { width: size, height: size }, SECTOR_SIZE, 0),
+    grid: lib.buildGrid(costs.slice(), { width: size, height: size }, SECTOR_SIZE, 0, GRID_OPTIONS),
   }));
 
 /**
@@ -489,7 +490,7 @@ const measurePlanning = (
   shared: PathRequest[],
 ): Record<Workload, Record<string, number>> => {
   const states = builds.map(build => {
-    const grid = build.lib.buildGrid(costs.slice(), { width: size, height: size }, SECTOR_SIZE, 0);
+    const grid = build.lib.buildGrid(costs.slice(), { width: size, height: size }, SECTOR_SIZE, 0, GRID_OPTIONS);
     return { build, grid, filled: pathfinderFor(build, grid) };
   });
 

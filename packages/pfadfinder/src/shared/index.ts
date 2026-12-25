@@ -33,6 +33,7 @@ export type {
   GridId,
   Path,
   PathRequest,
+  PortalCosts,
   PortalId,
   SectorId,
   Size2s,

@@ -47,7 +47,7 @@ export class PortalNode {
   }
 
   /**
-   * Distance cost to each exit, per side of this portal: two portals between
+   * Cost to each exit, per side of this portal: two portals between
    * the same two sectors are exits of each other on both sides, at different
    * distances. Lists the exits that have a node in the map given to
    * `initExits()`, none before.

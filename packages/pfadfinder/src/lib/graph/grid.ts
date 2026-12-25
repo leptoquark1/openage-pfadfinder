@@ -1,5 +1,6 @@
 import {
   type GridId,
+  type PortalCosts,
   PortalDirection,
   type PortalId,
   type SectorId,
@@ -17,6 +18,10 @@ interface SectorEdge {
   readonly direction: PortalDirection;
 }
 
+export interface GridOptions {
+  readonly portalCosts?: PortalCosts;
+}
+
 /**
  * Grid — top-level structure containing sectors and managing portals.
  * Each grid can have a different sector size.
@@ -25,6 +30,7 @@ export class Grid {
   private readonly id: GridId;
   private readonly size: Size2s;
   private readonly sectorSize: number;
+  private readonly portalCosts: PortalCosts;
   private readonly sectors: Sector[] = [];
   private readonly portalNodes: Map<PortalId, PortalNode> = new Map();
   /**
@@ -37,11 +43,12 @@ export class Grid {
   /** The single source of new portal ids for initPortals and rebuildPortals. */
   private readonly allocatePortalId = (): PortalId => this.nextPortalId++;
 
-  constructor(id: GridId, size: Size2s, sectorSize: number);
-  constructor(id: GridId, size: Size2s, sectors: Sector[]);
-  constructor(id: GridId, size: Size2s, param: number | Sector[]) {
+  constructor(id: GridId, size: Size2s, sectorSize: number, options?: GridOptions);
+  constructor(id: GridId, size: Size2s, sectors: Sector[], options?: GridOptions);
+  constructor(id: GridId, size: Size2s, param: number | Sector[], { portalCosts = 'distance' }: GridOptions = {}) {
     this.id = id;
     this.size = size;
+    this.portalCosts = portalCosts;
 
     if (typeof param === 'number') {
       this.sectorSize = param;
@@ -70,6 +77,10 @@ export class Grid {
 
   getSectorSize(): number {
     return this.sectorSize;
+  }
+
+  getPortalCosts(): PortalCosts {
+    return this.portalCosts;
   }
 
   getSector(x: number, y: number): Sector | undefined;
@@ -134,10 +145,19 @@ export class Grid {
     }
 
     for (const id of changed) {
-      this.getSector(id)?.connectExits();
+      this.getSector(id)?.connectExits(this.portalCosts);
     }
 
     return changed;
+  }
+
+  refreshPortalCosts(sectorIds: Iterable<SectorId>): void {
+    if (this.portalCosts !== 'terrain') {
+      return;
+    }
+    for (const id of sectorIds) {
+      this.getSector(id)?.connectExits(this.portalCosts);
+    }
   }
 
   private edgeFrom(x: number, y: number, direction: PortalDirection): SectorEdge | undefined {
@@ -271,7 +291,7 @@ export class Grid {
 
         this.addEdgePortals(this.edgeFrom(x, y, PortalDirection.NORTH_SOUTH));
         this.addEdgePortals(this.edgeFrom(x, y, PortalDirection.EAST_WEST));
-        sector.connectExits();
+        sector.connectExits(this.portalCosts);
       }
     }
   }
@@ -288,7 +308,7 @@ export class Grid {
   }
 
   /**
-   * Build the portal graph nodes with exit connections and distance costs.
+   * Build the portal graph nodes with exit connections and their costs.
    */
   initPortalNodes(): void {
     this.ensurePortalNodes(this.sectors);
