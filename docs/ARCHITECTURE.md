@@ -3,8 +3,6 @@
 This document describes the internals of `@leptoquark1/openage-pfadfinder`: its domains, dependencies, data flows,
 design patterns and the contracts between components. For signatures, see the [API Reference](API.md).
 
-As of commit `1c9febe`.
-
 ## Contents
 
 1. [Overview](#1-overview)

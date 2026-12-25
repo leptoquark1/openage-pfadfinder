@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as library from '../src/index.ts';
 
@@ -58,5 +59,11 @@ describe('library', () => {
       'toggleFlag',
       'xyToIndex',
     ]);
+  });
+
+  it('documents every export in the API reference', () => {
+    const reference = readFileSync(new URL('../../../docs/API.md', import.meta.url), 'utf8');
+    const undocumented = Object.keys(library).filter(name => !new RegExp(`\\b${name}\\b`).test(reference));
+    expect(undocumented).toEqual([]);
   });
 });
