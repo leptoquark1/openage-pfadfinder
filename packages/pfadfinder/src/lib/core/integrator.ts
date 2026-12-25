@@ -1,7 +1,7 @@
 import { xyToIndex } from '../../shared/coordinates.js';
 import type { CacheKey, SectorId, TileDelta } from '../../shared/types.js';
 import type { Portal } from '../graph/portal.js';
-import { type CacheEntry, FieldCache } from '../pathfinding/field-cache.js';
+import { type CacheEntry, FieldCache } from './field-cache.js';
 import type { CostField } from './cost-field.js';
 import { FlowField } from './flow-field.js';
 import { IntegrationField } from './integration-field.js';

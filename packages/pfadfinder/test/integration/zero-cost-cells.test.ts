@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COST_IMPASSABLE, COST_INIT, COST_MIN } from '../../src/shared/constants.js';
-import { buildGrid } from '../../src/shared/cost-map.js';
+import { buildGrid } from '../../src/lib/adapter/cost-map.js';
 import type { TileDelta } from '../../src/shared/types.js';
 import { floodFill, followRoute, makeRandom, pathfinderWith } from '../helpers.js';
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { Pathfinder } from '../../src/lib/pathfinding/pathfinder.js';
-import { COST_IMPASSABLE, COST_MIN } from '../../src/shared/constants.js';
-import { buildGrid, nearestReachable, reachableFrom } from '../../src/shared/cost-map.js';
-import { PathResult } from '../../src/shared/types.js';
+import { Pathfinder } from '../../../src/lib/pathfinding/pathfinder.js';
+import { COST_IMPASSABLE, COST_MIN } from '../../../src/shared/constants.js';
+import { buildGrid, nearestReachable, reachableFrom } from '../../../src/lib/adapter/cost-map.js';
+import { PathResult } from '../../../src/shared/types.js';
 
 const SIZE = { width: 8, height: 8 };
 

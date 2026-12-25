@@ -1,8 +1,8 @@
-import { CostField } from '../lib/core/cost-field.js';
-import { Grid, type GridOptions } from '../lib/graph/grid.js';
-import { Sector } from '../lib/graph/sector.js';
-import { COST_IMPASSABLE } from './constants.js';
-import type { GridId, Size2s, TileDelta } from './types.js';
+import { CostField } from '../core/cost-field.js';
+import { Grid, type GridOptions } from '../graph/grid.js';
+import { Sector } from '../graph/sector.js';
+import { COST_IMPASSABLE } from '../../shared/constants.js';
+import type { GridId, Size2s, TileDelta } from '../../shared/types.js';
 
 /**
  * Helpers for apps that keep their map as one global cost array

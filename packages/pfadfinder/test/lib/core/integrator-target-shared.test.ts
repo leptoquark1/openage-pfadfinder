@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Integrator } from '../../../src/lib/core/integrator.js';
-import { FieldCache } from '../../../src/lib/pathfinding/field-cache.js';
+import { FieldCache } from '../../../src/lib/core/field-cache.js';
 import { Pathfinder } from '../../../src/lib/pathfinding/pathfinder.js';
 import { COST_IMPASSABLE, COST_MIN, INTEGRATE_LOS_MASK } from '../../../src/shared/constants.js';
-import { buildGrid } from '../../../src/shared/cost-map.js';
+import { buildGrid } from '../../../src/lib/adapter/cost-map.js';
 
 const SECTOR = 8;
 const WIDTH = SECTOR * 2;

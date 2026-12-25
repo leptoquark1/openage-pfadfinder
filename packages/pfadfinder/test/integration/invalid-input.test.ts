@@ -3,7 +3,7 @@ import { CostField } from '../../src/lib/core/cost-field.js';
 import { Grid } from '../../src/lib/graph/grid.js';
 import { Sector } from '../../src/lib/graph/sector.js';
 import { COST_IMPASSABLE, COST_MIN } from '../../src/shared/constants.js';
-import { buildGrid } from '../../src/shared/cost-map.js';
+import { buildGrid } from '../../src/lib/adapter/cost-map.js';
 import { PathResult } from '../../src/shared/types.js';
 import { makeRandom, pathfinderWith } from '../helpers.js';
 

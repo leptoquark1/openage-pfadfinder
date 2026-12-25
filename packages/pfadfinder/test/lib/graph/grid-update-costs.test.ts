@@ -4,7 +4,7 @@ import type { FlowRoute } from '../../../src/lib/pathfinding/flow-route.js';
 import { Pathfinder } from '../../../src/lib/pathfinding/pathfinder.js';
 import { PortalNode } from '../../../src/lib/pathfinding/portal-graph.js';
 import { COST_IMPASSABLE, COST_MIN } from '../../../src/shared/constants.js';
-import { buildGrid } from '../../../src/shared/cost-map.js';
+import { buildGrid } from '../../../src/lib/adapter/cost-map.js';
 import { type PathRequest, PathResult, type Waypoint } from '../../../src/shared/types.js';
 import {
   columnOf,

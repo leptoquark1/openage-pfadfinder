@@ -120,11 +120,12 @@ Measured numbers for both packages are in [BENCHMARK.md](BENCHMARK.md).
 ```text
 packages/pfadfinder/                  Published library (@leptoquark1/openage-pfadfinder)
   src/index.ts                        Public package entry point (subpath ".")
-  src/lib/core/                       Cost/integration/flow fields, integrator
+  src/lib/adapter/                    Cost-map helpers
+  src/lib/core/                       Cost/integration/flow fields, integrator, field cache
   src/lib/graph/                      Grid, Sector, Portal
   src/lib/internal/                   BinaryHeap, Bresenham line
-  src/lib/pathfinding/                Pathfinder, portal graph A*, field cache, routing
-  src/shared/                         Constants, bit ops, coordinates, cost-map helpers, types
+  src/lib/pathfinding/                Pathfinder, portal graph A*, routing
+  src/shared/                         Constants, bit ops, coordinates, types
   test/                               Vitest test suite
   scripts/bench.ts                    Pathfinder benchmark
 packages/crowd/                       Published crowd plugin (@leptoquark1/openage-pfadfinder-crowd)

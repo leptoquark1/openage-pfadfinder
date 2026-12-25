@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COST_IMPASSABLE } from '../../src/shared/constants.js';
-import { buildGrid } from '../../src/shared/cost-map.js';
+import { buildGrid } from '../../src/lib/adapter/cost-map.js';
 import type { PortalCosts } from '../../src/shared/types.js';
 import { followRoute, makeRandom, pathfinderWith } from '../helpers.js';
 import { cheapestCostsWithoutCuttingCorners, costOfWalk, type MapRecipe, makeSeededMap } from '../route-quality.js';

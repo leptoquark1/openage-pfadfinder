@@ -1,6 +1,6 @@
 import type { CacheKey } from '../../shared/types.js';
-import type { FlowField } from '../core/flow-field.js';
-import type { IntegrationField } from '../core/integration-field.js';
+import type { FlowField } from './flow-field.js';
+import type { IntegrationField } from './integration-field.js';
 
 export interface CacheEntry {
   readonly integrationField: IntegrationField;

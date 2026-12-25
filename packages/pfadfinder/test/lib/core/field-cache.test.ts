@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FlowField } from '../../../src/lib/core/flow-field.js';
 import { IntegrationField } from '../../../src/lib/core/integration-field.js';
-import { FieldCache, makeCacheKey } from '../../../src/lib/pathfinding/field-cache.js';
+import { FieldCache, makeCacheKey } from '../../../src/lib/core/field-cache.js';
 
 function entry(costFieldVersion: number) {
   return {

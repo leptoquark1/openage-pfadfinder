@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BinaryHeap, type HeapEntry, IntrusiveHeap } from '../../../src/lib/internal/binary-heap.js';
 import { portalAStar } from '../../../src/lib/pathfinding/portal-graph.js';
 import { COST_IMPASSABLE, COST_MIN } from '../../../src/shared/constants.js';
-import { buildGrid } from '../../../src/shared/cost-map.js';
+import { buildGrid } from '../../../src/lib/adapter/cost-map.js';
 import { makeRandom } from '../../helpers.js';
 
 const SECTOR = 8;

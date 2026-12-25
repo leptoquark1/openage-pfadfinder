@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PortalNode, portalAStar } from '../../../src/lib/pathfinding/portal-graph.js';
 import { COST_IMPASSABLE, COST_MIN } from '../../../src/shared/constants.js';
-import { buildGrid } from '../../../src/shared/cost-map.js';
+import { buildGrid } from '../../../src/lib/adapter/cost-map.js';
 import type { PortalId } from '../../../src/shared/types.js';
 
 const SECTOR = 8;

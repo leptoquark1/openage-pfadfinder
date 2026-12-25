@@ -1,7 +1,12 @@
 // Public API — openage-pfadfinder
 
+// --- Library: cost map adapter (src/lib/adapter) ---
+export { buildGrid, nearestReachable, reachableFrom } from './lib/adapter/cost-map.js';
+
 // --- Library: field pipeline (src/lib/core) ---
 export { CostField } from './lib/core/cost-field.js';
+export type { CacheEntry } from './lib/core/field-cache.js';
+export { FieldCache, makeCacheKey } from './lib/core/field-cache.js';
 export { FlowField } from './lib/core/flow-field.js';
 export { IntegrationField } from './lib/core/integration-field.js';
 export type { IntegrationFlowPair, IntegratorOptions } from './lib/core/integrator.js';
@@ -24,8 +29,6 @@ export {
 } from './lib/internal/bresenham.js';
 
 // --- Library: pathfinding (src/lib/pathfinding) ---
-export type { CacheEntry } from './lib/pathfinding/field-cache.js';
-export { FieldCache, makeCacheKey } from './lib/pathfinding/field-cache.js';
 export type { FlowStep } from './lib/pathfinding/flow-route.js';
 export { FlowRoute, isLineWalkable } from './lib/pathfinding/flow-route.js';
 export {
@@ -39,5 +42,5 @@ export { Pathfinder } from './lib/pathfinding/pathfinder.js';
 export type { PortalLegCosts, PortalStarResult } from './lib/pathfinding/portal-graph.js';
 export { PortalNode, portalAStar } from './lib/pathfinding/portal-graph.js';
 
-// --- Shared: flags, constants, coordinates, cost maps, types (src/shared) ---
+// --- Shared: flags, constants, coordinates, types (src/shared) ---
 export * from './shared/index.js';

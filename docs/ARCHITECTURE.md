@@ -120,23 +120,22 @@ Two properties are easy to miss:
 
 - `src/shared/index.ts` is an internal barrel that the main entry re-exports. It is not a package subpath, so
   `PathResult`, `FlowDir` and `COST_*` always come from `.`.
-- The barrel is not a leaf module at runtime. Because `buildGrid` lives there, it also loads `Grid`, `Sector`, `Portal`,
-  `CostField`, `PortalNode` and the heap. Bundlers drop unused parts thanks to `sideEffects: false`, Node always loads
-  them.
+- `src/shared` is a leaf: it imports nothing from `src/lib`. The main entry loads every module; bundlers drop unused parts
+  thanks to `sideEffects: false`, Node always loads them.
 
 `IntrusiveHeap` and `PortalSearchNode` are deliberately not exported. `BinaryHeap` and `bresenhamLine` live in
 `lib/internal` but stay public for compatibility.
 
 ## 3. Domains and modules
 
-| Domain               | Path                  | Responsibility                                | Building blocks                                                      |
-| -------------------- | --------------------- | --------------------------------------------- | -------------------------------------------------------------------- |
-| **Shared kernel**    | `src/shared`          | Common vocabulary without domain logic        | `types`, `constants`, `bit-ops`, `coordinates`                       |
-| **Cost map adapter** | `src/shared/cost-map` | Bridge from one global cost array to a `Grid` | `buildGrid`, `reachableFrom`, `nearestReachable`                     |
-| **Field pipeline**   | `src/lib/core`        | Computing the fields of a sector              | `CostField`, `IntegrationField`, `FlowField`, `Integrator`           |
-| **Spatial graph**    | `src/lib/graph`       | Map structure and its incremental upkeep      | `Grid`, `Sector`, `Portal`                                           |
-| **Pathfinding**      | `src/lib/pathfinding` | Requests, search, routes, field cache         | `Pathfinder`, `portalAStar`, `PortalNode`, `FlowRoute`, `FieldCache` |
-| **Internals**        | `src/lib/internal`    | Algorithms without domain knowledge           | `IntrusiveHeap`, `BinaryHeap`, `bresenhamLine`                       |
+| Domain               | Path                  | Responsibility                                | Building blocks                                                          |
+| -------------------- | --------------------- | --------------------------------------------- | ------------------------------------------------------------------------ |
+| **Shared kernel**    | `src/shared`          | Common vocabulary without domain logic        | `types`, `constants`, `bit-ops`, `coordinates`                           |
+| **Cost map adapter** | `src/lib/adapter`     | Bridge from one global cost array to a `Grid` | `buildGrid`, `reachableFrom`, `nearestReachable`                         |
+| **Field pipeline**   | `src/lib/core`        | Computing the fields of a sector              | `CostField`, `IntegrationField`, `FlowField`, `Integrator`, `FieldCache` |
+| **Spatial graph**    | `src/lib/graph`       | Map structure and its incremental upkeep      | `Grid`, `Sector`, `Portal`                                               |
+| **Pathfinding**      | `src/lib/pathfinding` | Requests, search, routes                      | `Pathfinder`, `portalAStar`, `PortalNode`, `FlowRoute`                   |
+| **Internals**        | `src/lib/internal`    | Algorithms without domain knowledge           | `IntrusiveHeap`, `BinaryHeap`, `bresenhamLine`                           |
 
 ### Dependencies between domains
 
@@ -151,33 +150,30 @@ flowchart TB
         Core["core"]
         Graph["graph"]
         Internal["internal"]
+        Adapter["adapter"]
     end
 
-    CostMap["shared/cost-map"]
     Shared["shared<br/>types, constants, bit-ops, coordinates"]
 
     Main --> Lib
-    Main --> CostMap
     Main --> Shared
 
     Pathfinding --> Core
-    Core --> Pathfinding
     Graph --> Pathfinding
     Pathfinding --> Internal
     Core --> Internal
-    Pathfinding -.-> Graph
+    Pathfinding --> Graph
     Core -.-> Graph
-    Graph -.-> Core
+    Graph --> Core
 
-    CostMap --> Core
-    CostMap --> Graph
-    CostMap --> Shared
+    Adapter --> Core
+    Adapter --> Graph
     Lib --> Shared
 ```
 
 ### Dependencies between files
 
-The diagram shows all runtime imports within `lib` and from the cost map adapter. Imports of `shared` are left out
+The diagram shows all runtime imports within `lib`. Imports of `shared` are left out
 because almost every file has them.
 
 ```mermaid
@@ -187,7 +183,6 @@ flowchart LR
         flowRoute["flow-route.ts"]
         pathResult["path-result.ts"]
         portalGraph["portal-graph.ts"]
-        fieldCache["field-cache.ts"]
     end
 
     subgraph C["core"]
@@ -195,6 +190,7 @@ flowchart LR
         integrationField["integration-field.ts"]
         flowField["flow-field.ts"]
         costField["cost-field.ts"]
+        fieldCache["field-cache.ts"]
     end
 
     subgraph G["graph"]
@@ -208,20 +204,25 @@ flowchart LR
         bresenham["bresenham.ts"]
     end
 
-    costMap["shared/cost-map.ts"]
+    subgraph A["adapter"]
+        costMap["cost-map.ts"]
+    end
 
     pathfinder --> integrator
     pathfinder --> flowRoute
     pathfinder --> pathResult
     pathfinder --> portalGraph
+    pathfinder --> portal
     flowRoute --> pathResult
     portalGraph --> heap
+    portalGraph --> portal
     integrator --> fieldCache
     integrator --> integrationField
     integrator --> flowField
     integrationField --> bresenham
     grid --> portalGraph
     sector --> portal
+    sector --> integrationField
     costMap --> costField
     costMap --> grid
     costMap --> sector
@@ -231,15 +232,13 @@ The import graph has these properties:
 
 - **No runtime cycles between files.** Module initialization order is therefore not critical.
 - **One cycle through types:** `grid.ts` creates `PortalNode` at runtime, `portal-graph.ts` knows `Grid` only as a type.
-- **Folders are not strict layers.** Three runtime edges run against the obvious layering:
+- **Folders are not strict layers.** One runtime edge runs against the obvious layering:
 
-| Edge                                          | Reason                                                           |
-| --------------------------------------------- | ---------------------------------------------------------------- |
-| `core/integrator` → `pathfinding/field-cache` | The integrator owns its cache, which lives with the route parts. |
-| `graph/grid` → `pathfinding/portal-graph`     | The grid maintains the `PortalNode` objects of the search graph. |
-| `shared/cost-map` → `lib/core`, `lib/graph`   | The adapter builds complete grids but lives in `src/shared`.     |
+| Edge                                      | Reason                                                           |
+| ----------------------------------------- | ---------------------------------------------------------------- |
+| `graph/grid` → `pathfinding/portal-graph` | The grid maintains the `PortalNode` objects of the search graph. |
 
-These edges are where a cycle is most likely to appear when moving code. For example, `portal-graph.ts` must import
+This edge is where a cycle is most likely to appear when moving code. For example, `portal-graph.ts` must import
 `Grid` as a type only, and `field-cache.ts` must not import `integrator.ts` at runtime.
 
 ## 4. Data model
@@ -922,11 +921,12 @@ Tests mirror the folders of `src`. Tests that cover behavior across several modu
 
 | Folder in `packages/pfadfinder/test/` | Tests                                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `lib/core`                            | `cost-field*`, `flow-field`, `integration-field`, `integrator-*`                                                   |
+| `lib/adapter`                         | `cost-map`                                                                                                         |
+| `lib/core`                            | `cost-field*`, `field-cache`, `flow-field`, `integration-field`, `integrator-*`                                    |
 | `lib/graph`                           | `grid-*`, `sector-*`                                                                                               |
 | `lib/internal`                        | `binary-heap`, `bresenham`                                                                                         |
-| `lib/pathfinding`                     | `field-cache`, `flow-route`, `path-result`, `pathfinder`, `portal-graph-*`, `portal-search-state`                  |
-| `shared`                              | `bit-ops`, `coordinates`, `cost-map`                                                                               |
+| `lib/pathfinding`                     | `flow-route`, `path-result`, `pathfinder`, `portal-graph-*`, `portal-search-state`                                 |
+| `shared`                              | `bit-ops`, `coordinates`                                                                                           |
 | `integration`                         | `field-cache-*`, `los-string-pulling`, `multi-sector`, `partial-path`, `portal-entry-frames`, `waypoints-walkable` |
 | `.`                                   | `index`, shared setup in `helpers.ts`                                                                              |
 
@@ -940,7 +940,7 @@ Tests mirror the folders of `src`. Tests that cover behavior across several modu
 | New cache level                 | `Integrator`, `FieldCache`                       | The key must cover every input of the field                  |
 | New flag                        | `shared/constants.ts`                            | Keep integration and flow bits from colliding                |
 | New public API                  | `src/index.ts` or `src/shared/index.ts`          | Update `docs/API.md`, add a changeset                        |
-| Different map format            | `shared/cost-map`                                | Keep the row-major contract of the sectors                   |
+| Different map format            | `lib/adapter/cost-map`                           | Keep the row-major contract of the sectors                   |
 | Crowd movement, avoidance, congestion | `packages/crowd`                           | Public API only; cost writes must keep passability (section 13) |
 
 ## 13. The crowd plugin

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Portal } from '../../../src/lib/graph/portal.js';
 import type { Sector } from '../../../src/lib/graph/sector.js';
 import { COST_IMPASSABLE, COST_MIN } from '../../../src/shared/constants.js';
-import { buildGrid } from '../../../src/shared/cost-map.js';
+import { buildGrid } from '../../../src/lib/adapter/cost-map.js';
 import { PathResult } from '../../../src/shared/types.js';
 import { columnOf, floodFill, makeRandom, openGridWithWalls, pathfinderWith } from '../../helpers.js';
 

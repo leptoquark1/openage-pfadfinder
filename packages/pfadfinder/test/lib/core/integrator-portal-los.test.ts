@@ -9,7 +9,7 @@ import {
   INTEGRATE_LOS_MASK,
   INTEGRATE_WAVEFRONT_BLOCKED_MASK,
 } from '../../../src/shared/constants.js';
-import { buildGrid } from '../../../src/shared/cost-map.js';
+import { buildGrid } from '../../../src/lib/adapter/cost-map.js';
 
 const SECTOR = 8;
 const CELLS = SECTOR * SECTOR;

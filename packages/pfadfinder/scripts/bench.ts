@@ -6,7 +6,6 @@ import { pathToFileURL } from 'node:url';
 
 // Types come from the sources; at runtime the built `dist/` is loaded dynamically.
 import type * as Core from '../src/index.ts';
-import type * as Shared from '../src/shared/index.ts';
 
 const args = process.argv.slice(2);
 const IS_OUTPUT_JSON = args.includes('--json');
@@ -41,7 +40,7 @@ const PLAN_SEED = 20_000;
 /** Accepts a package dir or its dist dir; relative paths resolve against the cwd. */
 const toDist = (dir: string): string => {
   const target = resolve(dir);
-  return existsSync(resolve(target, 'shared/index.js')) ? target : resolve(target, 'dist');
+  return existsSync(resolve(target, 'index.js')) ? target : resolve(target, 'dist');
 };
 /** The package this script belongs to, i.e. the parent of `scripts/`. */
 const PKG_DIR = resolve(import.meta.dirname, '..');
@@ -51,25 +50,21 @@ const short = (dir: string) => {
   return rel.length <= dir.length ? rel : dir;
 };
 
-type Lib = typeof Shared;
-type Grid = ReturnType<Lib['buildGrid']>;
+type Lib = typeof Core;
+type Grid = Core.Grid;
 /** `label` names the build in the output: a short path or `<package>@<version>`. */
-type Build = { name: string; dir: string; label: string; lib: Lib; core: typeof Core };
+type Build = { name: string; dir: string; label: string; lib: Lib };
 
 const load = async (name: string, dir: string, label = short(dir)): Promise<Build> => {
-  const entry = resolve(dir, 'shared/index.js');
-  const coreEntry = resolve(dir, 'index.js');
-  for (const file of [entry, coreEntry]) {
-    if (!existsSync(file)) {
-      fail(`${name} build not found: ${file} is missing (run \`pnpm build\` there)`);
-    }
+  const entry = resolve(dir, 'index.js');
+  if (!existsSync(entry)) {
+    fail(`${name} build not found: ${entry} is missing (run \`pnpm build\` there)`);
   }
   return {
     name,
     dir,
     label,
     lib: (await import(pathToFileURL(entry).href)) as Lib,
-    core: (await import(pathToFileURL(coreEntry).href)) as typeof Core,
   };
 };
 
@@ -448,7 +443,7 @@ const WORKLOAD_LABEL: Record<Workload, string> = {
 };
 
 const pathfinderFor = (build: Build, grid: Grid) => {
-  const pathfinder = new build.core.Pathfinder();
+  const pathfinder = new build.lib.Pathfinder();
   pathfinder.addGrid(grid);
   return pathfinder;
 };
