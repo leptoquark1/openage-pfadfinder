@@ -1,5 +1,25 @@
 # @leptoquark1/openage-pfadfinder-crowd
 
+## 1.2.0
+
+### Minor Changes
+
+- 345ec23: On a grid with `portalCosts: 'terrain'`, `DensityCostModel` also changes which sectors new routes pass, so a crowd spreads over bottlenecks in different sectors. With the default distance costs nothing changes. A snapshot of a grid with terrain costs needs a grid with the same option.
+  
+  Requires `@leptoquark1/openage-pfadfinder` 2.3.0 or later for `Grid.refreshPortalCosts()`.
+- ab4fb03: Snapshots identify components by a stable `kind` instead of the class name, which minifiers change. A snapshot can now be restored in another build of the same application. Custom components can set `kind` themselves; without one, the class name still counts. Snapshots taken in builds that keep class names stay valid.
+
+### Patch Changes
+
+- 3f78d25: The package no longer contains source maps. They referred to TypeScript sources that were never part of the package, and they made up 40 to 45 % of its unpacked size.
+- 1b5090c: `CrowdSimulation.applyTerrain()` throws a `RangeError` for costs that are not integers from 0 to 255 and for coordinates that are not integers, before it changes any cell. Such costs used to be stored wrapped (300 as 44) and could leave the base costs of `DensityCostModel` out of step with the grid.
+- Updated dependencies [0a31ef3]
+- Updated dependencies [3f78d25]
+- Updated dependencies [3f913e5]
+- Updated dependencies [5a72020]
+- Updated dependencies [c398233]
+  - @leptoquark1/openage-pfadfinder@2.3.0
+
 ## 1.1.0
 
 ### Minor Changes
