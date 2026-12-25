@@ -203,7 +203,7 @@ function crossesUncrossedStart(node: PortalSearchNode, entrySector: SectorId): b
 class PortalSearch {
   private readonly nodeMap: Map<PortalId, PortalNode>;
   private readonly targetPosGlobal: TileDelta;
-  private readonly gridWidth: number;
+  private readonly grid: Grid;
   private readonly sectorSize: number;
   private readonly openSet = new IntrusiveHeap<PortalSearchNode>();
   private readonly reached: PortalNode[] = [];
@@ -213,7 +213,7 @@ class PortalSearch {
   constructor(grid: Grid, nodeMap: Map<PortalId, PortalNode>, targetPosGlobal: TileDelta) {
     this.nodeMap = nodeMap;
     this.targetPosGlobal = targetPosGlobal;
-    this.gridWidth = grid.getSize().width;
+    this.grid = grid;
     this.sectorSize = grid.getSectorSize();
   }
 
@@ -349,11 +349,12 @@ class PortalSearch {
   /**
    * Distance cost from a position to the portal's center on one side, computed
    * from numbers: PortalNode.localToGlobal() and heuristicCost() would make
-   * two objects per edge. Same formulas: sectors row-major, round(euclidean × 10).
+   * two objects per edge. Same formula: round(euclidean × 10).
    */
   private distanceToCenter(portal: Portal, sector: SectorId, position: TileDelta): number {
-    const ne = (sector % this.gridWidth) * this.sectorSize + portal.getEntryCenterNe(sector);
-    const se = Math.floor(sector / this.gridWidth) * this.sectorSize + portal.getEntryCenterSe(sector);
+    const { x, y } = this.grid.getSectorPosition(sector);
+    const ne = x * this.sectorSize + portal.getEntryCenterNe(sector);
+    const se = y * this.sectorSize + portal.getEntryCenterSe(sector);
     const dNe = ne - position.ne;
     const dSe = se - position.se;
     return Math.round(Math.sqrt(dNe * dNe + dSe * dSe) * 10);

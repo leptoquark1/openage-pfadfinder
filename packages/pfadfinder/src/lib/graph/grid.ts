@@ -6,6 +6,7 @@ import {
   type Size2s,
   type Vector2s,
 } from '../../shared/types.js';
+import { assertCost, assertInteger } from '../../shared/validation.js';
 import { PortalNode } from '../pathfinding/portal-graph.js';
 import type { Portal } from './portal.js';
 import type { Sector } from './sector.js';
@@ -47,6 +48,9 @@ export class Grid {
     } else {
       this.sectors = param;
       this.sectorSize = param[0]?.getCostField().getSize() ?? 10;
+      param.forEach((sector, index) => {
+        this.assertRowMajor(sector, index);
+      });
       // Sectors may come with portals already; new ids must not reuse theirs.
       for (const sector of param) {
         for (const portal of sector.getPortals()) {
@@ -75,20 +79,32 @@ export class Grid {
       const idx = a + b * this.size.width;
       return this.sectors[idx];
     }
-    // Ids are normally the sector's index (row-major, see getSectorPosition);
-    // only a grid filled in another order needs the search.
+    // Ids are normally the sector's index (row-major); only a grid whose
+    // sectors have ids of their own needs the search.
     const sector = this.sectors[a];
     return sector?.getId() === a ? sector : this.sectors.find(s => s.getId() === a);
   }
 
   /**
-   * Return the (x, y) sector-grid position of a sector by id.
-   *
-   * Sector ids are allocated row-major: id = x + y * width.
-   * (initPortals and tests rely on this.)
+   * Return the (x, y) sector-grid position of a sector by id. For an id
+   * without a sector, the position of that index: id = x + y * width.
    */
   getSectorPosition(sectorId: SectorId): Vector2s {
-    return { x: sectorId % this.size.width, y: Math.floor(sectorId / this.size.width) };
+    return this.getSector(sectorId)?.getPosition() ?? this.positionOfIndex(sectorId);
+  }
+
+  private positionOfIndex(index: number): Vector2s {
+    return { x: index % this.size.width, y: Math.floor(index / this.size.width) };
+  }
+
+  private assertRowMajor(sector: Sector, index: number): void {
+    const { x, y } = sector.getPosition();
+    const expected = this.positionOfIndex(index);
+    if (x !== expected.x || y !== expected.y) {
+      throw new RangeError(
+        `sectors must be added row by row: expected position ${expected.x},${expected.y}, got ${x},${y}`,
+      );
+    }
   }
 
   getSectors(): Sector[] {
@@ -96,6 +112,7 @@ export class Grid {
   }
 
   addSector(sector: Sector): void {
+    this.assertRowMajor(sector, this.sectors.length);
     this.sectors.push(sector);
   }
 
@@ -376,12 +393,19 @@ export class Grid {
    * of the touched sectors are rebuilt, exits flood-filled fresh, the
    * portal nodes of the changed sectors refreshed, and cached fields of the
    * changed cost fields are invalidated by their version. Cells outside the
-   * grid are ignored. Returns the sectors whose portals changed.
+   * grid are ignored. Returns the sectors whose portals changed. Throws a
+   * `RangeError` before any change when a coordinate is not an integer or a
+   * cost is not an integer from 0 to 255.
    *
    * Every call costs a rebuild of the touched sectors' portals; pass the
    * changes that happen together in one call.
    */
   updateCosts(changes: readonly { readonly ne: number; readonly se: number; readonly cost: number }[]): Set<SectorId> {
+    for (const { ne, se, cost } of changes) {
+      assertInteger('ne', ne);
+      assertInteger('se', se);
+      assertCost(cost);
+    }
     const dirty = new Set<Sector>();
     for (const { ne, se, cost } of changes) {
       const sector = this.getSectorAt(ne, se);

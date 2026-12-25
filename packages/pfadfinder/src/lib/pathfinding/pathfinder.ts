@@ -1,6 +1,7 @@
 import { COST_IMPASSABLE } from '../../shared/constants.js';
 import { tileToIndex, xyToIndex } from '../../shared/coordinates.js';
 import type { GridId, Path, PathRequest, TileDelta } from '../../shared/types.js';
+import { assertWholeCell } from '../../shared/validation.js';
 import type { IntegrationField } from '../core/integration-field.js';
 import { Integrator, type IntegratorOptions } from '../core/integrator.js';
 import type { Grid } from '../graph/grid.js';
@@ -67,7 +68,8 @@ export class Pathfinder {
   }
 
   /**
-   * Main entry point. Computes a path from start to target.
+   * Main entry point. Computes a path from start to target. Throws a
+   * `RangeError` when start or target has a fractional coordinate.
    */
   getPath(request: PathRequest): Path {
     const route = this.planRoute(request);
@@ -77,7 +79,7 @@ export class Pathfinder {
   /**
    * The flow fields from start to target as a route units can follow cell
    * by cell (`FlowRoute.next()`); `null` when no path exists or a point is
-   * out of bounds.
+   * out of bounds. Throws like `getPath()`.
    */
   getFlowRoute(request: PathRequest): FlowRoute | null {
     const route = this.planRoute(request);
@@ -86,6 +88,8 @@ export class Pathfinder {
 
   /** The route for a request, or the failed `Path` that explains why there is none. */
   private planRoute(request: PathRequest): FlowRoute | Path {
+    assertWholeCell('start', request.start);
+    assertWholeCell('target', request.target);
     const grid = this.grids.get(request.gridId);
     if (!grid) {
       return pathNotFound();

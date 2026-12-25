@@ -55,8 +55,8 @@ The main interface. Holds registered grids and coordinates both stages of pathfi
 | `constructor(options?)` | `(options?: PathfinderOptions)` | Create an empty pathfinder. `options.maxPortalFields` and `options.maxTargetFields` bound the fields it caches over all its grids (see `Integrator`); without them the cache grows with the portals the routes pass. |
 | `addGrid` | `(grid: Grid): void` | Register a grid for lookups by id. |
 | `getGrid` | `(id: GridId): Grid \| undefined` | Look up a registered grid. |
-| `getPath` | `(request: PathRequest): Path` | Plan a path and walk the flow fields once, returning waypoints (start cell, one per direction change, target). Returns `PathResult.NOT_FOUND` or `OUT_OF_BOUNDS` on failure; an unreachable target yields no route rather than a partial one. |
-| `getFlowRoute` | `(request: PathRequest): FlowRoute \| null` | Plan without walking: returns the shared flow fields of the route, so many units can follow it via `route.next()`. Returns `null` when there is no route. |
+| `getPath` | `(request: PathRequest): Path` | Plan a path and walk the flow fields once, returning waypoints (start cell, one per direction change, target). Returns `PathResult.NOT_FOUND` or `OUT_OF_BOUNDS` on failure; an unreachable target yields no route rather than a partial one. Throws a `RangeError` for fractional coordinates; convert positions with `Math.floor()` first. |
+| `getFlowRoute` | `(request: PathRequest): FlowRoute \| null` | Plan without walking: returns the shared flow fields of the route, so many units can follow it via `route.next()`. Returns `null` when there is no route; throws like `getPath`. |
 | `getCachedFieldCount` | `(): number` | Number of entries in the pathfinder's field cache (integration + flow field pairs per portal-sector pair). |
 | `getCachedTargetFieldCount` | `(): number` | Number of cached field pairs towards target cells. |
 
@@ -143,16 +143,16 @@ new Grid(id, size: Size2s, sectors: Sector[]);    // grid pre-filled with sector
 | Member | Description |
 | ------ | ----------- |
 | `getId()` / `getSize()` / `getSectorSize()` | Id (sector count `{ width, height }`), sector edge length in cells. |
-| `getSectors()`, `addSector(sector)` | Access/append sectors. Sectors are indexed by their position. |
-| `getSector(x, y)` / `getSector(id)` | Look up a sector by grid position or id (overloads). By id it is a direct lookup when a sector's id is its index (`id = x + y * width`, as `buildGrid()` numbers them and `getSectorPosition()` assumes); other ids are found by a search over all sectors. |
-| `getSectorPosition(sectorId)` | Sector's `{ x, y }` in the grid. |
+| `getSectors()`, `addSector(sector)` | Access/append sectors. Sectors are indexed by their position; `addSector()` and the constructor throw a `RangeError` unless sectors come row by row. |
+| `getSector(x, y)` / `getSector(id)` | Look up a sector by grid position or id (overloads). By id it is a direct lookup when a sector's id is its index (`id = x + y * width`, as `buildGrid()` numbers them); other ids are found by a search over all sectors. |
+| `getSectorPosition(sectorId)` | Sector's `{ x, y }` in the grid; for an id without a sector, the position of that index. |
 | `getSectorAt(globalNe, globalSe)` | Sector containing a global cell; `undefined` outside the map. |
 | `globalToLocal(globalNe, globalSe)` | → `{ sectorX, sectorY, localNe, localSe }`. |
 | `initPortals()` | Create portals on every internal edge between adjacent sectors and connect their exits (call once after all sectors are added). |
 | `initPortalNodes()` | Build the `PortalNode` graph (`getPortalMap()`) with populated exits; required before A*. |
 | `rebuildPortals(dirtySectors): Set<SectorId>` | Recreate portals around changed sectors and flood-fill fresh exits (e.g. after a wall appeared/disappeared). Returns the sector ids whose portal sets changed. |
 | `rebuildPortalNodes(changedSectors?)` | Sync the `PortalNode`s after `rebuildPortals()`: drop nodes of vanished portals, add nodes for new ones, recompute exit data; surviving nodes keep their identity. Given the sectors `rebuildPortals()` returned, only the nodes of their portals are touched (a node's exits lie in its portal's two sectors); without them, or while the grid never built its portal graph (`initPortalNodes()`), all nodes are refreshed. |
-| `updateCosts(changes: { ne, se, cost }[]): Set<SectorId>` | High-level dynamic map edit at global coordinates: applies the changes to sector cost fields (bumping their versions so cached fields are invalidated), rebuilds portals of touched sectors and refreshes the portal nodes of the changed sectors. Returns sectors whose portals changed; out-of-bounds cells are ignored. Each call rebuilds the touched sectors' portals, so pass changes that happen together in one call. |
+| `updateCosts(changes: { ne, se, cost }[]): Set<SectorId>` | High-level dynamic map edit at global coordinates: applies the changes to sector cost fields (bumping their versions so cached fields are invalidated), rebuilds portals of touched sectors and refreshes the portal nodes of the changed sectors. Returns sectors whose portals changed; out-of-bounds cells are ignored. Throws a `RangeError` before any change when a coordinate is not an integer or a cost is not an integer from 0 to 255. Each call rebuilds the touched sectors' portals, so pass changes that happen together in one call. |
 | `renumberPortals(): Map<PortalId, PortalId>` | Give every portal the id a fresh build from the same costs would (`initPortals()` order: sector by sector, row by row, the edge below before the edge to the right, by position). Portal nodes keep their identity under the new ids, in `initPortalNodes()` order, in the same map; nodes of portals no longer in a sector are dropped. Later portals continue after the last id. Returns the changed ids, old → new. Optional: routes do not depend on ids. Portals of sectors shared with another grid change for that grid too. |
 | `getPortalMap()` | The `Map<PortalId, PortalNode>` used by A*. |
 | `getTotalCells()` | Whole-map dimensions in cells (`sectors × sectorSize`). |
@@ -470,7 +470,7 @@ For applications that keep their map as one global cost array (`costs[ne + se * 
 
 ```typescript
 // Build a Grid (with sectors, portals and portal nodes initialized) from a global cost map.
-// size is in cells and must be a multiple of sectorSize on both axes; throws otherwise.
+// size is in cells and must be a multiple of sectorSize (a positive integer) on both axes; throws otherwise.
 buildGrid(costs: Uint8Array, size: Size2s, sectorSize: number, gridId?: GridId): Grid;
 
 // 4-connected flood fill over passable cells; mask with 1 per reachable cell,

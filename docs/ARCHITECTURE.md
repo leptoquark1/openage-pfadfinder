@@ -797,11 +797,12 @@ The integrator offers four kinds of access:
 
 ## 8. Contracts and invariants
 
-For performance reasons, the package mostly does not check these rules at runtime.
+For performance reasons, the package mostly does not check these rules at runtime. `Grid` rejects sectors that do not come
+row by row; `Grid.updateCosts()`, `buildGrid()` and route requests reject invalid numbers with a `RangeError`.
 
 | Rule                                                                   | If violated                                                  |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Add sectors row-major, `id = x + y × width`                            | `getSector(x, y)` and `getSectorPosition()` return wrong sectors |
+| Number sectors row-major, `id = x + y × width`                         | `getSector(id)` searches all sectors, so planning gets slower |
 | All sectors have the same size                                         | Coordinate conversion and portals no longer line up          |
 | Set all costs first, then `initPortals()`, then `initPortalNodes()`    | Missing portals or edges in the search graph                 |
 | Change costs through `Grid.updateCosts()`                              | A direct `setCost()` leaves portals and exits stale          |

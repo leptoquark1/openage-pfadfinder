@@ -14,6 +14,9 @@ import type { GridId, Size2s, TileDelta } from './types.js';
  * `size` is in cells and must be a multiple of `sectorSize` on both axes.
  */
 export function buildGrid(costs: Uint8Array, size: Size2s, sectorSize: number, gridId: GridId = 0): Grid {
+  if (!Number.isInteger(sectorSize) || sectorSize <= 0) {
+    throw new RangeError(`sector size must be a positive integer, got ${sectorSize}`);
+  }
   if (size.width % sectorSize !== 0 || size.height % sectorSize !== 0) {
     throw new Error(`map size ${size.width}x${size.height} is not a multiple of sector size ${sectorSize}`);
   }
