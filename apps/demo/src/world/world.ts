@@ -1,13 +1,10 @@
 import {
-  buildGrid,
-  COST_IMPASSABLE,
   COST_MIN,
   FLOW_PATHABLE_MASK,
   type FlowField,
   type FlowRoute,
   type Grid,
   Pathfinder,
-  type Sector,
   type SectorId,
   type Waypoint,
 } from '@leptoquark1/openage-pfadfinder';
@@ -33,6 +30,7 @@ import {
 } from './crowd.js';
 import { DeterminismCheck, type DeterminismReport } from './determinism-check.js';
 import { CELL_SIZE, type CellRange, cellCenter, cellsIn, cellsUnderBox, type Point, SECTOR_SIZE } from './geometry.js';
+import { GridSync } from './grid-sync.js';
 import { MapLayers } from './map-layers.js';
 import { type MovingObstacle, ObstacleSystem } from './obstacle-system.js';
 import { PerfMeter } from './perf.js';
@@ -84,12 +82,6 @@ const ARRIVAL_DISTANCE = MOB_RADIUS + 4;
 
 export class World {
   private readonly layers = new MapLayers();
-  /** Static walls plus moving obstacles, the layer sectors are built from. */
-  private dynamicCost = new Uint8Array(0);
-
-  private grid: Grid | null = null;
-  private readonly pathfinder = new Pathfinder();
-
   protected target: Waypoint | null = null;
   protected readonly mobs: Mob[] = [];
   protected timeScale = 1;
@@ -99,22 +91,14 @@ export class World {
     ({ ne, se }) => this.target?.ne === ne && this.target.se === se,
     range => this.markCellsDirty(range),
   );
+  private readonly gridSync = new GridSync(this.layers, this.obstacles);
 
   private pendingSandbox: SharedSandbox | null = null;
 
   /** Bumped whenever anything invalidates the routes. */
   private version = 0;
-  private costDirty = true;
   private lastPlanMs = 0;
   private traceCursor = 0;
-  /** Dirty cells in dynamic-layer coordinates, accumulated since the last planning tick. */
-  private dirtyMinNe = 0;
-  private dirtyMaxNe = -1;
-  private dirtyMinSe = 0;
-  private dirtyMaxSe = -1;
-  /** True when the next planning tick must rebuild the whole grid, not just dirty sectors. */
-  private gridDirtyAll = true;
-
   private crowd: CrowdSimulation | null = null;
   private determinismCheck: DeterminismCheck | null = null;
   private lastDeterminismReport: DeterminismReport | null = null;
@@ -138,7 +122,7 @@ export class World {
   private readonly perf = new PerfMeter();
 
   getGrid(): Grid | null {
-    return this.grid;
+    return this.gridSync.grid;
   }
 
   getCols(): number {
@@ -249,7 +233,7 @@ export class World {
       return;
     }
     this.crowdHandling = enabled;
-    if (this.grid) {
+    if (this.gridSync.grid) {
       this.rebuildCrowd();
     }
   }
@@ -258,7 +242,7 @@ export class World {
     const prev = this.crowdSettings;
     const next = patchCrowdSettings(prev, patch);
     this.crowdSettings = next;
-    if (!this.grid || !this.crowdParts) {
+    if (!this.gridSync.grid || !this.crowdParts) {
       return;
     }
     if (needsNewCrowd(prev, next)) {
@@ -272,16 +256,12 @@ export class World {
   }
 
   startDeterminismCheck(ticks = DETERMINISM_CHECK_TICKS): boolean {
-    if (!this.grid || !this.crowdParts) {
+    if (!this.gridSync.grid || !this.crowdParts) {
       return false;
     }
     this.stopDeterminismCheck();
     const pathfinder = new Pathfinder();
-    const grid = buildGrid(
-      this.dynamicCost.slice(),
-      { width: this.layers.cols, height: this.layers.rows },
-      SECTOR_SIZE,
-    );
+    const grid = this.gridSync.copyGrid();
     pathfinder.addGrid(grid);
     const snapshot = this.crowdParts.simulation.snapshot();
     const shadow = createCrowd(pathfinder, grid.getId(), this.crowdSettings, () => this.obstacleViews, snapshot);
@@ -336,15 +316,11 @@ export class World {
       return;
     }
     this.layers.resize(viewCols, viewRows);
-    if (this.dynamicCost.length !== this.layers.cols * this.layers.rows) {
-      this.dynamicCost = new Uint8Array(this.layers.cols * this.layers.rows);
-    }
-
     this.clampPositionsToView(viewCols, viewRows);
     this.clampTargetToView(viewCols, viewRows);
 
     // The passable area changed, so the grid needs a full rebuild.
-    this.gridDirtyAll = true;
+    this.gridSync.requestBuild();
     this.markCellsDirty(this.layers.allCells);
 
     if (this.pendingSandbox) {
@@ -377,7 +353,7 @@ export class World {
     this.obstacles.clear();
     this.target = null;
     this.disposeCrowd();
-    this.gridDirtyAll = true;
+    this.gridSync.requestBuild();
     this.markCellsDirty(this.layers.allCells);
   }
 
@@ -483,7 +459,7 @@ export class World {
     this.dropMobs(() => true);
     const { target } = shared;
     this.target = target && !this.cellBlocked(target.ne, target.se) ? target : null;
-    this.markDirty();
+    this.invalidateRoutes();
     this.restoreImportedMobs(shared);
   }
 
@@ -519,7 +495,7 @@ export class World {
   importLayout({ map, obstacles }: SharedLayout): void {
     this.layers.importRows(map);
     this.obstacles.import(obstacles);
-    this.gridDirtyAll = true;
+    this.gridSync.requestBuild();
     this.markCellsDirty(this.layers.allCells);
   }
 
@@ -529,7 +505,7 @@ export class World {
       return false;
     }
     this.target = this.cellAt(px, py)!;
-    this.markDirty();
+    this.invalidateRoutes();
     for (const mob of this.mobs) {
       this.sendToTarget(mob);
     }
@@ -798,64 +774,19 @@ export class World {
     this.perf.end('Mobs');
   }
 
-  private markDirty(): void {
-    this.costDirty = true;
+  private invalidateRoutes(): void {
     this.version++;
     this.directRoutes.clear();
   }
 
-  /**
-   * Mark a cell range as changed and invalidate the routes. The range
-   * is accumulated across frames and consumed by the planning tick, which
-   * rebuilds only the sectors under it.
-   */
-  private markCellsDirty({ minNe, minSe, maxNe, maxSe }: CellRange): void {
-    if (this.dirtyMaxNe < this.dirtyMinNe) {
-      this.dirtyMinNe = minNe;
-      this.dirtyMaxNe = maxNe;
-      this.dirtyMinSe = minSe;
-      this.dirtyMaxSe = maxSe;
-    } else {
-      this.dirtyMinNe = Math.min(this.dirtyMinNe, minNe);
-      this.dirtyMaxNe = Math.max(this.dirtyMaxNe, maxNe);
-      this.dirtyMinSe = Math.min(this.dirtyMinSe, minSe);
-      this.dirtyMaxSe = Math.max(this.dirtyMaxSe, maxSe);
-    }
-    this.costDirty = true;
-    this.version++;
-    this.directRoutes.clear();
+  /** Mark a cell range as changed and invalidate the routes. The next planning tick rebuilds the sectors under it. */
+  private markCellsDirty(range: CellRange): void {
+    this.gridSync.markDirty(range);
+    this.invalidateRoutes();
   }
 
   private markCellDirty({ ne, se }: Waypoint): void {
     this.markCellsDirty({ minNe: ne, maxNe: ne, minSe: se, maxSe: se });
-  }
-
-  /** True when a cell range is tracked as dirty, and its covering sectors. */
-  private popDirtySectors(): Sector[] | null {
-    if (this.dirtyMaxNe < this.dirtyMinNe || !this.grid) {
-      this.dirtyMinNe = 0;
-      this.dirtyMaxNe = -1;
-      return null;
-    }
-
-    const minSectorX = Math.floor(this.dirtyMinNe / SECTOR_SIZE);
-    const maxSectorX = Math.floor(this.dirtyMaxNe / SECTOR_SIZE);
-    const minSectorY = Math.floor(this.dirtyMinSe / SECTOR_SIZE);
-    const maxSectorY = Math.floor(this.dirtyMaxSe / SECTOR_SIZE);
-
-    const sectors: Sector[] = [];
-    for (let sy = minSectorY; sy <= maxSectorY; sy++) {
-      for (let sx = minSectorX; sx <= maxSectorX; sx++) {
-        const sector = this.grid.getSector(sx, sy);
-        if (sector) {
-          sectors.push(sector);
-        }
-      }
-    }
-
-    this.dirtyMinNe = 0;
-    this.dirtyMaxNe = -1;
-    return sectors;
   }
 
   protected cellAt(px: number, py: number): Waypoint | null {
@@ -867,7 +798,7 @@ export class World {
       return;
     }
     this.lastPlanMs = nowMs;
-    this.rebuildDirtyGrid();
+    this.syncGrid();
     this.planRoutes();
     this.refreshRoutes();
     this.flowOverlayStale = true;
@@ -875,13 +806,19 @@ export class World {
     this.traceBudget();
   }
 
-  private rebuildDirtyGrid(): void {
-    if (!this.costDirty) {
+  private syncGrid(): void {
+    if (!this.gridSync.needsBuild && !this.gridSync.hasChanges) {
       return;
     }
-    this.costDirty = false;
     this.perf.begin('Grid');
-    this.rebuildGrid();
+    if (this.gridSync.needsBuild) {
+      this.gridSync.build();
+      this.rebuildCrowd();
+    } else if (this.crowd) {
+      this.crowd.applyTerrain(this.gridSync.takeChanges());
+    } else {
+      this.gridSync.grid?.updateCosts(this.gridSync.takeChanges());
+    }
     this.perf.end('Grid');
   }
 
@@ -929,93 +866,6 @@ export class World {
     }
   }
 
-  /**
-   * Sync the grid to the current cost layer, rebuilding only the sectors under
-   * the dirty cells.
-   */
-  private rebuildGrid(): void {
-    if (this.layers.cols === 0) {
-      return;
-    }
-
-    // First build ever, or the layer size changed — create every sector from scratch.
-    const dirtyAll = this.gridDirtyAll;
-    this.gridDirtyAll = false;
-    if (!this.grid || dirtyAll) {
-      this.dirtyMinNe = 0;
-      this.dirtyMaxNe = -1;
-      this.restampAndBuildFullGrid();
-      return;
-    }
-
-    const dirtySectors = this.popDirtySectors() ?? [];
-    if (dirtySectors.length === 0) {
-      // No cell changed (e.g. a target move): the cost fields and portals
-      // are current.
-      return;
-    }
-
-    this.rebuildDirtySectors(dirtySectors);
-  }
-
-  private rebuildDirtySectors(dirtySectors: Sector[]): void {
-    const rect = this.dirtyRectOf(dirtySectors);
-    this.restampCells(rect);
-    const changes: { ne: number; se: number; cost: number }[] = [];
-    for (let se = rect.minSe; se <= rect.maxSe; se++) {
-      for (let ne = rect.minNe; ne <= rect.maxNe; ne++) {
-        changes.push({ ne, se, cost: this.dynamicCost[ne + se * this.layers.cols]! });
-      }
-    }
-    if (this.crowd) {
-      this.crowd.applyTerrain(changes);
-    } else {
-      this.grid!.updateCosts(changes);
-    }
-  }
-
-  /** Build the initial grid: full cost copy, portals, portal nodes. */
-  private restampAndBuildFullGrid(): void {
-    this.restampCells(this.layers.allCells);
-
-    const grid = buildGrid(this.dynamicCost, { width: this.layers.cols, height: this.layers.rows }, SECTOR_SIZE);
-    // Replaces the previous grid, which has the same id; routes planned on it
-    // are dropped with it.
-    this.pathfinder.addGrid(grid);
-    this.grid = grid;
-    this.rebuildCrowd();
-  }
-
-  /**
-   * Re-stamp a rectangle of the dynamic cost layer: clear it to the walls and
-   * terrain, then stamp every obstacle that intersects it.
-   */
-  private restampCells(range: CellRange): void {
-    const { cols } = this.layers;
-    for (const cell of cellsIn(range)) {
-      this.dynamicCost[cell.ne + cell.se * cols] = this.layers.groundCostAt(cell);
-    }
-    for (const { ne, se } of this.obstacles.cellsCoveredWithin(range)) {
-      this.dynamicCost[ne + se * cols] = COST_IMPASSABLE;
-    }
-  }
-
-  /** Bounding rectangle of the dirty sectors, in cells. */
-  private dirtyRectOf(dirtySectors: Sector[]): CellRange {
-    let minNe = this.layers.cols;
-    let minSe = this.layers.rows;
-    let maxNe = -1;
-    let maxSe = -1;
-    for (const sector of dirtySectors) {
-      const position = sector.getPosition();
-      minNe = Math.min(minNe, position.x * SECTOR_SIZE);
-      minSe = Math.min(minSe, position.y * SECTOR_SIZE);
-      maxNe = Math.max(maxNe, position.x * SECTOR_SIZE + SECTOR_SIZE - 1);
-      maxSe = Math.max(maxSe, position.y * SECTOR_SIZE + SECTOR_SIZE - 1);
-    }
-    return { minNe, minSe, maxNe, maxSe };
-  }
-
   private refreshRoutes(): void {
     const fields = new Set<FlowField>();
     for (const mob of this.mobs) {
@@ -1037,7 +887,7 @@ export class World {
   }
 
   private directRoute(mob: Mob): FlowRoute | null {
-    const grid = this.grid;
+    const grid = this.gridSync.grid;
     const target = this.target;
     const cell = this.cellAt(mob.x, mob.y);
     const sector = cell && grid?.getSectorAt(cell.ne, cell.se);
@@ -1052,7 +902,7 @@ export class World {
     const key = sector.getId() * (SECTOR_SIZE * SECTOR_SIZE + 1) + area;
     let route = this.directRoutes.get(key);
     if (route === undefined) {
-      route = this.pathfinder.getFlowRoute({ gridId: grid!.getId(), start: cell, target });
+      route = this.gridSync.pathfinder.getFlowRoute({ gridId: grid!.getId(), start: cell, target });
       this.directRoutes.set(key, route);
     }
     return route;
@@ -1060,7 +910,7 @@ export class World {
 
   /** Size of the structures the planning tick works on, for the perf panel. */
   private updateGraphCounters(): void {
-    const sectors = this.grid?.getSectors() ?? [];
+    const sectors = this.gridSync.grid?.getSectors() ?? [];
     let portals = 0;
     for (const sector of sectors) {
       portals += sector.getPortals().length;
@@ -1290,7 +1140,7 @@ export class World {
   }
 
   protected goalsChanged(): void {
-    this.markDirty();
+    this.invalidateRoutes();
   }
 
   protected hasArrived(mob: Mob): boolean {
@@ -1374,7 +1224,12 @@ export class World {
     if (!this.crowdHandling) {
       return;
     }
-    const parts = createCrowd(this.pathfinder, this.grid!.getId(), this.crowdSettings, () => this.obstacleViews);
+    const parts = createCrowd(
+      this.gridSync.pathfinder,
+      this.gridSync.grid!.getId(),
+      this.crowdSettings,
+      () => this.obstacleViews,
+    );
     this.crowdParts = parts;
     this.crowd = parts.simulation;
     this.guidance = parts.guidance;
