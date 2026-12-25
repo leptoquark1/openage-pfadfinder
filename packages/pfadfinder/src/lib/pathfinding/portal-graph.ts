@@ -164,6 +164,15 @@ function backtrace(end: PortalSearchNode): Portal[] {
 }
 
 /**
+ * Costs of the walks before the first and after the last portal, in the unit
+ * of the exit tables. Without `startToPortal`, the first one counts as distance.
+ */
+export interface PortalLegCosts {
+  startToPortal?(portal: Portal): number;
+  portalToTarget(portal: Portal): number;
+}
+
+/**
  * A* search on the portal graph.
  * Finds the shortest sequence of portals from start portals to target portals.
  *
@@ -171,6 +180,8 @@ function backtrace(end: PortalSearchNode): Portal[] {
  * populated by initExits). Search state (cost, prev, entrySector) lives in
  * lightweight objects that a node only refers to while the search runs, so
  * no per-search lookup table is needed and the nodes keep nothing afterwards.
+ *
+ * Without `legCosts`, the first and the last leg count as distance.
  */
 export function portalAStar(
   grid: Grid,
@@ -180,12 +191,13 @@ export function portalAStar(
   targetPosGlobal: TileDelta,
   startSectorId: SectorId,
   startPosGlobal?: TileDelta,
+  legCosts?: PortalLegCosts,
 ): PortalStarResult {
   if (startPortals.length === 0 || targetPortals.length === 0) {
     return { found: false, portals: [], partial: false };
   }
 
-  const search = new PortalSearch(grid, nodeMap, targetPosGlobal);
+  const search = new PortalSearch(grid, nodeMap, targetPosGlobal, new Set(targetPortals.map(p => p.getId())), legCosts);
   try {
     for (const startPortal of startPortals) {
       search.addStart(startPortal, startSectorId, startPosGlobal);
@@ -193,7 +205,7 @@ export function portalAStar(
     // A start portal can be a target portal too (start and target sectors are
     // neighbors); it is found like any other node once popped, so the best of
     // several such portals wins, not the first one listed.
-    return search.run(new Set(targetPortals.map(p => p.getId())));
+    return search.run();
   } finally {
     search.release();
   }
@@ -212,6 +224,8 @@ function crossesUncrossedStart(node: PortalSearchNode, entrySector: SectorId): b
 class PortalSearch {
   private readonly nodeMap: Map<PortalId, PortalNode>;
   private readonly targetPosGlobal: TileDelta;
+  private readonly targetIds: ReadonlySet<PortalId>;
+  private readonly legCosts: PortalLegCosts | undefined;
   private readonly grid: Grid;
   private readonly sectorSize: number;
   private readonly openSet = new IntrusiveHeap<PortalSearchNode>();
@@ -219,9 +233,17 @@ class PortalSearch {
   /** Closest node to the target, for the partial-path fallback. */
   private closestNode: PortalSearchNode | undefined;
 
-  constructor(grid: Grid, nodeMap: Map<PortalId, PortalNode>, targetPosGlobal: TileDelta) {
+  constructor(
+    grid: Grid,
+    nodeMap: Map<PortalId, PortalNode>,
+    targetPosGlobal: TileDelta,
+    targetIds: ReadonlySet<PortalId>,
+    legCosts: PortalLegCosts | undefined,
+  ) {
     this.nodeMap = nodeMap;
     this.targetPosGlobal = targetPosGlobal;
+    this.targetIds = targetIds;
+    this.legCosts = legCosts;
     this.grid = grid;
     this.sectorSize = grid.getSectorSize();
   }
@@ -234,15 +256,17 @@ class PortalSearch {
     // After crossing the start portal, we arrive in the exit sector
     const entrySector = startPortal.getExitSector(startSectorId);
     // the walk from the start to the portal, when the start is known
-    const walkCost = startPosGlobal ? this.distanceToCenter(startPortal, entrySector, startPosGlobal) : 0;
-    const heuristicCost = this.distanceToCenter(startPortal, entrySector, this.targetPosGlobal);
+    const walkCost =
+      this.legCosts?.startToPortal?.(startPortal) ??
+      (startPosGlobal ? this.distanceToCenter(startPortal, entrySector, startPosGlobal) : 0);
+    const heuristicCost = this.remainingCost(startPortal, entrySector);
     this.open(portalNode, entrySector, walkCost, heuristicCost, undefined);
   }
 
-  run(targetIds: ReadonlySet<PortalId>): PortalStarResult {
+  run(): PortalStarResult {
     while (!this.openSet.isEmpty) {
       const current = this.openSet.pop()!;
-      if (targetIds.has(current.portalNode.portal.getId())) {
+      if (this.targetIds.has(current.portalNode.portal.getId())) {
         return { found: true, portals: backtrace(current), partial: false };
       }
       current.closed = true;
@@ -313,7 +337,7 @@ class PortalSearch {
       return;
     }
 
-    const heuristicCost = this.distanceToCenter(exitPortal, current.entrySector, this.targetPosGlobal);
+    const heuristicCost = this.remainingCost(exitPortal, current.entrySector);
     if (!existing) {
       this.open(exitNode, entrySector, newCost, heuristicCost, current);
       return;
@@ -353,6 +377,13 @@ class PortalSearch {
     if (!this.closestNode || node.heuristicCost < this.closestNode.heuristicCost) {
       this.closestNode = node;
     }
+  }
+
+  /** The known cost of the last leg at a target portal, otherwise the distance to the target. */
+  private remainingCost(portal: Portal, sector: SectorId): number {
+    return this.legCosts && this.targetIds.has(portal.getId())
+      ? this.legCosts.portalToTarget(portal)
+      : this.distanceToCenter(portal, sector, this.targetPosGlobal);
   }
 
   /**

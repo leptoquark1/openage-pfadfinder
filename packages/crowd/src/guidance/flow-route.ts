@@ -493,7 +493,7 @@ export class FlowRouteGuidance implements GuidanceProvider {
 
   private plan(key: number, start: TileDelta, target: TileDelta): RouteRecord | null {
     this.plans++;
-    const route = this.pathfinder.getFlowRoute({ gridId: this.gridId, start, target });
+    const route = this.pathfinder.getFlowRoute({ gridId: this.gridId, start, target, firstLegCosts: 'distance' });
     if (!route) {
       return null;
     }

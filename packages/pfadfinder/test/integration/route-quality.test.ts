@@ -52,9 +52,9 @@ describe('route cost relative to an optimal search', () => {
     ['open, sector size 16', OPEN, 16, 1.13, 1.13],
     ['walls, sector size 8', WALLS, 8, 1.1, 1.1],
     ['walls, sector size 16', WALLS, 16, 1.07, 1.08],
-    ['terrain, sector size 8', TERRAIN, 8, 3.11, 1.96],
-    ['terrain, sector size 16', TERRAIN, 16, 1.98, 1.78],
-    ['terrain and walls, sector size 16', TERRAIN_AND_WALLS, 16, 2.39, 1.62],
+    ['terrain, sector size 8', TERRAIN, 8, 3.11, 1.91],
+    ['terrain, sector size 16', TERRAIN, 16, 1.98, 1.79],
+    ['terrain and walls, sector size 16', TERRAIN_AND_WALLS, 16, 2.39, 1.35],
   ])('stays at its mean factor: %s', (_, recipe, sectorSize, withDistanceCosts, withTerrainCosts) => {
     expect.soft(meanCostFactor(recipe, sectorSize, 'distance')).toBeCloseTo(withDistanceCosts, 2);
     expect.soft(meanCostFactor(recipe, sectorSize, 'terrain')).toBeCloseTo(withTerrainCosts, 2);

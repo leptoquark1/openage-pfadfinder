@@ -820,7 +820,7 @@ Anyone using or extending the package should know these properties:
 - **Portal selection ignores terrain cost by default.** Portal A\* works with Euclidean distances. An expensive but
   passable corridor is chosen even when a longer detour over cheap cells would cost less overall. Terrain costs only take
   effect inside sectors. With `portalCosts: 'terrain'`, the exit tables hold the cost of the cheapest way through the
-  sector instead. The first and last leg of a route still count as distance.
+  sector instead, and the first and last leg of a route count with their terrain too.
 - **Routes are not guaranteed to be optimal.** The search approximates each portal by its center cell and keeps a single
   state per portal.
 - **`Pathfinder` routes have LOS in the target sector only.** This matches `los_depth = 1` in openage.

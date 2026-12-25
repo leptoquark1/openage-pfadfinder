@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Grid } from '../../../src/lib/graph/grid.js';
 import { COST_IMPASSABLE, COST_MIN } from '../../../src/shared/constants.js';
 import { buildGrid } from '../../../src/shared/cost-map.js';
-import type { SectorId, TileDelta } from '../../../src/shared/types.js';
+import type { PortalCosts, SectorId, TileDelta } from '../../../src/shared/types.js';
 import { floodFill, followRoute, makeRandom, pathfinderWith, portalLayoutOf } from '../../helpers.js';
 import { makeSeededMap } from '../../route-quality.js';
 
@@ -60,6 +60,42 @@ describe('terrain portal costs', () => {
     const crossed = sectorsCrossed(buildGrid(costs, size, SECTOR, 0, { portalCosts: 'terrain' }), start, target);
     expect(crossed).not.toContain(1);
     expect(crossed).toContain(7);
+  });
+
+  describe('for the walk to the first and from the last portal', () => {
+    const size = { width: 24, height: 24 };
+    const swampSouthInSector = (sectorX: number) =>
+      new Uint8Array(24 * 24).map((_, idx) => {
+        const ne = idx % 24;
+        const se = Math.floor(idx / 24);
+        const isWallBesideMiddleSector = (ne === 8 || ne === 15) && se >= 8 && se < 16;
+        const isSwamp = Math.floor(ne / 8) === sectorX && se === 14;
+        return isWallBesideMiddleSector ? COST_IMPASSABLE : isSwamp ? 60 : COST_MIN;
+      });
+    const start = { ne: 3, se: 13 };
+    const target = { ne: 20, se: 13 };
+    const crossesNorth = (costs: Uint8Array, portalCosts: PortalCosts, firstLegCosts?: PortalCosts): boolean => {
+      const grid = buildGrid(costs, size, SECTOR, 0, { portalCosts });
+      const request = { gridId: 0, start, target, ...(firstLegCosts && { firstLegCosts }) };
+      const route = pathfinderWith(grid).getFlowRoute(request)!;
+      const cells = followRoute(route, start, 24 * 24);
+      expect(cells.at(-1)).toEqual(target);
+      return cells.some(({ se }) => se < 8);
+    };
+
+    it.each([
+      ['first', 0],
+      ['last', 2],
+    ])('lead away from a swamp on the %s leg', (_, sectorX) => {
+      const costs = swampSouthInSector(sectorX);
+      expect(crossesNorth(costs, 'distance')).toBe(false);
+      expect(crossesNorth(costs, 'terrain')).toBe(true);
+    });
+
+    it('count the first leg as distance on request', () => {
+      expect(crossesNorth(swampSouthInSector(0), 'terrain', 'distance')).toBe(false);
+      expect(crossesNorth(swampSouthInSector(2), 'terrain', 'distance')).toBe(true);
+    });
   });
 
   it('are the same after incremental updates as in a fresh grid', () => {

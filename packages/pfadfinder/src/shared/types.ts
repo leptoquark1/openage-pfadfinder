@@ -41,6 +41,13 @@ export interface PathRequest {
   readonly gridId: GridId;
   readonly start: TileDelta;
   readonly target: TileDelta;
+  /**
+   * What the walk to the first portal costs on a grid with
+   * `portalCosts: 'terrain'`. `'distance'` suits units whose own crowd makes
+   * the cells around them expensive: they do not turn around in a jam.
+   * Default: the grid's `portalCosts`.
+   */
+  readonly firstLegCosts?: PortalCosts;
 }
 
 export interface Waypoint {

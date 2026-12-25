@@ -107,7 +107,13 @@ function portalAStar(
   targetPosGlobal: TileDelta,   // heuristic goal in global coordinates
   startSectorId: SectorId,
   startPosGlobal?: TileDelta,   // optional: refines the first-step heuristic
+  legCosts?: PortalLegCosts,    // optional: costs of the first and last leg; default: distance
 ): PortalStarResult;
+
+interface PortalLegCosts {      // in the unit of the exit tables
+  startToPortal?(portal: Portal): number;
+  portalToTarget(portal: Portal): number;
+}
 ```
 
 A* on the portal graph with a Euclidean heuristic (`round(euclidean × 10)`). The costs between portals come from the sectors' exit tables, see [Portal costs](#portal-costs). Search state is kept in lightweight wrappers. While a search runs, each reached `PortalNode` refers to its wrapper in `search`; the reference is cleared at the end. If no target is reachable, the closest node's backtrace is returned with `partial: true`.
@@ -179,13 +185,13 @@ Mean route cost relative to an optimal search, on random 96×96 maps (`test/inte
 | Open | 16 | 1.13 | 1.13 |
 | 15 % walls | 8 | 1.10 | 1.10 |
 | 15 % walls | 16 | 1.07 | 1.08 |
-| Terrain | 8 | 3.11 | 1.96 |
-| Terrain | 16 | 1.98 | 1.78 |
-| Terrain and 10 % walls | 16 | 2.39 | 1.62 |
+| Terrain | 8 | 3.11 | 1.91 |
+| Terrain | 16 | 1.98 | 1.79 |
+| Terrain and 10 % walls | 16 | 2.39 | 1.35 |
 
-`'terrain'` costs time. With sectors of 16×16 cells and 15 % walls, `updateCosts()` takes about 7 times as long (0.29 instead of 0.04 ms for 10 single changes on a 32×32 map). Planning searches more portals, because the distance heuristic underestimates the way over terrain: a repeated request takes 107 instead of 16 µs on a 256×256 map and 17 instead of 15 µs on a 64×64 map. `pnpm benchmark main --terrain` measures it.
+`'terrain'` costs time. With sectors of 16×16 cells and 15 % walls, `updateCosts()` takes about 7 times as long (0.29 instead of 0.04 ms for 10 single changes on a 32×32 map). Planning searches more portals, because the distance heuristic underestimates the way over terrain: a repeated request takes 123 instead of 15 µs on a 256×256 map and 23 instead of 14 µs on a 64×64 map. `pnpm benchmark main --terrain` measures it.
 
-Both modes find a route to the same cells. The way from the start to the first portal and from the last portal to the target counts as distance in both. Grids that share sectors also share their portal costs; the grid that updated a sector last decides.
+Both modes find a route to the same cells. The way from the start to the first portal and from the last portal to the target counts in the same unit as the ways between portals. With `firstLegCosts: 'distance'` in the `PathRequest`, the first one counts as distance on a `'terrain'` grid too. The crowd package does this: with congestion costs, agents in a jam otherwise turn around. Grids that share sectors also share their portal costs; the grid that updated a sector last decides.
 
 ### `Sector`
 
@@ -444,7 +450,7 @@ Everything below is importable from `@leptoquark1/openage-pfadfinder`.
 
 | Type | Description |
 | ---- | ----------- |
-| `PathRequest` | `{ gridId: GridId, start: TileDelta, target: TileDelta }` — input to `getPath`/`getFlowRoute`. |
+| `PathRequest` | `{ gridId: GridId, start: TileDelta, target: TileDelta, firstLegCosts?: PortalCosts }` — input to `getPath`/`getFlowRoute`; for `firstLegCosts`, see [Portal costs](#portal-costs). |
 | `Waypoint` / `TileDelta` | `{ ne: number, se: number }`. |
 | `Path` | `{ result: PathResult, waypoints: Waypoint[] }`. |
 | `Size2s`, `Vector2s` | `{ width, height }`, `{ x, y }`. |

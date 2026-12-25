@@ -5,11 +5,11 @@ import { assertWholeCell } from '../../shared/validation.js';
 import type { IntegrationField } from '../core/integration-field.js';
 import { Integrator, type IntegratorOptions } from '../core/integrator.js';
 import type { Grid } from '../graph/grid.js';
-import type { Portal } from '../graph/portal.js';
+import { COST_PER_CELL, type Portal } from '../graph/portal.js';
 import type { Sector } from '../graph/sector.js';
 import { FlowRoute, type FlowStep } from './flow-route.js';
 import { pathNotFound, pathOutOfBounds } from './path-result.js';
-import { portalAStar } from './portal-graph.js';
+import { type PortalLegCosts, portalAStar } from './portal-graph.js';
 
 /**
  * Options for a `Pathfinder`: bounds for the fields it caches over all its
@@ -148,6 +148,7 @@ export class Pathfinder {
       request.target,
       start.sector.getId(),
       request.start,
+      grid.getPortalCosts() === 'terrain' ? this.terrainLegCosts(start, target, request) : undefined,
     );
 
     // A partial route ends short of the target, so it cannot be walked to it.
@@ -160,6 +161,20 @@ export class Pathfinder {
       return pathNotFound();
     }
     return new FlowRoute(grid, this.flowStepsThrough(routeSectors, portals, target), request.target);
+  }
+
+  private terrainLegCosts(start: SectorCell, target: SectorCell, { firstLegCosts }: PathRequest): PortalLegCosts {
+    const costAtPortal =
+      ({ sector }: SectorCell, field: IntegrationField) =>
+      (portal: Portal): number =>
+        field.getCost(tileToIndex(portal.getEntryCenter(sector.getId()), field.getSize())) * COST_PER_CELL;
+    const targetField = this.integrator.getTargetShared(target.sector.getCostField(), target.cell).integrationField;
+    const portalToTarget = costAtPortal(target, targetField);
+    if (firstLegCosts === 'distance') {
+      return { portalToTarget };
+    }
+    const startField = this.integrator.integrate(start.sector.getCostField(), start.cell, false);
+    return { startToPortal: costAtPortal(start, startField), portalToTarget };
   }
 
   /**
