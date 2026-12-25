@@ -70,6 +70,7 @@ export class OrcaLines {
  * `neighborRadius ≥ timeHorizon · 2 · maxSpeed + 2 · radius`.
  */
 export class OrcaSolver implements VelocitySolver {
+  readonly kind: string = 'OrcaSolver';
   private timeHorizon = 2;
   private obstacleTimeHorizon = 0;
   private readonly lines = new OrcaLines();

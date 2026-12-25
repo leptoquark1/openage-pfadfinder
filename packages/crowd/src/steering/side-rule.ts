@@ -56,6 +56,7 @@ const OVERTAKE = -1;
  * last word on the direction. Keeps the speed.
  */
 export class SideRule implements PreferredVelocityModifier {
+  readonly kind: string = 'SideRule';
   private current: Required<SideRuleOptions> = {
     side: 'right',
     strength: 1,

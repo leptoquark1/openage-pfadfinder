@@ -27,6 +27,7 @@ export interface CostChange {
  * Feeds crowding back into the costs routes are planned on.
  */
 export interface CongestionModel {
+  readonly kind?: string;
   /** Called once by the simulation it is handed to, before the first tick. */
   attach(grid: Grid, navigation: NavigationView, dt: number): void;
   /** Every tick, at its start: take in where the agents are. Should be cheap. */

@@ -4,6 +4,8 @@ import type { ArrivalAction, ArrivalBehavior } from './types.js';
 
 /** Agents at rest want to stand still; others push them only through the solver and overlap resolution. */
 export class HoldPosition implements ArrivalBehavior {
+  readonly kind: string = 'HoldPosition';
+
   preferredVelocity(_ctx: CrowdContext, _agent: number, _neighbors: NeighborList, out: Vec2): ArrivalAction {
     out.x = 0;
     out.y = 0;

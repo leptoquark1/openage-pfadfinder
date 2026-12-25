@@ -53,6 +53,7 @@ const PROGRESS_STEP = 0.05;
  * neighbors: inside a dense parked block those are all parked agents.
  */
 export class StepAsideReturnHome implements ArrivalBehavior {
+  readonly kind: string = 'StepAsideReturnHome';
   private current: Required<StepAsideReturnHomeOptions> = {
     horizon: 1.5,
     inflate: 1.3,

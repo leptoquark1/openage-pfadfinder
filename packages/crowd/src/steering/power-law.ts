@@ -36,6 +36,7 @@ export interface PowerLawOptions {
  * agents get none either: separation and the overlap resolver handle them.
  */
 export class PowerLawAvoidance implements SteeringForce {
+  readonly kind: string = 'PowerLawAvoidance';
   private k = 1.5;
   private tau0 = 3;
   private horizon = 3;

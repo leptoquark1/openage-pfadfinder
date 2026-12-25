@@ -26,6 +26,7 @@ export interface SocialForceSolverParts {
  * Forwards every lifecycle hook to its forces.
  */
 export class SocialForceSolver implements VelocitySolver {
+  readonly kind: string = 'SocialForceSolver';
   private relaxationTime = 0.5;
   private readonly steeringForces: readonly SteeringForce[];
   private readonly acc: Vec2 = { x: 0, y: 0 };

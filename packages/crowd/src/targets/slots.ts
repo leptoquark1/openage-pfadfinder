@@ -34,6 +34,7 @@ const HEX_ROW_HEIGHT = Math.sqrt(3) / 2;
  * Greedy: an agent may cross another's path sideways to reach its slot.
  */
 export class SlotTargets implements TargetAssigner {
+  readonly kind: string = 'SlotTargets';
   private spacing = 0.8;
   private searchRadius = 6;
 

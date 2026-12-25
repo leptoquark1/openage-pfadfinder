@@ -33,6 +33,7 @@ export type Invalidation = (typeof Invalidation)[keyof typeof Invalidation];
  * Providers that need the pathfinder take it in their constructor.
  */
 export interface GuidanceProvider {
+  readonly kind?: string;
   /** Once per tick, before any `preferredVelocity()` call. */
   prepare(ctx: CrowdContext): void;
   /**

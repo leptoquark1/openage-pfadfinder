@@ -20,6 +20,7 @@ export interface SeparationOptions {
  * `strength` at contact and at most `2 · strength` deep in an overlap.
  */
 export class Separation implements SteeringForce {
+  readonly kind: string = 'Separation';
   private range = 0.2;
   private strength = 8;
   private readonly dir: Vec2 = { x: 0, y: 0 };

@@ -11,6 +11,7 @@ import type { AgentId } from './types.js';
  * never for an iteration that decides a result.
  */
 export interface CrowdLifecycle {
+  readonly kind?: string;
   /** Once per tick, after the guidance prepared its routes. */
   prepare?(ctx: CrowdContext): void;
   /** The agent was removed or got a new goal: drop what is kept for it. */

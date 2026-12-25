@@ -83,6 +83,7 @@ interface AgentGuide {
  * share the routes of their (group, goal).
  */
 export class FlowRouteGuidance implements GuidanceProvider {
+  readonly kind: string = 'FlowRouteGuidance';
   private readonly pathfinder: Pathfinder;
   private readonly gridId: GridId;
   private readonly grid: Grid;

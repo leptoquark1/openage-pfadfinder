@@ -61,6 +61,7 @@ interface SectorState {
  * terrain.
  */
 export class DensityCostModel implements CongestionModel {
+  readonly kind: string = 'DensityCostModel';
   private smoothingTime = 2;
   private freeDensity = 0.4;
   private costPerDensity = 40;

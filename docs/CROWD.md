@@ -207,7 +207,7 @@ const copy = CrowdSimulation.restore(pathfinder, gridId, { timestep: 1 / 20, con
 - **Restore target**: Pass the same options with fresh component instances, and a pathfinder with the same terrain. The congestion model writes its surcharges back onto the grid.
 - **Mismatches**: Other options, another map size or other terrain throw a `SnapshotError` instead of diverging silently.
 - **Lockstep**: Together with `math: 'strict'`, a snapshot continues bit-identically on another JavaScript engine or in another process.
-- **Custom components**: Guidance providers and congestion models need `saveState(writer)` and `loadState(reader)` for snapshots; without them `snapshot()` throws. Modifiers, solvers and forces with state of their own implement the same pair. Every component is compared by its class and, when it exposes an `options` getter, by its options.
+- **Custom components**: Guidance providers and congestion models need `saveState(writer)` and `loadState(reader)` for snapshots; without them `snapshot()` throws. Modifiers, solvers and forces with state of their own implement the same pair. Every component is compared by its `kind` and, when it exposes an `options` getter, by its options. Without a `kind`, the class name counts, which minifiers change; set `readonly kind = 'my-guidance'` so that snapshots work across builds. A subclass of a built-in component inherits its `kind`; give it one of its own when it behaves differently.
 
 ## Extending
 
@@ -255,7 +255,7 @@ new CrowdSimulation(pathfinder, 0, {
 | `SteeringForce` | Adds an acceleration inside `SocialForceSolver`; reads the state at the start of the tick |
 | `CongestionModel` | `attach`, `observe`, `commit` (returns `stale` / `unsafe` sectors), optional `applyTerrain`, `dispose` |
 
-Every extension point may implement the optional `CrowdLifecycle` hooks: `prepare(ctx)` once per tick, `release(agent)` on `removeAgent()` and `setGoal()`, `dispose()`, and `saveState`/`loadState`. The simulation calls them on its top-level components; `SocialForceSolver` forwards them to its forces. Stateful strategies keep per-agent state in a `Map<AgentId, …>` and use it for lookups only.
+Every extension point may set a `kind`, its name in [snapshots](#snapshots), and implement the optional `CrowdLifecycle` hooks: `prepare(ctx)` once per tick, `release(agent)` on `removeAgent()` and `setGoal()`, `dispose()`, and `saveState`/`loadState`. The simulation calls them on its top-level components; `SocialForceSolver` forwards them to its forces. Stateful strategies keep per-agent state in a `Map<AgentId, …>` and use it for lookups only.
 
 Extension points see a narrow, read-only `CrowdContext`: `agents` (by dense index, valid within one tick), `neighbors`, `navigation` (costs, passability, sectors), `density`, `math` (the engine's or the strict functions, see [Determinism](#determinism)) and the tick. Providers that need the pathfinder take it in their constructor.
 

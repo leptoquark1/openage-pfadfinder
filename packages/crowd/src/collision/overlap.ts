@@ -23,6 +23,7 @@ export interface OverlapResolverOptions {
  * followed by moving the agents' corrections against the walls.
  */
 export class OverlapResolver {
+  readonly kind: string = 'OverlapResolver';
   private iterations = 4;
   private stiffness = 1;
   private readonly pos: Vec2 = { x: 0, y: 0 };

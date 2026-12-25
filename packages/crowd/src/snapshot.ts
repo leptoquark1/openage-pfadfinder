@@ -156,9 +156,13 @@ export function componentFingerprint(component: object | null | undefined): unkn
   if (!component) {
     return null;
   }
-  const { options, forces } = component as { readonly options?: unknown; readonly forces?: unknown };
+  const { kind, options, forces } = component as {
+    readonly kind?: string;
+    readonly options?: unknown;
+    readonly forces?: unknown;
+  };
   return {
-    kind: component.constructor.name,
+    kind: kind ?? component.constructor.name,
     options: options ?? null,
     ...(Array.isArray(forces) && { forces: forces.map(componentFingerprint) }),
   };

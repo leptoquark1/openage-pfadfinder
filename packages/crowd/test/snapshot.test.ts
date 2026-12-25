@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { AgentStore } from '../src/agents.ts';
+import { HoldPosition } from '../src/arrival/hold-position.ts';
+import { StepAsideReturnHome } from '../src/arrival/step-aside.ts';
+import { OverlapResolver } from '../src/collision/overlap.ts';
 import { DensityCostModel } from '../src/congestion/density-cost.ts';
 import { crowdPresets } from '../src/presets.ts';
 import { FlowRouteGuidance } from '../src/guidance/flow-route.ts';
 import { PathGuidance } from '../src/guidance/path.ts';
 import { GuidanceStatus } from '../src/guidance/types.ts';
 import { type CrowdOptions, CrowdSimulation } from '../src/simulation.ts';
+import { OrcaSolver } from '../src/solvers/orca.ts';
+import { SocialForceSolver } from '../src/solvers/social-force.ts';
 import { SNAPSHOT_FORMAT_VERSION, SnapshotError, SnapshotReader, SnapshotWriter } from '../src/snapshot.ts';
+import { PowerLawAvoidance } from '../src/steering/power-law.ts';
+import { Separation } from '../src/steering/separation.ts';
+import { SideRule } from '../src/steering/side-rule.ts';
+import { CellCenterTargets } from '../src/targets/cell-center.ts';
+import { SlotTargets } from '../src/targets/slots.ts';
 import { corridorWorld, type World } from './helpers.ts';
 
 const TERRAIN_CHANGE = [{ ne: 16, se: 10, cost: 255 }];
@@ -138,6 +148,74 @@ describe('snapshot and restore', () => {
         sim.snapshot(),
       ),
     ).toThrow(/configuration/);
+  });
+
+  it('names every built-in component independently of its class name', () => {
+    const { pathfinder } = corridorWorld();
+    const kinds = [
+      new FlowRouteGuidance(pathfinder, 0),
+      new PathGuidance(pathfinder, 0),
+      new SocialForceSolver(),
+      new OrcaSolver(),
+      new SideRule(),
+      new PowerLawAvoidance(),
+      new Separation(),
+      new CellCenterTargets(),
+      new SlotTargets(),
+      new HoldPosition(),
+      new StepAsideReturnHome(),
+      new OverlapResolver(),
+      new DensityCostModel(),
+    ].map(component => component.kind);
+    expect(kinds).toEqual([
+      'FlowRouteGuidance',
+      'PathGuidance',
+      'SocialForceSolver',
+      'OrcaSolver',
+      'SideRule',
+      'PowerLawAvoidance',
+      'Separation',
+      'CellCenterTargets',
+      'SlotTargets',
+      'HoldPosition',
+      'StepAsideReturnHome',
+      'OverlapResolver',
+      'DensityCostModel',
+    ]);
+  });
+
+  it('restores into components with other class names but the same kind', () => {
+    const snapshot = runOriginal(CONFIGURATIONS['flow routes']!, 50).sim.snapshot();
+    class RenamedGuidance extends FlowRouteGuidance {}
+    class RenamedForce extends PowerLawAvoidance {}
+    class OtherForce extends PowerLawAvoidance {
+      override readonly kind = 'other-force';
+    }
+    const restoreWith = (force: PowerLawAvoidance) =>
+      restoreInFreshWorld(
+        world => ({
+          timestep: 1 / 20,
+          guidance: new RenamedGuidance(world.pathfinder, 0),
+          solver: new SocialForceSolver({ forces: [force, new Separation()] }),
+        }),
+        snapshot,
+        false,
+      );
+    expect(restoreWith(new RenamedForce()).snapshot()).toEqual(snapshot);
+    expect(() => restoreWith(new OtherForce())).toThrow(/configuration/);
+  });
+
+  it('compares components without a kind by their class name', () => {
+    class CustomModifier {
+      apply(): void {}
+    }
+    class OtherModifier {
+      apply(): void {}
+    }
+    const withModifier = (modifier: CustomModifier) => () => ({ timestep: 1 / 20, preferredModifiers: [modifier] });
+    const snapshot = runOriginal(withModifier(new CustomModifier()), 5).sim.snapshot();
+    expect(restoreInFreshWorld(withModifier(new CustomModifier()), snapshot, false).tick).toBe(5);
+    expect(() => restoreInFreshWorld(withModifier(new OtherModifier()), snapshot, false)).toThrow(/configuration/);
   });
 
   it('rejects other terrain', () => {

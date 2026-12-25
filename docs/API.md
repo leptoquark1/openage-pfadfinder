@@ -588,6 +588,7 @@ Extension points read a `CrowdContext` with `tick`, `dt`, `agents`, `neighbors`,
 
 ```typescript
 interface CrowdLifecycle {
+  readonly kind?: string;  // identifies the component in snapshots
   prepare?(ctx: CrowdContext): void;
   release?(agent: AgentId): void;
   dispose?(): void;
@@ -596,6 +597,7 @@ interface CrowdLifecycle {
 }
 
 interface GuidanceProvider {
+  readonly kind?: string;  // identifies the component in snapshots
   prepare(ctx: CrowdContext): void;
   preferredVelocity(ctx: CrowdContext, i: number, out: Vec2): GuidanceStatus; // 'OK' | 'UNREACHABLE'
   invalidate(sectors: ReadonlySet<SectorId>, level: Invalidation): void;      // 'STALE' | 'UNSAFE'
@@ -637,6 +639,7 @@ interface ArrivalBehavior extends CrowdLifecycle {
 }
 
 interface CongestionModel {
+  readonly kind?: string;  // identifies the component in snapshots
   attach(grid: Grid, navigation: NavigationView, dt: number): void;
   observe(ctx: CrowdContext): void;
   commit(ctx: CrowdContext): CongestionCommit; // { stale, unsafe: ReadonlySet<SectorId> }

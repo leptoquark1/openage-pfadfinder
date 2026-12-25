@@ -63,6 +63,7 @@ type PathReadiness = 'ready' | 'waiting' | 'unreachable';
  * its cell is walkable.
  */
 export class PathGuidance implements GuidanceProvider {
+  readonly kind: string = 'PathGuidance';
   private readonly pathfinder: Pathfinder;
   private readonly gridId: GridId;
   private readonly grid: Grid;
