@@ -1,4 +1,4 @@
-import type { CostField, Grid, GridId, Pathfinder, Sector, SectorId, TileDelta } from '@leptoquark1/openage-pfadfinder';
+import type { Grid, GridId, Pathfinder, Sector, SectorId, TileDelta } from '@leptoquark1/openage-pfadfinder';
 import { ARRIVAL_STATUS, isGuided, STATUS_OK, STATUS_UNREACHABLE, updateStates } from './agent-states.js';
 import { AgentStore, stateCode } from './agents.js';
 import { OverlapResolver } from './collision/overlap.js';
@@ -28,7 +28,13 @@ import type { TargetAssigner } from './targets/types.js';
 import type { PreferredVelocityModifier } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
 import { cellCost, integer, nonNegative, positive } from './options.js';
-import { componentFingerprint, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
+import {
+  captureSectorCosts,
+  loadSimulation,
+  restoreSectorCosts,
+  saveSimulation,
+  type SimulationParts,
+} from './simulation-snapshot.js';
 import { nativeMath, strictMath } from './strict-math.js';
 import type { Vec2 } from './vec2.js';
 
@@ -254,7 +260,9 @@ export class CrowdSimulation {
       this.store.pvx[i] = params.velocity.x;
       this.store.pvy[i] = params.velocity.y;
     }
-    this.growHashCells(radius * 2);
+    if (radius * 2 > this.hashCellSize) {
+      this.useHashCellSize(radius * 2);
+    }
     this.hashDirty = true;
     if (params.goal) {
       this.setGoal(id, params.goal, params.target);
@@ -265,12 +273,10 @@ export class CrowdSimulation {
     return id;
   }
 
-  private growHashCells(bodyDiameter: number): void {
-    if (bodyDiameter > this.hashCellSize) {
-      this.hashCellSize = bodyDiameter;
-      this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
-      this.ctx.neighbors = this.hash;
-    }
+  private useHashCellSize(hashCellSize: number): void {
+    this.hashCellSize = hashCellSize;
+    this.hash = new SpatialHash(this.nav.width, this.nav.height, hashCellSize);
+    this.ctx.neighbors = this.hash;
   }
 
   /** Remove an agent; false if it does not exist. */
@@ -566,32 +572,12 @@ export class CrowdSimulation {
 
   snapshot(): Uint8Array {
     this.assertUsable();
-    const guidance = this.guidance;
-    const congestion = this.congestion;
-    if (!guidance.saveState || !guidance.loadState) {
-      throw new SnapshotError('the guidance cannot save its state');
-    }
-    if (congestion && (!congestion.saveState || !congestion.loadState)) {
-      throw new SnapshotError('the congestion model cannot save its state');
-    }
-    const writer = new SnapshotWriter();
-    writer.string(this.configurationFingerprint());
-    writer.numbers([this.nav.width, this.nav.height, this.nav.sectorSize]);
-    writer.number(this.tickCount);
-    writer.number(this.hashCellSize);
-    this.store.saveState(writer);
-    congestion?.saveState?.(writer);
-    writer.number(this.gridCostHash());
-    guidance.saveState(writer);
-    for (const component of this.components()) {
-      component.saveState?.(writer);
-    }
-    return writer.finish();
+    return saveSimulation(this.parts(), { tick: this.tickCount, hashCellSize: this.hashCellSize });
   }
 
   static restore(pathfinder: Pathfinder, gridId: GridId, options: CrowdOptions, snapshot: Uint8Array): CrowdSimulation {
     const simulation = new CrowdSimulation(pathfinder, gridId, options);
-    const sectorCostsBeforeRestore = simulation.captureSectorCosts();
+    const sectorCostsBeforeRestore = captureSectorCosts(simulation.grid);
     try {
       simulation.loadSnapshot(snapshot);
     } catch (error) {
@@ -602,73 +588,32 @@ export class CrowdSimulation {
     return simulation;
   }
 
-  private captureSectorCosts(): SectorCosts[] {
-    return this.grid.getSectors().map(sector => {
-      const costField = sector.getCostField();
-      return { id: sector.getId(), costField, version: costField.getVersion(), costs: costField.getCosts().slice() };
-    });
-  }
-
   private loadSnapshot(snapshot: Uint8Array): void {
-    const guidance = this.guidance;
-    const congestion = this.congestion;
-    if (!guidance.loadState) {
-      throw new SnapshotError('the guidance cannot load a state');
-    }
-    if (congestion && !congestion.loadState) {
-      throw new SnapshotError('the congestion model cannot load a state');
-    }
-    const reader = new SnapshotReader(snapshot);
-    reader.expect('configuration', this.configurationFingerprint(), reader.string());
-    const [width, height, sectorSize] = reader.numbers();
-    reader.expect('map width', this.nav.width, width!);
-    reader.expect('map height', this.nav.height, height!);
-    reader.expect('sector size', this.nav.sectorSize, sectorSize!);
-    this.tickCount = reader.number();
-    this.ctx.tick = this.tickCount;
-    this.hashCellSize = positive('hashCellSize', reader.number());
-    this.hash = new SpatialHash(this.nav.width, this.nav.height, this.hashCellSize);
-    this.ctx.neighbors = this.hash;
-    this.store.loadState(reader);
-    congestion?.loadState?.(reader);
-    reader.expect('terrain', this.gridCostHash(), reader.number());
-    guidance.loadState(reader);
-    for (const component of this.components()) {
-      component.loadState?.(reader);
-    }
-    reader.assertEnd();
+    const { tick, hashCellSize } = loadSimulation(this.parts(), snapshot);
+    this.tickCount = tick;
+    this.ctx.tick = tick;
+    this.useHashCellSize(hashCellSize);
     this.hashDirty = true;
   }
 
-  private configurationFingerprint(): string {
-    return JSON.stringify({
-      timestep: this.timestep,
+  private parts(): SimulationParts {
+    const { timestep, grid, nav, store, guidance, modifiers, solver, targets, arrival, overlap, congestion } = this;
+    return {
+      timestep,
       math: this.ctx.math === strictMath ? 'strict' : 'native',
-      neighborRadius: this.neighborRadius,
-      maxNeighbors: this.maxNeighbors,
-      arrivalRadius: this.arrivalRadius,
-      arrivalChainGap: this.chainGap,
-      stuckDistance: this.stuckDistance,
-      stuckTime: this.stuckTime,
-      guidance: componentFingerprint(this.guidance),
-      preferredModifiers: this.modifiers.map(componentFingerprint),
-      solver: componentFingerprint(this.solver),
-      targets: componentFingerprint(this.targets),
-      arrival: componentFingerprint(this.arrival),
-      overlap: componentFingerprint(this.overlap),
-      congestion: componentFingerprint(this.congestion),
-      portalCosts: this.grid.getPortalCosts() === 'terrain' ? 'terrain' : undefined,
-    });
-  }
-
-  private gridCostHash(): number {
-    let h = 0x811c9dc5;
-    for (let se = 0; se < this.nav.height; se++) {
-      for (let ne = 0; ne < this.nav.width; ne++) {
-        h = Math.imul(h ^ this.nav.cost(ne, se), 0x01000193);
-      }
-    }
-    return h >>> 0;
+      tuning: this.options,
+      grid,
+      nav,
+      store,
+      guidance,
+      modifiers,
+      solver,
+      targets,
+      arrival,
+      overlap,
+      congestion,
+      components: this.components(),
+    };
   }
 
   /**
@@ -774,22 +719,6 @@ interface MutableContext extends CrowdContext {
 }
 
 const FLOAT64_BITS = new DataView(new ArrayBuffer(8));
-
-interface SectorCosts {
-  readonly id: SectorId;
-  readonly costField: CostField;
-  readonly version: number;
-  readonly costs: Uint8Array;
-}
-
-function restoreSectorCosts(grid: Grid, sectorCosts: readonly SectorCosts[]): void {
-  for (const { id, costField, version, costs } of sectorCosts) {
-    if (costField.getVersion() !== version) {
-      costField.setCosts(costs);
-      grid.refreshPortalCosts([id]);
-    }
-  }
-}
 
 function assertTiming({ timestep, math }: CrowdOptions): void {
   positive('timestep', timestep);

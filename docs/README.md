@@ -128,7 +128,9 @@ packages/pfadfinder/                  Published library (@leptoquark1/openage-pf
   test/                               Vitest test suite
   scripts/bench.ts                    Pathfinder benchmark
 packages/crowd/                       Published crowd plugin (@leptoquark1/openage-pfadfinder-crowd)
-  src/simulation.ts                   CrowdSimulation: tick, states, snapshots
+  src/simulation.ts                   CrowdSimulation: tick and agent API
+  src/agent-states.ts                 State of each agent after the move
+  src/simulation-snapshot.ts          Save and restore a simulation
   src/guidance/                       Flow route and path guidance
   src/steering/                       Steering forces and modifiers: power law, separation, side rule
   src/solvers/                        Velocity solvers: social force, ORCA
