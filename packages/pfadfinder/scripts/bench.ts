@@ -283,22 +283,14 @@ const setCosts = (grid: Grid, tiles: Tile[], cost: number, batched: boolean) => 
   }
 };
 
-const run = (grid: Grid, costs: Uint8Array, size: number, n: number, batched: boolean): number => {
-  let t = 0;
-
-  for (let r = 0; r < ROUNDS; r++) {
-    const tiles = pick(costs, size, n);
-    const t0 = performance.now();
-
-    for (const cost of [COST_IMPASSABLE, COST_MIN]) {
-      setCosts(grid, tiles, cost, batched);
-    }
-
-    t += performance.now() - t0;
-    spinner.tick();
+/** Mean time in ms of blocking all tiles and of opening them again. */
+const timeUpdatePass = (grid: Grid, tiles: Tile[], batched: boolean): number => {
+  const t0 = performance.now();
+  for (const cost of [COST_IMPASSABLE, COST_MIN]) {
+    setCosts(grid, tiles, cost, batched);
   }
-
-  return t / ROUNDS / 2;
+  spinner.tick();
+  return (performance.now() - t0) / 2;
 };
 
 type Mode = 'single' | 'batched';
@@ -306,7 +298,7 @@ type Timing = { single: number; batched: number; factor: number };
 
 const MODES = ['single', 'batched'] as const;
 const MODE_LABEL: Record<Mode, string> = { single: 'Single', batched: 'Batched' };
-const TOTAL = SIZES.length * CHANGES.length * builds.length * MODES.length;
+const TOTAL = SIZES.length * CHANGES.length * MODES.length;
 let step = 0;
 
 /**
@@ -327,7 +319,7 @@ const eta = (() => {
   for (const size of SIZES) {
     for (const n of CHANGES) {
       for (const mode of MODES) {
-        left[mode] += stepWeight(size, n, mode) * builds.length;
+        left[mode] += stepWeight(size, n, mode);
       }
     }
   }
@@ -352,22 +344,61 @@ const eta = (() => {
 
 const round = (v: number, digits = PRECISION) => +v.toFixed(digits);
 
-/** Both modes on one build; the seed is reset so every build sees the same tile picks. */
-const measure = (build: Build, costs: Uint8Array, size: number, n: number, caseSeed: number): Timing => {
-  const grid = build.lib.buildGrid(costs.slice(), { width: size, height: size }, SECTOR_SIZE, 0);
+const median = (values: number[]): number => {
+  const sorted = values.toSorted((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+};
+
+type UpdateRun = { name: string; grid: Grid };
+
+const updateRunsOn = (costs: Uint8Array, size: number): UpdateRun[] =>
+  builds.map(({ name, lib }) => ({
+    name,
+    grid: lib.buildGrid(costs.slice(), { width: size, height: size }, SECTOR_SIZE, 0),
+  }));
+
+/**
+ * Median time per update pass of each build. All builds get the same tiles
+ * and take turns round by round, in alternating order (see `timeBuilds()`).
+ */
+const timeUpdates = (
+  runs: UpdateRun[],
+  costs: Uint8Array,
+  size: number,
+  n: number,
+  batched: boolean,
+  rounds = ROUNDS,
+): Record<string, number> => {
+  const times = new Map(runs.map(run => [run.name, [] as number[]]));
+
+  for (let r = 0; r < rounds; r++) {
+    const tiles = pick(costs, size, n);
+    for (const { name, grid } of r % 2 ? runs.toReversed() : runs) {
+      times.get(name)!.push(timeUpdatePass(grid, tiles, batched));
+    }
+  }
+
+  return Object.fromEntries(runs.map(({ name }) => [name, median(times.get(name)!)]));
+};
+
+const measure = (costs: Uint8Array, size: number, n: number, caseSeed: number): Record<string, Timing> => {
+  const runs = updateRunsOn(costs, size);
   const timed = (mode: Mode) => {
-    spinner.set(
-      `[${++step}/${TOTAL}] ${size}×${size} · ${n} changes · ${build.name} · ${MODE_LABEL[mode]}`,
-      eta(size, n, mode),
-    );
+    spinner.set(`[${++step}/${TOTAL}] ${size}×${size} · ${n} changes · ${MODE_LABEL[mode]}`, eta(size, n, mode));
     seed = caseSeed;
-    return run(grid, costs, size, n, mode === 'batched');
+    return timeUpdates(runs, costs, size, n, mode === 'batched');
   };
+  const singles = timed('single');
+  const batches = timed('batched');
 
-  const single = timed('single');
-  const batched = timed('batched');
-
-  return { single: round(single), batched: round(batched), factor: round(single / batched) };
+  return Object.fromEntries(
+    runs.map(({ name }) => {
+      const single = singles[name]!;
+      const batched = batches[name]!;
+      return [name, { single, batched, factor: single / batched }];
+    }),
+  );
 };
 
 type Result = { map: number; changes: number; timings: Record<string, Timing> };
@@ -375,18 +406,21 @@ type Result = { map: number; changes: number; timings: Record<string, Timing> };
 const results: Result[] = [];
 
 /**
- * Untimed pass per build first: each build is a separate module copy with its
- * own JIT state, and without warming up the build measured first in a case
- * (Then) is consistently slower. The seed is restored, so the maps stay the same.
+ * Untimed rounds first: each build is a separate module copy with its own
+ * JIT state. The builds take turns here too; warmed up one after the other,
+ * identical builds differ by up to 8 %. The seed is restored, so the maps
+ * stay the same.
  */
 const WARMUP_SIZE = 64;
+const WARMUP_ROUNDS = 300;
 const warmupSeed = seed;
-for (const b of builds) {
+{
   const costs = new Uint8Array(WARMUP_SIZE * WARMUP_SIZE).map(() => (rnd() < 0.15 ? COST_IMPASSABLE : COST_MIN));
-  const grid = b.lib.buildGrid(costs.slice(), { width: WARMUP_SIZE, height: WARMUP_SIZE }, SECTOR_SIZE, 0);
-  spinner.set(`Warming up ${b.name}`);
-  run(grid, costs, WARMUP_SIZE, 30, false);
-  run(grid, costs, WARMUP_SIZE, 30, true);
+  const runs = updateRunsOn(costs, WARMUP_SIZE);
+  spinner.set('Warming up');
+  for (const batched of [false, true]) {
+    timeUpdates(runs, costs, WARMUP_SIZE, 30, batched, WARMUP_ROUNDS);
+  }
 }
 seed = warmupSeed;
 
@@ -394,23 +428,11 @@ for (const size of SIZES.toReversed()) {
   for (const changes of CHANGES) {
     const costs = new Uint8Array(size * size).map(() => (rnd() < 0.15 ? COST_IMPASSABLE : COST_MIN));
     const caseSeed = seed;
-    const timings: Record<string, Timing> = {};
-
-    for (const b of builds) {
-      timings[b.name] = measure(b, costs, size, changes, caseSeed);
-    }
-
-    results.push({ map: size, changes, timings });
+    results.push({ map: size, changes, timings: measure(costs, size, changes, caseSeed) });
   }
 }
 
 // ---------------------------------------------------------------- path planning
-
-const median = (values: number[]): number => {
-  const sorted = values.toSorted((a, b) => a - b);
-  const mid = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
-};
 
 type Workload = 'first' | 'repeated' | 'shared';
 type PathRequest = { gridId: number; start: Tile; target: Tile };
@@ -522,7 +544,7 @@ planResults.sort((a, b) => b.map - a.map);
 
 spinner.stop();
 
-const speedup = (r: Result, mode: Mode) => round(r.timings.Then![mode] / r.timings.Now![mode]);
+const speedup = (r: Result, mode: Mode) => r.timings.Then![mode] / r.timings.Now![mode];
 
 // ---------------------------------------------------------------- output
 
@@ -590,7 +612,7 @@ const firstOfMap = (i: number) => i === 0 || rows[i - 1]!.map !== rows[i]!.map;
 const ratios = then
   ? results.flatMap(r => MODES.map(mode => speedup(r, mode)))
   : results.map(r => r.timings.Now!.factor);
-const MEDIAN = round(median(ratios));
+const MEDIAN = median(ratios);
 
 /** E.g. "Now is 1.12× faster than Then"; below 1 the inverse is reported as slower. */
 const summaryHead = (() => {
@@ -601,8 +623,8 @@ const summaryHead = (() => {
 const summaryDetail = `(median of ${ratios.length} cases)`;
 const summary = `${summaryHead} ${summaryDetail}`;
 
-const planSpeedup = (r: PlanResult) => round(r.timings.Then! / r.timings.Now!);
-const PLAN_MEDIAN = then ? round(median(planResults.map(planSpeedup))) : undefined;
+const planSpeedup = (r: PlanResult) => r.timings.Then! / r.timings.Now!;
+const PLAN_MEDIAN = then ? median(planResults.map(planSpeedup)) : undefined;
 const planSummary =
   PLAN_MEDIAN === undefined
     ? undefined
