@@ -3,7 +3,7 @@ import { COLORS } from '../../../theme.js';
 import type { View } from '../../layout.js';
 import type { GuideModel } from '../../model/types.js';
 import { COLS, ROWS, SECTOR_SIZE, SECTORS_X } from '../../scenarios.js';
-import type { Scene } from '../../story/scene.js';
+import type { Box, Scene } from '../../story/scene.js';
 import { INK } from '../ink.js';
 import { clamp01, lerp, px, py, rgba, smooth, text } from '../primitives.js';
 
@@ -112,52 +112,52 @@ export function drawCells(
   costLabels: boolean,
 ): void {
   const { costs } = model.scenario;
-  const folding = scene.fold < 1;
-  const covered = new Set<number>();
-  model.fields.forEach((field, i) => {
-    if ((scene.fieldWrites[i] ?? 0) > 0) {
-      covered.add(field.sector);
-    }
-  });
+  const covered = sectorsWithFieldWrites(model, scene);
+  const labelled = costLabels && scene.fold >= 1 && v.s >= 26;
 
   for (let se = 0; se < ROWS; se++) {
     for (let ne = 0; ne < COLS; ne++) {
-      const idx = ne + se * COLS;
+      const cost = costs[ne + se * COLS]!;
       const sector = Math.floor(ne / SECTOR_SIZE) + Math.floor(se / SECTOR_SIZE) * SECTORS_X;
       const built = clamp01(scene.slices - sector);
       const lift = Math.sin(built * Math.PI);
-      let x = ne;
-      let y = se - lift * 0.14;
-      let w = 1;
-      let h = 1;
-      if (folding) {
-        const p = smooth(clamp01((scene.fold * (ROWS + 6) - se) / 6));
-        x = lerp(idx / ROWS, ne, p);
-        y = lerp(STRIP_Y, se, p);
-        w = lerp(1 / ROWS, 1, p);
-        h = lerp(0.7, 1, p);
-      }
-      const gap = w > 0.5 && v.s > 10 ? 1 : 0;
+      const box = foldingCellBox(ne, se, scene.fold, lift);
       ctx.globalAlpha = 1 - scene.frames * (1 - built) * 0.55;
-      paintCell(
-        ctx,
-        px(v, x) + gap / 2,
-        py(v, y) + gap / 2,
-        w * v.s - gap,
-        h * v.s - gap,
-        costs[idx]!,
-        (ne + se) % 2 === 0,
-      );
-      if (lift > 0.01) {
-        ctx.fillStyle = rgba(INK.chain, lift * 0.24);
-        ctx.fillRect(px(v, x), py(v, y), v.s, v.s);
-      }
-      if (costLabels && !folding && v.s >= 26 && !covered.has(sector)) {
-        costLabel(ctx, costs[idx]!, px(v, x), py(v, y), v.s);
+      drawCell(ctx, box, cost, (ne + se) % 2 === 0, lift, v);
+      if (labelled && !covered.has(sector)) {
+        costLabel(ctx, cost, px(v, box.x), py(v, box.y), v.s);
       }
     }
   }
   ctx.globalAlpha = 1;
+}
+
+function sectorsWithFieldWrites(model: GuideModel, scene: Scene): Set<number> {
+  return new Set(model.fields.filter((_, i) => (scene.fieldWrites[i] ?? 0) > 0).map(field => field.sector));
+}
+
+function foldingCellBox(ne: number, se: number, fold: number, lift: number): Box {
+  if (fold >= 1) {
+    return { x: ne, y: se - lift * 0.14, w: 1, h: 1 };
+  }
+  const p = smooth(clamp01((fold * (ROWS + 6) - se) / 6));
+  return {
+    x: lerp((ne + se * COLS) / ROWS, ne, p),
+    y: lerp(STRIP_Y, se, p),
+    w: lerp(1 / ROWS, 1, p),
+    h: lerp(0.7, 1, p),
+  };
+}
+
+function drawCell(ctx: CanvasRenderingContext2D, box: Box, cost: number, alt: boolean, lift: number, v: View): void {
+  const x = px(v, box.x);
+  const y = py(v, box.y);
+  const gap = box.w > 0.5 && v.s > 10 ? 1 : 0;
+  paintCell(ctx, x + gap / 2, y + gap / 2, box.w * v.s - gap, box.h * v.s - gap, cost, alt);
+  if (lift > 0.01) {
+    ctx.fillStyle = rgba(INK.chain, lift * 0.24);
+    ctx.fillRect(x, y, v.s, v.s);
+  }
 }
 
 function costLabel(ctx: CanvasRenderingContext2D, cost: number, x: number, y: number, size: number): void {
