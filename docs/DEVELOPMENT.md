@@ -1,7 +1,7 @@
 
 ## Development
 
-Requires Node.js `>=20`. The workspace builds, lints and tests both packages and the demo together.
+Requires Node.js 22.18 or later, 24 or 26 and later (`engines` in the root `package.json`). The workspace builds, lints and tests both packages and the demo together.
 
 ```bash
 pnpm install
