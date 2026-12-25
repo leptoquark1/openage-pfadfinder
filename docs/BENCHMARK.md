@@ -64,9 +64,12 @@ Planning measures the first requests on an empty cache, repeated requests on a
 filled one, and many units heading for one shared target.
 
 The `benchmark` job in [ci.yml](../.github/workflows/ci.yml) runs
-`pnpm benchmark latest` on PRs that change the package and fails on exit code.
+`pnpm benchmark latest` on PRs that change the package. It repeats a failed run up to two times
+and fails only when all three runs exit with an error.
 
-> Runners are noisy, so rerun a failed job before looking for a regression.
+> Runners are noisy: in 80 comparisons of identical builds on four runners, the median speedup was
+> between 0.94 and 1.04, and 2 of them exceeded the 5 % margin. Three failures in a row therefore
+> point to a real slowdown.
 
 ## Crowd
 
