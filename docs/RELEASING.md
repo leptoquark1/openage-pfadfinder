@@ -30,13 +30,17 @@ Enforced by the **Changeset rules** step in
 [ci.yml](../.github/workflows/ci.yml), compared against the PR's base branch.
 "Package changed" is defined by `changedFilePatterns` in
 [.changeset/config.json](../.changeset/config.json); its patterns are relative
-to each package directory and must stay in sync with `RELEASE_RE` in ci.yml.
+to each package directory and must stay in sync with the paths in
+[detect-changes.sh](../.github/scripts/detect-changes.sh).
 
 ## CI
 
 CI runs the same steps as `pnpm check`: lint, typecheck, tests with coverage,
 build and package validation. Only PRs that change nothing but documentation
 (`*.md`, `docs/`, `LICENSE`) skip them.
+
+`.github/scripts/detect-changes.sh [base]` prints what CI detects for the current
+branch, compared against `origin/main` by default.
 
 ## Release flow
 

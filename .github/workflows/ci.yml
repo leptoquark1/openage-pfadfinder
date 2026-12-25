@@ -12,6 +12,7 @@ on:
       - '!packages/**/scripts/**'
       - '!.github/**'
       - '.github/workflows/ci.yml'
+      - '.github/scripts/**'
   pull_request:
 
 permissions:
@@ -40,120 +41,28 @@ jobs:
 
       - name: Detect changes
         id: changed
+        if: github.event_name == 'pull_request'
         env:
-          EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          set -euo pipefail
-
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "install=true" >> "$GITHUB_OUTPUT"
-            echo "lint=true" >> "$GITHUB_OUTPUT"
-            echo "lib=true" >> "$GITHUB_OUTPUT"
-            echo "demo=true" >> "$GITHUB_OUTPUT"
-            echo "release_changed=false" >> "$GITHUB_OUTPUT"
-            echo "changeset_added=false" >> "$GITHUB_OUTPUT"
-            echo "check_changesets=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Diff against the PR's actual base branch. --no-renames reports a rename
-          # as delete + add, so both the old and the new path are seen; no
-          # --diff-filter, so deletions count as changes too.
-          BASE="origin/$BASE_REF"
-          STATUS="$(git diff --name-status --no-renames "$(git merge-base "$BASE" HEAD)")"
-          FILES="$(printf '%s\n' "$STATUS" | cut -f2- | sed '/^$/d')"
-
-          echo "Changed files (vs $BASE):"
-          printf '%s\n' "$STATUS"
-
-          # Docs never trigger a verify step.
-          DOCS_ONLY_RE='(\.md$|^docs/|^LICENSE$)'
-          # Workspace-wide inputs (dependencies, toolchain, this workflow): verify everything.
-          SHARED_RE='^(package\.json|pnpm-[^/]+\.yaml|tsconfig\.base\.json|vitest\.shared\.ts|biome\.json|\.nvmrc|\.npmrc|\.github/workflows/ci\.yml)$'
-          # Library sources, tests, scripts and configs.
-          LIB_RE='^packages/'
-          # Apps (the demo bundles the library, so library changes rebuild it too).
-          APPS_RE='^apps/'
-          # Files Biome checks (see files.includes in biome.json).
-          LINT_RE='\.(js|mjs|cjs|ts|tsx)$'
-          # Paths that change the published package and therefore need a changeset.
-          # Must match changedFilePatterns in .changeset/config.json (which are
-          # relative to the package directory).
-          RELEASE_RE='^packages/(pfadfinder|crowd)/(src/|package\.json$)'
-          CHANGESET_RE='^\.changeset/[^/]+\.md$'
-
-          # Capture matches instead of piping into `grep -q`: with pipefail, an early
-          # grep exit can SIGPIPE the producer and turn a match into a failure.
-          RELEASE_FILES="$(printf '%s\n' "$FILES" | grep -E "$RELEASE_RE" || true)"
-          NON_DOCS_FILES="$(printf '%s\n' "$FILES" | grep -vE "$DOCS_ONLY_RE" || true)"
-          SHARED_FILES="$(printf '%s\n' "$NON_DOCS_FILES" | grep -E "$SHARED_RE" || true)"
-          LIB_FILES="$(printf '%s\n' "$NON_DOCS_FILES" | grep -E "$LIB_RE" || true)"
-          APPS_FILES="$(printf '%s\n' "$NON_DOCS_FILES" | grep -E "$APPS_RE" || true)"
-          LINT_FILES="$(printf '%s\n' "$NON_DOCS_FILES" | grep -E "$LINT_RE" || true)"
-          # Only added/modified changesets count; deleting one never bumps a version.
-          ADDED_CHANGESETS="$(printf '%s\n' "$STATUS" \
-            | awk -F'\t' '$1 ~ /^[AM]$/ { print $2 }' \
-            | grep -E "$CHANGESET_RE" | grep -vE '^\.changeset/README\.md$' || true)"
-
-          if [ -n "$RELEASE_FILES" ]; then
-            echo "release_changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "release_changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          LIB=false; DEMO=false; LINT=false
-          if [ -n "$SHARED_FILES" ]; then LIB=true; DEMO=true; LINT=true; fi
-          # Release files always verify the library (and need the install for `changeset status`).
-          if [ -n "$LIB_FILES" ] || [ -n "$RELEASE_FILES" ]; then LIB=true; DEMO=true; fi
-          if [ -n "$APPS_FILES" ]; then DEMO=true; fi
-          if [ -n "$LINT_FILES" ] || [ -n "$LIB_FILES" ] || [ -n "$APPS_FILES" ]; then LINT=true; fi
-
-          INSTALL=false
-          if [ "$LIB" = "true" ] || [ "$DEMO" = "true" ] || [ "$LINT" = "true" ]; then INSTALL=true; fi
-
-          {
-            echo "install=$INSTALL"
-            echo "lint=$LINT"
-            echo "lib=$LIB"
-            echo "demo=$DEMO"
-          } >> "$GITHUB_OUTPUT"
-          echo "Verify scopes: lint=$LINT lib=$LIB demo=$DEMO"
-          if [ "$INSTALL" = "false" ]; then
-            echo "::notice::No verify-relevant files changed. Skipping dependency install and verify steps."
-          fi
-
-          if [ -n "$ADDED_CHANGESETS" ]; then
-            echo "changeset_added=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changeset_added=false" >> "$GITHUB_OUTPUT"
-          fi
-
-          # The version PR opened by the release workflow bumps package.json and
-          # consumes the changesets itself; the rules do not apply to it.
-          case "$HEAD_REF" in
-            changeset-release/*) echo "check_changesets=false" >> "$GITHUB_OUTPUT" ;;
-            *) echo "check_changesets=true" >> "$GITHUB_OUTPUT" ;;
-          esac
+        run: .github/scripts/detect-changes.sh "origin/$BASE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Install pnpm
-        if: steps.changed.outputs.install == 'true'
+        if: steps.changed.outputs.verify != 'false'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # ratchet:pnpm/action-setup@v6
 
       - name: Setup Node.js
-        if: steps.changed.outputs.install == 'true'
+        if: steps.changed.outputs.verify != 'false'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # ratchet:actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: pnpm
 
       - name: Install dependencies
-        if: steps.changed.outputs.install == 'true'
+        if: steps.changed.outputs.verify != 'false'
         run: pnpm install --frozen-lockfile
 
       - name: Changeset rules
-        if: steps.changed.outputs.check_changesets == 'true'
+        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'changeset-release/')
         env:
           BASE_REF: ${{ github.base_ref }}
           RELEASE_CHANGED: ${{ steps.changed.outputs.release_changed }}
@@ -169,36 +78,28 @@ jobs:
           fi
 
       - name: Lint
-        if: steps.changed.outputs.lint == 'true'
+        if: steps.changed.outputs.verify != 'false'
         run: pnpm lint
 
-      # The demo consumes the library from its built dist output.
-      - name: Build library
-        if: steps.changed.outputs.lib == 'true' || steps.changed.outputs.demo == 'true'
+      # The demo consumes the packages from their built dist output.
+      - name: Build packages
+        if: steps.changed.outputs.verify != 'false'
         run: pnpm build
 
-      - name: Typecheck packages
-        if: steps.changed.outputs.lib == 'true'
-        run: pnpm -r --filter './packages/*' typecheck
+      - name: Typecheck
+        if: steps.changed.outputs.verify != 'false'
+        run: pnpm typecheck
 
-      - name: Typecheck demo
-        if: steps.changed.outputs.demo == 'true'
-        run: pnpm --filter @leptoquark1/openage-pfadfinder-demo typecheck
-
-      - name: Test packages (with coverage thresholds)
-        if: steps.changed.outputs.lib == 'true'
-        run: pnpm -r --filter './packages/*' test:coverage
-
-      - name: Test demo
-        if: steps.changed.outputs.demo == 'true'
-        run: pnpm --filter @leptoquark1/openage-pfadfinder-demo test
+      - name: Test (packages with coverage thresholds)
+        if: steps.changed.outputs.verify != 'false'
+        run: pnpm test:coverage
 
       - name: Build demo
-        if: steps.changed.outputs.demo == 'true'
+        if: steps.changed.outputs.verify != 'false'
         run: pnpm --filter @leptoquark1/openage-pfadfinder-demo build
 
-      - name: Validate package
-        if: steps.changed.outputs.lib == 'true'
+      - name: Validate packages
+        if: steps.changed.outputs.verify != 'false'
         run: pnpm check:package
 
   benchmark:
