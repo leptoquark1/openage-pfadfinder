@@ -116,4 +116,22 @@ describe('flow fields stay current', () => {
     const target = world.getTarget()!;
     expect(world.getMobs()[0]!.route?.getTarget()).toEqual({ ne: target.ne, se: target.se });
   });
+
+  it('drops routes planned between a cost change and the planning tick', () => {
+    const world = new World();
+    world.resize(32, 32);
+    world.setCrowdHandling(false);
+    world.setTargetAt(px(28), px(10));
+    world.addMob(px(2), px(10));
+    const tick = plan(world, 1, 2);
+
+    for (let se = 0; se < 31; se++) {
+      world.paintWall(px(16), px(se));
+    }
+    world.step(0, tick * 100 - 50);
+    plan(world, tick, 1);
+
+    expect(traceEndsAtTarget(world, 0)).toBe(true);
+    expect(world.getMobs()[0]!.trace.some(c => c.ne === 16 && c.se < 31)).toBe(false);
+  });
 });

@@ -43,7 +43,7 @@ describe('determinism check', () => {
     const world = busyWorld('socialForce');
     run(world, 60, 0);
     world.startDeterminismCheck(100);
-    const check = (world as unknown as { determinismCheck: DeterminismCheck }).determinismCheck;
+    const check = (world as unknown as { motion: { determinismCheck: DeterminismCheck } }).motion.determinismCheck;
     check.shadow.simulation.teleport(world.getMobs()[0]!.agent, { x: 3.5, y: 12.5 });
     run(world, 120, 1000);
     const report = world.getDeterminismReport()!;

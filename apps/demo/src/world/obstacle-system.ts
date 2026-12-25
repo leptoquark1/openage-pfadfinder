@@ -67,6 +67,19 @@ export class ObstacleSystem {
     return this.list.some(o => rangeContains(cellsUnderBox(o.x, o.y, o.size), ne, se));
   }
 
+  /**
+   * True when a cell is impassable to mobs: outside the view, a wall or
+   * currently covered by an obstacle. Checked against live positions, because
+   * the grid only follows on the planning tick and steering reacts in between.
+   */
+  isCellBlocked(cell: Waypoint): boolean {
+    return !this.layers.isInView(cell) || this.layers.isWall(cell) || this.covers(cell);
+  }
+
+  nearestFreeCell(from: Waypoint): Waypoint | null {
+    return this.layers.nearestFreeCell(from, cell => this.isCellBlocked(cell));
+  }
+
   cellsCoveredWithin(range: CellRange): Waypoint[] {
     return this.list.flatMap(o => cellsIn(intersect(cellsUnderBox(o.x, o.y, o.size), range)));
   }
