@@ -150,5 +150,5 @@ docs/                                 This documentation
 
 The demo in `apps/demo` uses both packages. The playground shows the pathfinder's flow fields with targets, roaming mobs
 and moving obstacles. The crowd scene runs groups of mobs on the crowd package; its panel switches every crowd strategy
-and option live, and the performance panel offers a determinism check. Section 10 of the
-[architecture document](ARCHITECTURE.md) describes it in detail.
+and option live, and the performance panel offers a determinism check. The [demo README](../apps/demo/README.md)
+describes the interface, section 10 of the [architecture document](ARCHITECTURE.md) the use of the packages.

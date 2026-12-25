@@ -848,81 +848,48 @@ Some public members are no longer used by the library code. Removing them would 
 `apps/demo` shows the library under load and plans **no routes of its own**. Both of its parts go through the public
 API:
 
-- The **playground** (`World`) keeps one global cost layer, syncs it with `buildGrid` and `Grid.updateCosts`, and moves
-  its mobs as a crowd with the [crowd plugin](#13-the-crowd-plugin), which gets every route from
-  `Pathfinder.getFlowRoute()`.
+- The **playground** keeps one global cost layer, syncs it with `buildGrid` and `Grid.updateCosts`, and gets every route
+  from `Pathfinder.getFlowRoute()`. Its mobs move as a crowd with the [crowd plugin](#13-the-crowd-plugin), or one by one
+  along their routes when crowd behavior is off.
 - The **guide** runs the real `Pathfinder` and `portalAStar` and records what they do. Its tests compare the recordings
   with the library.
 
-Every mob is an agent of a `CrowdSimulation`. Its `FlowRouteGuidance` shares routes between the mobs that can use them
-and plans new ones within a budget; avoidance, lanes (side rule) and walls are the plugin's. Incremental cost updates go
+Cost changes are applied **incrementally**: the planning tick updates the changed sectors only. With a crowd they go
 through `CrowdSimulation.applyTerrain()`, so routes over changed sectors are replanned at once and, with the congestion
 toggle on, terrain and density surcharges stay apart. A grid built from scratch (first build, resize, reset) or changed
 crowd settings get a new crowd with every mob at its position.
 
-Next to the playground ("Sandbox") the demo has a crowd simulation scene ("Crowds", `CrowdScene` in
-`apps/demo/src/world/scene.ts`, a `World` with groups): groups of mobs with a start, a goal, a size, a speed (with
-spread) and a start delay walk to their goals and come to rest there. A run is started, paused and restarted from its
-panel, at 0.25× to 4× speed, and ends once every group arrived or every mob that has not arrived has been stuck for
-2 s. It opens with the "crossing" template: four groups of 30 ± 20 % mobs, each from a corner to the opposite one. The "parking" template parks one group around the center; a second group sets off 8 s later and crosses it, which
-shows stepping aside and returning home with the ORCA preset.
-Walls, terrain and moving obstacles are edited as in the playground; mobs come from the groups only. The Start and
-Goal tools move the selected group's start and goal. A change to a group's size, start, speed or delay (or a new
-group) takes effect at once: in the setup the mobs are placed again, otherwise the scene restarts with them once the
-changes have paused for 300 ms (a dragged slider restarts once); names and goals change without a restart. `World` offers the hooks for it: `goalFor()`, `onArrived()`, a time scale and pause.
+`SandboxScene` and `CrowdScene` each hold a `World`. The `World` coordinates one module per concern:
 
-What stays in the demo is the world around the crowd: walls, labyrinths, terrain, moving obstacles (a
-`PreferredVelocityModifier` of the demo keeps mobs off them between planning ticks with every velocity solver, and the
-planning tick stamps them into the cost layer), the respawn of arrived mobs and the terrain slowdown (`setMaxSpeed()` by
-the cost of the mob's cell). The crowd panel (always shown in the crowd scene, draggable like the simulation panel)
-offers a strategy dropdown (social force standard or calibrated, ORCA for RTS units, the default), one implementation per axis
-(guidance, velocity solver, target model, behavior after arrival, side rule), the math mode (native or strict lockstep),
-the planning interval and congestion. Its controls come from a declarative parameter schema (`CROWD_PARAMETERS`) that
-lists every option of every implementation; the panel shows the options of the active implementations in sections that
-start collapsed, except the simulation section, and list every option of their implementation. The axes guidance,
-velocity solver, target model and behavior after arrival, with the sections of the flow field, the single path, ORCA,
-slots and step aside, sit in the collapsible Axes section under the strategy dropdown; the side rule switch sits in the side rule section. Options change the running instances through `configure()`; another implementation
-on an axis, the side rule on or off, congestion or the math mode build a new crowd that keeps positions and
-velocities. Mobs that step aside get their own color; the Targets overlay draws every mob's target point and home,
-with a line from a yielding mob to its home. The performance panel's determinism check restores a snapshot of the crowd
-into a shadow crowd on a pathfinder of its own, forwards every mutating call to both and reports the differing agents
-and the largest position deviation, which must stay 0; a grid or crowd rebuild ends it. A mob counts as
-blocked when the library has no route for it. The traces and the flow overlay show the routes the agents follow
-(`FlowRouteGuidance.getRoute()`), so sectors no mob's route passes through show no arrows; the view panel top right
-switches both on and off and shows the playground's hints (no target, mobs without a path). The target and mobs (in the
-crowd scene: goal and start), walls, moving and patrol obstacles and terrain are placed and painted with the paint panel
-at the bottom center of the canvas, which ends with the reset button; a second click on the active tool or Escape deselects it and leaves the plain crosshair; a popover on its wall button
-holds the maze and the scattered walls (scatter rewrites the cells around the target, so it is disabled without one and in the crowd scene). The scene
-switch top left toggles between the playground and the crowd scene; the credits bottom left sit beside the share button and the link to
-the guide, and the performance panel bottom right is collapsed to a gauge icon until opened. Every control is a HUD element on the canvas, there is no toolbar.
+| Module in `apps/demo/src/world/` | Responsibility |
+| -------------------------------- | -------------- |
+| `map-layers.ts`                  | Walls, terrain, labyrinth and scattered walls |
+| `obstacle-system.ts`             | Moving and patrolling obstacles |
+| `grid-sync.ts`                   | Changed cells, full and incremental grid updates |
+| `mob-motion.ts`                  | Crowd steps, direct routes, determinism check |
+| `route-overlay.ts`               | Traces and flow cells for the canvas |
 
 ```mermaid
 flowchart TD
-    subgraph UI["React"]
-        App["App"] --> Canvas["PathfinderCanvas"]
-        Canvas --> Perf["PerfPanel"]
-        Canvas --> Paint["PaintPanel"]
-        Canvas --> View["ViewPanel"]
-        Canvas --> SceneSw["SceneSwitch"]
-        Canvas --> Footer["FooterBar"]
-    end
+    Canvas["PathfinderCanvas"] -- "step() per frame" --> Scene["SandboxScene or CrowdScene"]
+    Scene --> World
 
-    Canvas -- "step() per frame" --> World
-
-    subgraph World["World"]
-        Obstacles["moveObstacles()"] --> Plan{"100 ms since<br/>last planning?"}
-        Plan -- yes --> Rebuild["rebuildGrid()<br/>only after changes"]
-        Rebuild --> CrowdPlan["crowd.plan()<br/>after changes"]
-        CrowdPlan --> Trace["traceMob()<br/>at most 12 per tick"]
-        Trace --> Mobs["moveMobs()<br/>fixed crowd steps"]
+    subgraph World["World.step()"]
+        Obstacles["ObstacleSystem.move()"] --> Plan{"Planning interval<br/>over?"}
+        Plan -- yes --> Sync["MobMotion.syncGrid()<br/>only after changes"]
+        Sync --> CrowdPlan["MobMotion.plan()<br/>after changes"]
+        CrowdPlan --> Trace["RouteOverlay.refresh()<br/>at most 12 traces per tick"]
+        Trace --> Mobs["MobMotion.step()<br/>fixed crowd steps"]
         Plan -- no --> Mobs
     end
 
-    Rebuild -. "buildGrid, applyTerrain" .-> Crowd["openage-pfadfinder-crowd"]
+    Sync -. "buildGrid, applyTerrain" .-> Crowd["openage-pfadfinder-crowd"]
     CrowdPlan -.-> Crowd
     Mobs -. "step, getPosition" .-> Crowd
     Crowd -. "getFlowRoute, FlowRoute.next" .-> Library["openage-pfadfinder"]
 ```
+
+The [demo README](../apps/demo/README.md) describes the user interface.
 
 ## 11. Build, quality and release
 
