@@ -832,7 +832,9 @@ Anyone using or extending the package should know these properties:
   (`16² × 254 = 65024`); larger ones only do on long detours over expensive terrain.
 - **Computation is synchronous.** Large updates and many first-time integrations run on the calling thread.
 
-Some public members are no longer used by the library code. Removing them would be a breaking change:
+Some public members are no longer used by the library code. Removing them would be a breaking change. All except
+`Portal.matches()`, both `getExits()` and the unused parameters are marked `@deprecated`, as are the entry exports
+`BinaryHeap` and `bresenhamLine`:
 
 | Area               | Members                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------ |

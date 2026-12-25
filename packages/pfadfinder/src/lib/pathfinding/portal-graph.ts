@@ -16,11 +16,17 @@ export interface PortalStarResult {
  */
 export class PortalNode {
   readonly portal: Portal;
+  /** @deprecated Always unset: the search keeps its state in `search`. */
   entrySector: SectorId | undefined;
+  /** @deprecated Always unset: the search keeps its state in `search`. */
   futureCost = 0;
+  /** @deprecated Always unset: the search keeps its state in `search`. */
   currentCost = 0;
+  /** @deprecated Always unset: the search keeps its state in `search`. */
   heuristicCost = 0;
+  /** @deprecated Always unset: the search keeps its state in `search`. */
   wasBest = false;
+  /** @deprecated Always unset: the search keeps its state in `search`. */
   prevPortal: PortalNode | undefined;
   /** The node map `initExits()` was given; exits are limited to its nodes. */
   private nodeMap: ReadonlyMap<PortalId, PortalNode> | undefined;
@@ -28,6 +34,7 @@ export class PortalNode {
   search: PortalSearchNode | undefined;
 
   constructor(portal: Portal);
+  /** @deprecated Use `new PortalNode(portal)`; the search keeps its state in `search`. */
   constructor(
     portal: Portal,
     entrySector: SectorId,
@@ -105,6 +112,8 @@ export class PortalNode {
 
   /**
    * Backtrace from this node to the start, collecting portals.
+   *
+   * @deprecated Use `portals` of the `portalAStar()` result.
    */
   generateBacktrace(): Portal[] {
     const path: Portal[] = [];

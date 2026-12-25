@@ -41,6 +41,7 @@ export class FlowField {
     this.cells = new Uint8Array(size * size).fill(FLOW_INIT);
   }
 
+  /** @deprecated Use `build()`. */
   constructorFromIntegration(integrationField: IntegrationField) {
     this.build(integrationField);
   }
@@ -178,6 +179,7 @@ export class FlowField {
     return copy;
   }
 
+  /** @deprecated Without a replacement: the library stores portal fields without these flags. */
   resetDynamicFlags(): void {
     const mask = 0xff & ~FLOW_LOS_MASK;
     for (let i = 0; i < this.cells.length; i++) {

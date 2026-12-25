@@ -71,6 +71,7 @@ export class FieldCache {
     return this.cache.delete(key);
   }
 
+  /** @deprecated Use `get()`. */
   isCached(key: CacheKey): boolean {
     return this.cache.has(key);
   }
@@ -79,18 +80,22 @@ export class FieldCache {
     return this.cache.get(key);
   }
 
+  /** @deprecated Use `get()?.integrationField`. */
   getIntegrationField(key: CacheKey): IntegrationField | undefined {
     return this.cache.get(key)?.integrationField;
   }
 
+  /** @deprecated Use `get()?.flowField`. */
   getFlowField(key: CacheKey): FlowField | undefined {
     return this.cache.get(key)?.flowField;
   }
 
+  /** @deprecated Use `get()?.costFieldVersion`. */
   getCostFieldVersion(key: CacheKey): number | undefined {
     return this.cache.get(key)?.costFieldVersion;
   }
 
+  /** @deprecated Set `costFieldVersion` on the entry from `get()`. */
   setCostFieldVersion(key: CacheKey, version: number): void {
     const entry = this.cache.get(key);
     if (entry) {
@@ -124,6 +129,7 @@ export class FieldCache {
   }
 }
 
+/** @deprecated Without a replacement: any string or number works as a `CacheKey`. */
 export function makeCacheKey(portalId: number, sectorId: number): CacheKey {
   return `${portalId}:${sectorId}`;
 }

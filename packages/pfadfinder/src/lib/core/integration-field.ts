@@ -75,6 +75,7 @@ export class IntegrationField {
     return copy;
   }
 
+  /** @deprecated Without a replacement: the library stores portal fields without these flags. */
   resetDynamicFlags(): void {
     const mask = ~(INTEGRATE_LOS_MASK | INTEGRATE_WAVEFRONT_BLOCKED_MASK | INTEGRATE_FOUND_MASK) & 0xff;
     for (let i = 0; i < this.flags.length; i++) {

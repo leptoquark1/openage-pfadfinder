@@ -14,7 +14,7 @@ Coordinates are `{ ne, se }` tile deltas (`ne` = east/west axis, `se` = south/no
 6. [Core fields: `CostField`, `IntegrationField`, `FlowField`, `Integrator`](#core-fields-costfield-integrationfield-flowfield-integrator)
 7. [Field cache](#field-cache)
 8. [Path results](#path-results)
-9. [Internal utilities (exported for reuse)](#internal-utilities-exported-for-reuse)
+9. [Internal utilities (deprecated exports)](#internal-utilities-deprecated-exports)
 10. [Shared types, constants and helpers](#shared-types-constants-and-helpers)
 11. [Crowd plugin](#crowd-plugin)
 
@@ -118,15 +118,14 @@ A* search data for one portal, pre-built by `grid.initPortalNodes()`.
 
 | Member | Description |
 | ------ | ----------- |
-| `constructor(portal)` / `constructor(portal, entrySector, prev, pastCost, heuristicCost)` | Two overloads: bare node (from the grid) or search-state wrapper. |
-| `portal`, `entrySector` | The portal and the sector it was entered from (undefined on start nodes). |
-| `currentCost`, `heuristicCost`, `futureCost`, `wasBest` | A* bookkeeping. |
-| `prevPortal` | Previous node in the search tree. |
+| `constructor(portal)` / `constructor(portal, entrySector, prev, pastCost, heuristicCost)` | Two overloads: bare node (from the grid) or search-state wrapper (deprecated). |
+| `portal` | The portal. |
+| `entrySector`, `currentCost`, `heuristicCost`, `futureCost`, `wasBest`, `prevPortal` | Deprecated: the search keeps its state in `search`. |
 | `search` | This node's state while `portalAStar()` runs; `undefined` between searches. |
 | `exits: Map<SectorId, Map<PortalId, number>>` | Cost to each reachable exit portal, per side of this portal (two portals between the same sectors are exits of each other on both sides at different distances). Read-only and built fresh on every read from the sectors' exit tables (see `Sector.connectExits()`); for inspection, A* reads the tables directly. |
 | `initExits(nodeMap)` | Limit the exits to portals with a node in `nodeMap`; before the first call a node has no exits. Called by the grid. |
 | `getExits(sectorId)` | Exit costs for one side, restricted to portals in the node map given to `initExits()`. |
-| `generateBacktrace()` | Portal chain from this node back to the start. |
+| `generateBacktrace()` | Deprecated: use `portals` of the `portalAStar()` result. |
 | `static distanceCost(a, b)` / `static heuristicCost(a, b)` | `round(euclidean × 10)`. |
 | `static localToGlobal(grid, sectorId, localNe, localSe)` | Sector-local → global tile coordinates. |
 
@@ -307,7 +306,7 @@ Accumulated cost from the target, per cell: `Uint16Array` costs + `Uint8Array` f
 | `getSize()` | Edge length. |
 | `getCost(idx)`, `getFlags(idx)`, `getCosts(): Uint16Array`, `getFlagsArray(): Uint8Array` | Raw accessors (live views). |
 | `reset()` / `clone()` | Clear to initial state / deep copy (used by the cache's copy-on-read semantics). |
-| `resetDynamicFlags()` | Clear LOS/wavefront flags but keep costs — cached portal fields are stored in this state. |
+| `resetDynamicFlags()` | Deprecated. Clear LOS/wavefront flags but keep costs — cached portal fields are stored in this state. |
 | `integrateLos(costField, target): number[]` | Phase 1: wavefront + Bresenham shadowcasting; marks reachable cells with the LOS flag and returns the blocked wavefront for cost integration. |
 | `integrateLosPortal(costField, other, otherSectorId, portal, target)` | Same for a sector entered through a portal: the LOS/wavefront flags of the portal cells are taken over from the neighboring sector's integration field (`other`), and the wave starts from the portal cells that see the target. `target` is in this sector's local frame and may lie outside it. On its own it only reaches cells in sight of the target, so run it on a field `integrateCostPortal()` has filled, as `Integrator.integratePortal()` does. |
 | `integrateCost(costField, target)` | Phase 2 without LOS: Dijkstra-like 4-connected cost accumulation from the target. |
@@ -321,14 +320,14 @@ Per-cell direction toward the lowest-cost neighbor: one byte per cell with a 4-b
 | Member | Description |
 | ------ | ----------- |
 | `new FlowField(size)` | Empty field. |
-| `constructorFromIntegration(integrationField)` | Same as `build(integrationField)`; the library does not use it. |
+| `constructorFromIntegration(integrationField)` | Deprecated: use `build(integrationField)`. |
 | `getSize()` | Edge length. |
 | `getCell(idx)` / `getCell(x, y)`, `getCells(): Uint8Array` | Raw cell access (live view). |
 | `getDir(idx): FlowDir` | Direction nibble only. |
 | `build(integrationField)` | Gradient-descent build over the integration costs. |
 | `buildPortal(integrationField, other, otherSectorId, portal)` | Build with fixed flow directions on the portal cells pointing into the connected sector. |
 | `reset()` / `clone()` | Clear to `FLOW_INIT` / deep copy. |
-| `resetDynamicFlags()` | Clear LOS flags (cached portal fields are stored without them). |
+| `resetDynamicFlags()` | Deprecated. Clear LOS flags (cached portal fields are stored without them). |
 | `transferDynamicFlags(integrationField)` | Copy the integration field's LOS marks onto this flow field. |
 
 ### `Integrator`
@@ -383,18 +382,19 @@ interface CacheEntry {
 class FieldCache {
   version: number;            // cost field version the contents belong to (set by the owner)
   static readonly MAX_TARGETS: number;  // target fields kept, least recently used dropped first
-  add(key, entry), evict(key): boolean, isCached(key): boolean, get(key);
+  add(key, entry), evict(key): boolean, get(key);
   getTarget(cell), addTarget(cell, entry);  // fields towards a target cell, by its index; addTarget returns the entry it dropped
   evictTarget(cell): boolean;
   portalEntries(), targetEntries();          // iterators over the held entries, by key / by cell
-  getIntegrationField(key), getFlowField(key);
-  getCostFieldVersion(key), setCostFieldVersion(key, version);
   clear();                    // portal and target fields
   get size(): number;         // portal fields
   get targetCount(): number;  // target fields
+  // deprecated, use get(key):
+  isCached(key), getIntegrationField(key), getFlowField(key);
+  getCostFieldVersion(key), setCostFieldVersion(key, version);
 }
 
-function makeCacheKey(portalId: number, sectorId: number): CacheKey; // "portalId:sectorId"
+function makeCacheKey(portalId: number, sectorId: number): CacheKey; // deprecated; "portalId:sectorId"
 ```
 
 `FieldCache` does no validation itself, and keys are only unique within one cost field: use one cache per cost field and check versions before reuse, as `Integrator` does. Cached fields are stored with dynamic flags cleared (LOS, wavefront) — they must be recomputed on reuse, which `Integrator.getPortal()` does.
@@ -410,7 +410,7 @@ function pathNotFound(): Path;            // { result: NOT_FOUND, waypoints: [] 
 function pathOutOfBounds(): Path;         // { result: OUT_OF_BOUNDS, waypoints: [] }
 ```
 
-## Internal utilities (exported for reuse)
+## Internal utilities (deprecated exports)
 
 ### `BinaryHeap<T>`
 

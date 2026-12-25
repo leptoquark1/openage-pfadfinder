@@ -14,8 +14,14 @@ export { Portal } from './lib/graph/portal.js';
 export { Sector } from './lib/graph/sector.js';
 
 // --- Library: internals kept public for compatibility (src/lib/internal) ---
-export { BinaryHeap } from './lib/internal/binary-heap.js';
-export { bresenhamLine } from './lib/internal/bresenham.js';
+export {
+  /** @deprecated Without a replacement: an internal of the search. */
+  BinaryHeap,
+} from './lib/internal/binary-heap.js';
+export {
+  /** @deprecated Without a replacement: an internal of the line-of-sight pass. */
+  bresenhamLine,
+} from './lib/internal/bresenham.js';
 
 // --- Library: pathfinding (src/lib/pathfinding) ---
 export type { CacheEntry } from './lib/pathfinding/field-cache.js';
