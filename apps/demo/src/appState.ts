@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReplacedObstacles } from './components/MazeConfirmDialog.js';
-import type { Scene } from './components/SceneSwitch.js';
+import type { SceneKind } from './components/SceneSwitch.js';
 import { errorMessage } from './errorMessage.js';
 import type { Mode } from './theme.js';
+import type { SandboxScene } from './world/sandbox-scene.js';
 import type { CrowdScene } from './world/scene.js';
 import { decodeShareHash, SHARE_HASH_PREFIX, type SharedScene } from './world/share.js';
 import type { World } from './world/world.js';
@@ -30,9 +31,9 @@ export function useSharedLink(onImport: (shared: SharedScene) => void, onError: 
   }, [onImport, onError]);
 }
 
-export function useSceneAndMode(sandbox: World, crowds: CrowdScene) {
-  const [scene, setScene] = useState<Scene>('sandbox');
-  const world = scene === 'crowds' ? crowds : sandbox;
+export function useSceneAndMode(sandbox: SandboxScene, crowds: CrowdScene) {
+  const [sceneKind, setSceneKind] = useState<SceneKind>('sandbox');
+  const scene = sceneKind === 'crowds' ? crowds : sandbox;
   const [mode, setMode] = useState<Mode | null>('target');
   const lastDrawMode = useRef<Exclude<Mode, 'target'>>('mob');
 
@@ -40,23 +41,23 @@ export function useSceneAndMode(sandbox: World, crowds: CrowdScene) {
     (next: Mode | null) => {
       const selected = next === mode ? null : next;
       if (mode === 'patrolObstacle' && selected !== 'patrolObstacle') {
-        world.cancelPatrolAnchor();
+        scene.world.cancelPatrolAnchor();
       }
       if (selected && selected !== 'target') {
         lastDrawMode.current = selected;
       }
       setMode(selected);
     },
-    [mode, world],
+    [mode, scene],
   );
 
   const handleTargetPlaced = useCallback(() => {
-    if (scene === 'sandbox') {
+    if (scene.kind === 'sandbox') {
       setMode(lastDrawMode.current);
     }
   }, [scene]);
 
-  return { scene, setScene, world, mode, setMode, handleMode, handleTargetPlaced };
+  return { scene, setSceneKind, mode, setMode, handleMode, handleTargetPlaced };
 }
 
 export function useLabyrinth(world: World) {

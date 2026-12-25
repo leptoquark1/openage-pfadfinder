@@ -1,4 +1,4 @@
-import type { Scene } from './components/SceneSwitch.js';
+import type { SceneKind } from './components/SceneSwitch.js';
 import type { Mode } from './theme.js';
 import type { CrowdGroup } from './world/scene.js';
 import type { WorldStats } from './world/world.js';
@@ -11,7 +11,7 @@ export function groupNote(group: CrowdGroup): string {
 }
 
 /** Replaces a mode the scene does not offer with its counterpart there. */
-export function modeForScene(mode: Mode | null, scene: Scene): Mode | null {
+export function modeForScene(mode: Mode | null, scene: SceneKind): Mode | null {
   if (scene === 'crowds' && mode === 'mob') {
     return 'start';
   }
@@ -22,14 +22,14 @@ export function modeForScene(mode: Mode | null, scene: Scene): Mode | null {
 }
 
 /** Why scattering walls is unavailable, or null when it works. */
-export function scatterHint(scene: Scene, { hasTarget }: WorldStats): string | null {
+export function scatterHint(scene: SceneKind, { hasTarget }: WorldStats): string | null {
   if (scene === 'crowds') {
     return 'Scatter has no effect in the crowd scene';
   }
   return hasTarget ? null : 'Place a target first: scatter puts walls around it';
 }
 
-export function statusText(scene: Scene, stats: WorldStats, mode: Mode | null): string {
+export function statusText(scene: SceneKind, stats: WorldStats, mode: Mode | null): string {
   if (scene === 'crowds') {
     return '';
   }

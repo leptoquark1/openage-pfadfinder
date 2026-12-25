@@ -1,9 +1,9 @@
 import { type Mode, terrainOfMode } from '../theme.js';
-import type { World } from '../world/world.js';
-import { CrowdScene } from '../world/scene.js';
+import type { Scene } from '../world/scene.js';
 
 /** Right button erases the element the current mode places. */
-export function eraseAt(world: World, mode: Mode, x: number, y: number, isDrag: boolean): void {
+export function eraseAt(scene: Scene, mode: Mode, x: number, y: number, isDrag: boolean): void {
+  const { world } = scene;
   const terrain = terrainOfMode(mode);
   if (terrain) {
     world.eraseTerrain(x, y);
@@ -28,7 +28,7 @@ export function eraseAt(world: World, mode: Mode, x: number, y: number, isDrag: 
       }
       break;
     case 'mob':
-      if (!isDrag) {
+      if (!isDrag && scene.kind === 'sandbox') {
         world.removeMob(x, y);
       }
       break;
@@ -36,13 +36,14 @@ export function eraseAt(world: World, mode: Mode, x: number, y: number, isDrag: 
 }
 
 export function placeAt(
-  world: World,
+  scene: Scene,
   mode: Mode,
   x: number,
   y: number,
   onTargetPlaced: () => void,
   isDrag: boolean,
 ): void {
+  const { world } = scene;
   const terrain = terrainOfMode(mode);
   if (terrain) {
     world.paintTerrain(x, y, terrain);
@@ -50,17 +51,17 @@ export function placeAt(
   }
   switch (mode) {
     case 'target':
-      if (world.setTargetAt(x, y)) {
+      if (scene.setTargetAt(x, y)) {
         onTargetPlaced();
       }
       break;
     case 'start':
-      if (world instanceof CrowdScene) {
-        world.setStartAt(x, y);
+      if (scene.kind === 'crowds') {
+        scene.setStartAt(x, y);
       }
       break;
     case 'mob':
-      if (!isDrag) {
+      if (!isDrag && scene.kind === 'sandbox') {
         world.addMob(x, y);
       }
       break;

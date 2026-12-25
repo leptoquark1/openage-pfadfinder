@@ -1,15 +1,6 @@
 import type { Waypoint } from '@leptoquark1/openage-pfadfinder';
 import type { ObstacleView } from './crowd.js';
-import {
-  CELL_SIZE,
-  type CellRange,
-  cellsIn,
-  cellsUnderBox,
-  clamp,
-  intersect,
-  type Point,
-  rangeContains,
-} from './geometry.js';
+import { CELL_SIZE, type CellRange, cellsIn, cellsUnderBox, clamp, intersect, type Point } from './geometry.js';
 import type { MapLayers } from './map-layers.js';
 import type { SharedLayout } from './share.js';
 
@@ -64,7 +55,12 @@ export class ObstacleSystem {
   }
 
   covers({ ne, se }: Waypoint): boolean {
-    return this.list.some(o => rangeContains(cellsUnderBox(o.x, o.y, o.size), ne, se));
+    const left = ne * CELL_SIZE;
+    const top = se * CELL_SIZE;
+    return this.list.some(({ x, y, size }) => {
+      const half = size / 2;
+      return x + half >= left && x - half < left + CELL_SIZE && y + half >= top && y - half < top + CELL_SIZE;
+    });
   }
 
   /**

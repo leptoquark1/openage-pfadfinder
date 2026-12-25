@@ -4,11 +4,11 @@ import type { DeterminismReport } from './determinism-check.js';
 import { CELL_SIZE, type CellRange, cellsIn, cellsUnderBox, type Point } from './geometry.js';
 import { GridSync } from './grid-sync.js';
 import { MapLayers } from './map-layers.js';
-import { type Mob, MOB_RADIUS, MOB_SPEED_MAX, MOB_SPEED_MIN, MobMotion } from './mob-motion.js';
+import { type Mob, MOB_RADIUS, MOB_SPEED_MAX, MOB_SPEED_MIN, MobMotion, type MobRules } from './mob-motion.js';
 import { type MovingObstacle, ObstacleSystem } from './obstacle-system.js';
 import { PerfMeter } from './perf.js';
 import { RouteOverlay } from './route-overlay.js';
-import { type SharedLayout, type SharedMob, type SharedSandbox, type SharedScene, sharedSandbox } from './share.js';
+import type { SharedLayout } from './share.js';
 import { type TerrainId, terrainById } from './terrain.js';
 
 export { CELL_SIZE, SECTOR_SIZE } from './geometry.js';
@@ -27,17 +27,13 @@ export interface WorldStats {
 
 export class World {
   private readonly layers = new MapLayers();
-  protected target: Waypoint | null = null;
-  protected timeScale = 1;
-  protected paused = false;
+  private target: Waypoint | null = null;
   private readonly obstacles = new ObstacleSystem(
     this.layers,
     ({ ne, se }) => this.target?.ne === ne && this.target.se === se,
     range => this.markCellsDirty(range),
   );
   private readonly gridSync = new GridSync(this.layers, this.obstacles);
-
-  private pendingSandbox: SharedSandbox | null = null;
 
   private lastPlanMs = 0;
   /** Pulse phase for the target ring, advanced by `step()`. */
@@ -46,17 +42,17 @@ export class World {
   /** Phase timings behind the performance panel. */
   private readonly perf = new PerfMeter();
 
-  private readonly motion = new MobMotion({
-    layers: this.layers,
-    obstacles: this.obstacles,
-    gridSync: this.gridSync,
-    perf: this.perf,
-    rules: { goalOf: mob => this.goalFor(mob), onArrived: mob => this.onArrived(mob) },
-  });
+  private readonly motion: MobMotion;
+  private readonly overlay: RouteOverlay;
 
-  private readonly overlay = new RouteOverlay(this.layers, this.motion, this.perf, mob => this.goalFor(mob));
+  constructor(rules: Partial<MobRules> = {}) {
+    const mobRules = { goalOf: () => this.target, respawnOnArrival: true, ...rules };
+    const { layers, obstacles, gridSync, perf } = this;
+    this.motion = new MobMotion({ layers, obstacles, gridSync, perf, rules: mobRules });
+    this.overlay = new RouteOverlay(layers, this.motion, perf, mobRules.goalOf);
+  }
 
-  protected get mobs(): readonly Mob[] {
+  private get mobs(): readonly Mob[] {
     return this.motion.mobs;
   }
 
@@ -158,18 +154,18 @@ export class World {
     };
   }
 
+  get viewCols(): number {
+    return this.layers.viewCols;
+  }
+
+  get viewRows(): number {
+    return this.layers.viewRows;
+  }
+
   /**
    * Fit the world to a viewport measured in cells. The grid is rounded up to
    * whole sectors; cells past the viewport stay impassable.
    */
-  protected get viewCols(): number {
-    return this.layers.viewCols;
-  }
-
-  protected get viewRows(): number {
-    return this.layers.viewRows;
-  }
-
   resize(viewCols: number, viewRows: number): void {
     if (viewCols === this.viewCols && viewRows === this.viewRows) {
       return;
@@ -182,12 +178,6 @@ export class World {
     // The passable area changed, so the grid needs a full rebuild.
     this.gridSync.requestBuild();
     this.markCellsDirty(this.layers.allCells);
-
-    if (this.pendingSandbox) {
-      const shared = this.pendingSandbox;
-      this.pendingSandbox = null;
-      this.importScene(shared);
-    }
   }
 
   private clampTargetToView(viewCols: number, viewRows: number): void {
@@ -282,59 +272,8 @@ export class World {
     return true;
   }
 
-  isCustomized(): boolean {
-    return this.layers.isPainted() || this.obstacles.list.length > 0 || this.target !== null || this.mobs.length > 0;
-  }
-
-  exportScene(): SharedScene {
-    return sharedSandbox(
-      this.hasCrowdHandling() ? 'crowdSandbox' : 'sandbox',
-      this.exportLayout(),
-      this.target,
-      this.mobs.map(mob => ({ x: mob.spawnX / CELL_SIZE, y: mob.spawnY / CELL_SIZE, speed: mob.speed / CELL_SIZE })),
-    );
-  }
-
-  importScene(shared: SharedScene): void {
-    if (shared.scene === 'crowds') {
-      throw new Error('The Sandbox only loads shared Sandbox scenes.');
-    }
-    this.setCrowdHandling(shared.scene === 'crowdSandbox');
-    if (this.layers.cols === 0) {
-      this.pendingSandbox = shared;
-      return;
-    }
-    this.importLayout(shared);
-    this.dropMobs(() => true);
-    const { target } = shared;
-    this.target = target && !this.cellBlocked(target.ne, target.se) ? target : null;
-    this.motion.invalidateRoutes();
-    this.restoreImportedMobs(shared);
-  }
-
-  private restoreImportedMobs(shared: SharedSandbox): void {
-    for (const mob of shared.mobs) {
-      this.restoreImportedMob(mob);
-    }
-  }
-
-  private restoreImportedMob({ x, y, speed }: SharedMob): void {
-    const cell = this.cellAt(x * CELL_SIZE, y * CELL_SIZE);
-    if (!cell || !this.layers.isInView(cell)) {
-      return;
-    }
-    const spawn = this.nearestFreeCell(cell);
-    if (!spawn) {
-      return;
-    }
-    const pxPerSecond = Math.min(MOB_SPEED_MAX, Math.max(MOB_SPEED_MIN, speed * CELL_SIZE));
-    const sameCell = spawn.ne === cell.ne && spawn.se === cell.se;
-    this.spawnMob(
-      sameCell ? x * CELL_SIZE : spawn.ne * CELL_SIZE + CELL_SIZE / 2,
-      sameCell ? y * CELL_SIZE : spawn.se * CELL_SIZE + CELL_SIZE / 2,
-      pxPerSecond,
-      -1,
-    );
+  isEmpty(): boolean {
+    return !this.layers.isPainted() && !this.obstacles.list.length && !this.target && !this.mobs.length;
   }
 
   exportLayout(): SharedLayout {
@@ -353,12 +292,16 @@ export class World {
     if (!this.canPlaceTarget(px, py)) {
       return false;
     }
-    this.target = this.cellAt(px, py)!;
+    this.setTarget(this.cellAt(px, py));
+    return true;
+  }
+
+  setTarget(target: Waypoint | null): void {
+    this.target = target;
     this.motion.invalidateRoutes();
     for (const mob of this.mobs) {
       this.sendToTarget(mob);
     }
-    return true;
   }
 
   /** Spawn a mob at a pixel position. Only free cells are valid. */
@@ -369,11 +312,11 @@ export class World {
     this.spawnMob(px, py, MOB_SPEED_MIN + Math.random() * (MOB_SPEED_MAX - MOB_SPEED_MIN), -1);
   }
 
-  protected spawnMob(px: number, py: number, speed: number, group: number): Mob {
+  spawnMob(px: number, py: number, speed: number, group: number): Mob {
     return this.motion.spawn(px, py, speed, group);
   }
 
-  protected dropMobs(isDropped: (mob: Mob) => boolean): void {
+  dropMobs(isDropped: (mob: Mob) => boolean): void {
     this.motion.drop(isDropped);
   }
 
@@ -476,52 +419,34 @@ export class World {
    * True when the cell is taken: wall, moving obstacle, target or mob —
    * nothing can be placed on top of another object.
    */
-  private cellOccupied(ne: number, se: number): boolean {
-    if (this.cellBlocked(ne, se)) {
-      return true;
-    }
-    if (this.target && this.target.ne === ne && this.target.se === se) {
-      return true;
-    }
-
-    for (const m of this.mobs) {
-      if (Math.floor(m.x / CELL_SIZE) === ne && Math.floor(m.y / CELL_SIZE) === se) {
-        return true;
-      }
-    }
-
-    return false;
+  private cellOccupied({ ne, se }: Waypoint): boolean {
+    return (
+      this.cellBlocked({ ne, se }) ||
+      (this.target?.ne === ne && this.target.se === se) ||
+      this.mobs.some(m => Math.floor(m.x / CELL_SIZE) === ne && Math.floor(m.y / CELL_SIZE) === se)
+    );
   }
 
-  protected cellBlocked(ne: number, se: number): boolean {
-    return this.obstacles.isCellBlocked({ ne, se });
+  private isFreeAt(px: number, py: number): boolean {
+    const cell = this.cellAt(px, py);
+    return cell !== null && !this.cellOccupied(cell);
   }
 
-  /** True when the target can be placed at the pixel position. */
+  /** True when a cell is impassable to mobs, based on the live obstacle positions. */
+  cellBlocked(cell: Waypoint): boolean {
+    return this.obstacles.isCellBlocked(cell);
+  }
+
   canPlaceTarget(px: number, py: number): boolean {
-    const cell = this.cellAt(px, py);
-    if (!cell) {
-      return false;
-    }
-    return !this.cellOccupied(cell.ne, cell.se);
+    return this.isFreeAt(px, py);
   }
 
-  /** True when a mob can be spawned at the pixel position. */
   canPlaceMob(px: number, py: number): boolean {
-    const cell = this.cellAt(px, py);
-    if (!cell) {
-      return false;
-    }
-    return !this.cellOccupied(cell.ne, cell.se);
+    return this.isFreeAt(px, py);
   }
 
-  /** True when a wall can be painted at the pixel position. */
   canPlaceWall(px: number, py: number): boolean {
-    const cell = this.cellAt(px, py);
-    if (!cell) {
-      return false;
-    }
-    return !this.cellOccupied(cell.ne, cell.se);
+    return this.isFreeAt(px, py);
   }
 
   /**
@@ -539,7 +464,7 @@ export class World {
    * cell its box covers must be free.
    */
   canPlaceMovingObstacle(px: number, py: number): boolean {
-    return this.obstacles.canPlace(px, py, ({ ne, se }) => this.cellOccupied(ne, se));
+    return this.obstacles.canPlace(px, py, cell => this.cellOccupied(cell));
   }
 
   /** Wall cell at the pixel position — the erase candidate of the obstacle mode. */
@@ -565,20 +490,16 @@ export class World {
 
   /** Mob covering the pixel position, if any. */
   mobAt(px: number, py: number): Mob | null {
-    for (const m of this.mobs) {
-      if (Math.hypot(m.x - px, m.y - py) <= MOB_RADIUS) {
-        return m;
-      }
-    }
-    return null;
+    return this.mobs.find(m => Math.hypot(m.x - px, m.y - py) <= MOB_RADIUS) ?? null;
   }
 
   /**
    * Advance the simulation. Movement runs every frame; grid rebuild and
-   * route refresh run on the slower planning tick.
+   * route refresh run on the slower planning tick. A time scale of 0 pauses
+   * the movement.
    */
-  step(dtMs: number, nowMs: number): void {
-    const dt = this.paused ? 0 : (Math.min(dtMs, 50) / 1000) * this.timeScale;
+  step(dtMs: number, nowMs: number, timeScale = 1): void {
+    const dt = (Math.min(dtMs, 50) / 1000) * timeScale;
     this.elapsedMs += dtMs;
 
     this.perf.begin('Obstacles');
@@ -588,7 +509,7 @@ export class World {
     this.plan(nowMs);
 
     this.perf.begin('Mobs');
-    this.motion.step(dt, this.timeScale);
+    this.motion.step(dt, timeScale);
     this.perf.end('Mobs');
   }
 
@@ -602,8 +523,12 @@ export class World {
     this.markCellsDirty({ minNe: ne, maxNe: ne, minSe: se, maxSe: se });
   }
 
-  protected cellAt(px: number, py: number): Waypoint | null {
+  cellAt(px: number, py: number): Waypoint | null {
     return this.layers.cellAt(px, py);
+  }
+
+  isInView(cell: Waypoint): boolean {
+    return this.layers.isInView(cell);
   }
 
   private plan(nowMs: number): void {
@@ -641,23 +566,15 @@ export class World {
   }
 
   /** Nearest cell a mob in a blocked cell can walk to, by breadth-first search. */
-  protected nearestFreeCell(from: Waypoint): Waypoint | null {
+  nearestFreeCell(from: Waypoint): Waypoint | null {
     return this.obstacles.nearestFreeCell(from);
   }
 
-  protected onArrived(mob: Mob): void {
-    this.motion.respawn(mob);
-  }
-
-  protected goalFor(_mob: Mob): Waypoint | null {
-    return this.target;
-  }
-
-  protected goalsChanged(): void {
+  goalsChanged(): void {
     this.motion.invalidateRoutes();
   }
 
-  protected hasArrived(mob: Mob): boolean {
+  hasArrived(mob: Mob): boolean {
     return this.motion.hasArrived(mob);
   }
 
@@ -669,7 +586,7 @@ export class World {
     return this.motion.stateOf(mob);
   }
 
-  protected sendToTarget(mob: Mob): void {
+  sendToTarget(mob: Mob): void {
     this.motion.sendToGoal(mob);
   }
 }

@@ -1,14 +1,14 @@
 import { MouseLeft, MouseRight } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import type { Mode } from '../theme.js';
-import { CELL_SIZE, type World, type WorldStats } from '../world/world.js';
-import { CrowdScene } from '../world/scene.js';
+import type { Scene } from '../world/scene.js';
+import { CELL_SIZE, type WorldStats } from '../world/world.js';
 import { CrowdPanel } from './CrowdPanel.js';
 import { PerfPanel } from './PerfPanel.js';
 import { ScenePanel } from './ScenePanel.js';
 import { FooterBar } from './FooterBar.js';
 import { PaintPanel } from './PaintPanel.js';
-import { type Scene, SceneSwitch } from './SceneSwitch.js';
+import { type SceneKind, SceneSwitch } from './SceneSwitch.js';
 import { ShareButton } from './ShareButton.js';
 import { type CanvasPoint, glidePreview, type HintPreference, placeHint } from './canvasPointer.js';
 import { cursorStyle, evaluatePreview, isPaintMode, isSameStats, type Preview, previewHint } from './canvasPreview.js';
@@ -17,9 +17,8 @@ import { eraseAt, placeAt } from './pointerTool.js';
 import { ViewPanel } from './ViewPanel.js';
 
 interface PathfinderCanvasProps {
-  world: World;
   scene: Scene;
-  onScene: (scene: Scene) => void;
+  onScene: (scene: SceneKind) => void;
   crowdBehavior: boolean;
   onCrowdBehavior: (enabled: boolean) => void;
   mode: Mode | null;
@@ -46,7 +45,6 @@ interface PathfinderCanvasProps {
 const HINT_REST_MS = 1500;
 
 export function PathfinderCanvas({
-  world,
   scene,
   onScene,
   crowdBehavior,
@@ -113,7 +111,7 @@ export function PathfinderCanvas({
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       ctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-      world.resize(viewCols, viewRows);
+      scene.resize(viewCols, viewRows);
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -139,10 +137,10 @@ export function PathfinderCanvas({
       }
       const { x, y } = toCanvasPos(e);
       if (erasing) {
-        eraseAt(world, mode, x, y, isDrag);
+        eraseAt(scene, mode, x, y, isDrag);
         return;
       }
-      placeAt(world, mode, x, y, onTargetPlacedRef.current, isDrag);
+      placeAt(scene, mode, x, y, onTargetPlacedRef.current, isDrag);
     };
 
     const onDown = (e: PointerEvent) => {
@@ -185,7 +183,7 @@ export function PathfinderCanvas({
     let glide: CanvasPoint | null = null;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-    const perf = world.getPerf();
+    const perf = scene.world.getPerf();
 
     const updatePreviewOffset = (dt: number): CanvasPoint => {
       if (!cursor) {
@@ -202,7 +200,7 @@ export function PathfinderCanvas({
 
     const hintFor = (preview: Preview | null, now: number): string | null => {
       const resting = !painting && !erasing && now - lastPointerActivity > HINT_REST_MS;
-      return resting && preview ? previewHint(preview, world instanceof CrowdScene) : null;
+      return resting && preview ? previewHint(preview, scene.kind === 'crowds') : null;
     };
 
     const showHint = (nextHint: string | null, preview: Preview | null) => {
@@ -234,7 +232,7 @@ export function PathfinderCanvas({
     };
 
     const reportStats = () => {
-      const stats = world.getStats();
+      const stats = scene.world.getStats();
       if (!lastStats || !isSameStats(stats, lastStats)) {
         lastStats = stats;
         onStatsRef.current(stats);
@@ -247,16 +245,16 @@ export function PathfinderCanvas({
       perf.frame(dt, now);
 
       perf.begin('Sim');
-      world.step(dt, now);
+      scene.step(dt, now);
       perf.end('Sim');
 
-      const preview = cursor && modeRef.current ? evaluatePreview(world, modeRef.current, cursor.x, cursor.y) : null;
+      const preview = cursor && modeRef.current ? evaluatePreview(scene, modeRef.current, cursor.x, cursor.y) : null;
       const previewOffset = updatePreviewOffset(dt);
 
       perf.begin('Draw');
       draw(
         ctx,
-        world,
+        scene,
         width,
         height,
         showFlowRef.current,
@@ -285,7 +283,7 @@ export function PathfinderCanvas({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [world]);
+  }, [scene]);
 
   return (
     <div ref={containerRef} className="relative min-w-0 flex-1">
@@ -303,9 +301,14 @@ export function PathfinderCanvas({
           </div>
         </div>
       </div>
-      <SceneSwitch scene={scene} onScene={onScene} crowdBehavior={crowdBehavior} onCrowdBehavior={onCrowdBehavior} />
+      <SceneSwitch
+        scene={scene.kind}
+        onScene={onScene}
+        crowdBehavior={crowdBehavior}
+        onCrowdBehavior={onCrowdBehavior}
+      />
       <PaintPanel
-        scene={scene}
+        scene={scene.kind}
         onReset={onReset}
         mode={mode}
         onMode={onMode}
@@ -323,13 +326,13 @@ export function PathfinderCanvas({
         onShowAnchors={onShowAnchors}
         status={status}
       />
-      {world instanceof CrowdScene && <ScenePanel scene={world} />}
-      {world instanceof CrowdScene && <CrowdPanel key={sceneImports} world={world} />}
+      {scene.kind === 'crowds' && <ScenePanel scene={scene} />}
+      {scene.kind === 'crowds' && <CrowdPanel key={sceneImports} world={scene.world} />}
       <div className="absolute right-3.5 bottom-3.5 flex items-end gap-2">
-        <PerfPanel world={world} />
+        <PerfPanel world={scene.world} />
       </div>
       <FooterBar>
-        <ShareButton key={scene} world={world} onShare={onShare} />
+        <ShareButton key={scene.kind} scene={scene} onShare={onShare} />
       </FooterBar>
     </div>
   );

@@ -1,6 +1,8 @@
 import { withCrowdPreset } from '../src/world/crowd.js';
 import { CrowdSimulation } from '@leptoquark1/openage-pfadfinder-crowd';
 import { describe, expect, it, vi } from 'vitest';
+import { evaluatePreview } from '../src/components/canvasPreview.js';
+import { eraseAt, placeAt } from '../src/components/pointerTool.js';
 import { CrowdScene, GROUP_RANGES, RESTART_DEBOUNCE_MS } from '../src/world/scene.js';
 import { CELL_SIZE } from '../src/world/world.js';
 
@@ -30,12 +32,14 @@ describe('CrowdScene', () => {
     const s = scene();
     s.applyTemplate('parking');
     expect(s.getGroups().map(g => g.name)).toEqual(['Parked', 'Crossing']);
-    s.setCrowdSettings(withCrowdPreset(s.getCrowdSettings(), 'orca'));
+    s.world.setCrowdSettings(withCrowdPreset(s.world.getCrowdSettings(), 'orca'));
     s.setSpeed(4);
     s.start();
     let yielded = false;
     run(s, 8000, () => {
-      yielded ||= s.getMobs().some(mob => mob.group === s.getGroups()[0]!.id && s.agentState(mob) === 'YIELDING');
+      yielded ||= s.world
+        .getMobs()
+        .some(mob => mob.group === s.getGroups()[0]!.id && s.world.agentState(mob) === 'YIELDING');
       return s.getPhase() === 'ended';
     });
     expect(yielded).toBe(true);
@@ -65,7 +69,7 @@ describe('CrowdScene', () => {
 
   it('waits in the setup, runs after start, and ends once all groups arrived', { timeout: 60_000 }, () => {
     const s = scene();
-    const mobs = s.getMobs();
+    const mobs = s.world.getMobs();
     const before = mobs.map(m => ({ x: m.x, y: m.y }));
     run(s, 60);
     expect(mobs.map(m => ({ x: m.x, y: m.y }))).toEqual(before);
@@ -94,10 +98,10 @@ describe('CrowdScene', () => {
   it('ends as stuck when the goals cannot be reached', () => {
     const s = scene();
     for (let k = 0; k < 12; k++) {
-      s.paintWall(px(12), px(k));
-      s.paintWall(px(k), px(12));
+      s.world.paintWall(px(12), px(k));
+      s.world.paintWall(px(k), px(12));
     }
-    s.paintWall(px(12), px(12));
+    s.world.paintWall(px(12), px(12));
     run(s, 10);
     s.setSpeed(4);
     s.start();
@@ -112,7 +116,7 @@ describe('CrowdScene', () => {
       const s = scene();
       s.setSpeed(speed);
       s.start();
-      const mob = s.getMobs()[0]!;
+      const mob = s.world.getMobs()[0]!;
       const x0 = mob.x;
       const y0 = mob.y;
       run(s, 60);
@@ -139,7 +143,7 @@ describe('CrowdScene', () => {
     s.restart();
     expect(s.getPhase()).toBe('running');
     expect(s.getSimTime()).toBe(0);
-    const first = s.getMobs()[0]!;
+    const first = s.world.getMobs()[0]!;
     expect(Math.hypot(first.x - x0, first.y - y0)).toBeLessThan(1);
     expect(s.getSpeed()).toBe(1);
   });
@@ -153,7 +157,7 @@ describe('CrowdScene', () => {
     const groups = s.getGroups();
     expect(groups.find(g => g.id === first!.id)!.released).toBe(true);
     expect(groups.find(g => g.id === second!.id)!.released).toBe(false);
-    const waiting = s.getMobs().filter(m => m.group === second!.id);
+    const waiting = s.world.getMobs().filter(m => m.group === second!.id);
     expect(waiting.every(m => Math.hypot(m.x - m.spawnX, m.y - m.spawnY) < CELL_SIZE / 2)).toBe(true);
     run(s, 120, undefined, 3000);
     expect(s.getGroups().find(g => g.id === second!.id)!.released).toBe(true);
@@ -174,15 +178,15 @@ describe('CrowdScene', () => {
     expect(s.getGroups()[0]!.start).toEqual({ ne: 10, se: 10 });
     expect(s.setTargetAt(px(20), px(12))).toBe(true);
     expect(s.getGroups()[0]!.goal).toEqual({ ne: 20, se: 12 });
-    s.paintWall(px(5), px(5));
+    s.world.paintWall(px(5), px(5));
     expect(s.setTargetAt(px(5), px(5))).toBe(false);
-    expect(s.canPlaceMob(px(15), px(15))).toBe(false);
-    s.addMob(px(15), px(15));
+    expect(evaluatePreview(s, 'mob', px(15), px(15))!.valid).toBe(false);
+    placeAt(s, 'mob', px(15), px(15), () => {}, false);
     expect(s.getGroups()[0]!.total).toBe(8);
-    const mob = s.getMobs()[0]!;
-    expect(s.mobAt(mob.x, mob.y)).toBeNull();
-    s.removeMob(mob.x, mob.y);
-    expect(s.getMobs()).toContain(mob);
+    const mob = s.world.getMobs()[0]!;
+    expect(evaluatePreview(s, 'mob', mob.x, mob.y)!.eraseCandidate).toBeNull();
+    eraseAt(s, 'mob', mob.x, mob.y, false);
+    expect(s.world.getMobs()).toContain(mob);
 
     const added = s.addGroup();
     expect(s.getGroups()).toHaveLength(5);
@@ -190,7 +194,7 @@ describe('CrowdScene', () => {
     expect(s.colorOf(added)).toMatch(/^#/);
     s.removeGroup(added);
     expect(s.getGroups()).toHaveLength(4);
-    expect(s.getMobs().some(m => m.group === added)).toBe(false);
+    expect(s.world.getMobs().some(m => m.group === added)).toBe(false);
   });
 
   it('restarts with changed size, start, speed and delay, once the changes pause', () => {
@@ -242,11 +246,11 @@ describe('CrowdScene', () => {
     expect(before.some(arrived => arrived >= 5)).toBe(true);
     const dispose = vi.spyOn(CrowdSimulation.prototype, 'dispose');
     for (const neighborRadius of [3, 3.5, 5]) {
-      s.setCrowdSettings({ options: { simulation: { neighborRadius } } });
+      s.world.setCrowdSettings({ options: { simulation: { neighborRadius } } });
       run(s, 2);
     }
     expect(dispose).not.toHaveBeenCalled();
-    s.setCrowdSettings({ math: 'strict' });
+    s.world.setCrowdSettings({ math: 'strict' });
     expect(dispose).toHaveBeenCalledTimes(1);
     for (const [group, arrived] of arrivedPerGroup().entries()) {
       expect(arrived).toBeGreaterThanOrEqual(before[group]!);
@@ -261,7 +265,7 @@ describe('CrowdScene', () => {
     run(s, 20);
     s.updateGroup(g.id, { goal: { ne: 20, se: 2 } });
     run(s, 30, undefined, 3000);
-    const mob = s.getMobs().find(m => m.group === g.id)!;
+    const mob = s.world.getMobs().find(m => m.group === g.id)!;
     const end = mob.trace.at(-1)!;
     expect(Math.max(Math.abs(end.ne - 20), Math.abs(end.se - 2))).toBeLessThanOrEqual(3);
   });
@@ -272,11 +276,9 @@ describe('CrowdScene', () => {
     run(s, 20);
     const before = new Map(s.getGroups().map(g => [g.id, g.goal]));
     const resent = new Set<number>();
-    const send = vi
-      .spyOn(s as unknown as { sendToTarget(mob: { group: number }): void }, 'sendToTarget')
-      .mockImplementation(mob => {
-        resent.add(mob.group);
-      });
+    const send = vi.spyOn(s.world, 'sendToTarget').mockImplementation(mob => {
+      resent.add(mob.group);
+    });
     s.resize(30, 18);
     send.mockRestore();
     const moved = s.getGroups().filter(g => {

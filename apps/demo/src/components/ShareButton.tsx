@@ -1,17 +1,17 @@
 import { Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { World } from '../world/world.js';
+import type { Scene } from '../world/scene.js';
 import { COMPACT_LABEL } from './RepoLink.js';
 
 const CUSTOMIZED_POLL_MS = 500;
 
-export function ShareButton({ world, onShare }: { world: World; onShare: () => void }) {
-  const [customized, setCustomized] = useState(() => world.isCustomized());
+export function ShareButton({ scene, onShare }: { scene: Scene; onShare: () => void }) {
+  const [customized, setCustomized] = useState(() => scene.isCustomized());
 
   useEffect(() => {
-    const id = setInterval(() => setCustomized(world.isCustomized()), CUSTOMIZED_POLL_MS);
+    const id = setInterval(() => setCustomized(scene.isCustomized()), CUSTOMIZED_POLL_MS);
     return () => clearInterval(id);
-  }, [world]);
+  }, [scene]);
 
   return (
     <button

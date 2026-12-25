@@ -1,4 +1,5 @@
 import type { Waypoint } from '@leptoquark1/openage-pfadfinder';
+import type { SandboxScene } from './sandbox-scene.js';
 import { type SharedCrowdScene, type SharedScene, sharedCrowdScene } from './share.js';
 import { CELL_SIZE, type Mob, World } from './world.js';
 
@@ -66,7 +67,13 @@ interface GroupState {
   finishedAt: number | null;
 }
 
-export class CrowdScene extends World {
+/** The scene the canvas shows. */
+export type Scene = SandboxScene | CrowdScene;
+
+/** Groups of mobs with their own start and goal. */
+export class CrowdScene {
+  readonly kind = 'crowds';
+  readonly world = new World({ goalOf: mob => this.goalOf(mob), respawnOnArrival: false });
   private groups: GroupState[] = [];
   private nextGroupId = 0;
   private selected = -1;
@@ -85,13 +92,13 @@ export class CrowdScene extends World {
       let total = 0;
       let arrived = 0;
       let stuck = 0;
-      for (const mob of this.mobs) {
+      for (const mob of this.world.getMobs()) {
         if (mob.group !== g.id) {
           continue;
         }
         total++;
-        const state = this.agentState(mob);
-        if (this.hasArrived(mob)) {
+        const state = this.world.agentState(mob);
+        if (this.world.hasArrived(mob)) {
           arrived++;
         } else if (state === 'STUCK' || state === 'UNREACHABLE') {
           stuck++;
@@ -116,12 +123,12 @@ export class CrowdScene extends World {
   }
 
   addGroup(): number {
-    const midSe = Math.floor(this.viewRows / 2);
+    const midSe = Math.floor(this.world.viewRows / 2);
     const id = this.createGroup({
       name: `Group ${this.nextGroupId + 1}`,
       color: GROUP_COLORS[this.groups.length % GROUP_COLORS.length]!,
       start: this.freeNear({ ne: CORNER_INSET, se: midSe }),
-      goal: this.freeNear({ ne: Math.max(0, this.viewCols - 1 - CORNER_INSET), se: midSe }),
+      goal: this.freeNear({ ne: Math.max(0, this.world.viewCols - 1 - CORNER_INSET), se: midSe }),
       count: 20,
       speed: 3,
       speedVariance: 0.15,
@@ -134,7 +141,7 @@ export class CrowdScene extends World {
 
   removeGroup(id: number): void {
     this.groups = this.groups.filter(g => g.id !== id);
-    this.dropMobs(m => m.group === id);
+    this.world.dropMobs(m => m.group === id);
     if (this.selected === id) {
       this.selected = this.groups[0]?.id ?? -1;
     }
@@ -160,42 +167,30 @@ export class CrowdScene extends World {
   }
 
   setStartAt(px: number, py: number): boolean {
-    const cell = this.cellAt(px, py);
-    if (!cell || this.cellBlocked(cell.ne, cell.se) || this.selected < 0) {
+    const cell = this.world.cellAt(px, py);
+    if (!cell || this.world.cellBlocked(cell) || this.selected < 0) {
       return false;
     }
     this.updateGroup(this.selected, { start: cell });
     return true;
   }
 
-  override setTargetAt(px: number, py: number): boolean {
-    const cell = this.cellAt(px, py);
-    if (!cell || this.cellBlocked(cell.ne, cell.se) || this.selected < 0) {
+  setTargetAt(px: number, py: number): boolean {
+    const cell = this.world.cellAt(px, py);
+    if (!cell || this.world.cellBlocked(cell) || this.selected < 0) {
       return false;
     }
     this.updateGroup(this.selected, { goal: cell });
     return true;
   }
 
-  override canPlaceTarget(px: number, py: number): boolean {
-    const cell = this.cellAt(px, py);
-    return cell !== null && !this.cellBlocked(cell.ne, cell.se) && this.selected >= 0;
+  canPlaceTarget(px: number, py: number): boolean {
+    const cell = this.world.cellAt(px, py);
+    return cell !== null && !this.world.cellBlocked(cell) && this.selected >= 0;
   }
 
-  override canPlaceMob(_px: number, _py: number): boolean {
-    return false;
-  }
-
-  override addMob(_px: number, _py: number): void {}
-
-  override removeMob(_px: number, _py: number): void {}
-
-  override mobAt(_px: number, _py: number): Mob | null {
-    return null;
-  }
-
-  override isCustomized(): boolean {
-    return this.viewCols > 0 && this.fingerprint() !== this.defaultFingerprint;
+  isCustomized(): boolean {
+    return this.world.viewCols > 0 && this.fingerprint() !== this.defaultFingerprint;
   }
 
   private fingerprint(): string {
@@ -206,24 +201,24 @@ export class CrowdScene extends World {
     return JSON.stringify([settings, cells, obstacles.map(obstacle => obstacle.patrol ?? null), groups]);
   }
 
-  override exportScene(): SharedCrowdScene {
+  exportScene(): SharedCrowdScene {
     return sharedCrowdScene(
-      this.getCrowdSettings(),
-      this.exportLayout(),
+      this.world.getCrowdSettings(),
+      this.world.exportLayout(),
       this.groups.map(group => group.config),
     );
   }
 
-  override importScene(shared: SharedScene): void {
+  importScene(shared: SharedScene): void {
     if (shared.scene !== 'crowds') {
       throw new Error('The Crowds scene only loads shared Crowds scenes.');
     }
-    this.setCrowdSettings(shared.settings);
-    if (this.viewCols === 0) {
+    this.world.setCrowdSettings(shared.settings);
+    if (this.world.viewCols === 0) {
       this.pendingImport = shared;
       return;
     }
-    this.importLayout(shared);
+    this.world.importLayout(shared);
     this.groups = [];
     this.nextGroupId = 0;
     for (const config of shared.groups) {
@@ -246,8 +241,8 @@ export class CrowdScene extends World {
   }
 
   private createCrossingGroups(): void {
-    const right = Math.max(0, this.viewCols - 1 - CORNER_INSET);
-    const bottom = Math.max(0, this.viewRows - 1 - CORNER_INSET);
+    const right = Math.max(0, this.world.viewCols - 1 - CORNER_INSET);
+    const bottom = Math.max(0, this.world.viewRows - 1 - CORNER_INSET);
     const corners: Waypoint[] = [
       { ne: CORNER_INSET, se: CORNER_INSET },
       { ne: right, se: CORNER_INSET },
@@ -270,9 +265,9 @@ export class CrowdScene extends World {
   }
 
   private createParkingGroups(): void {
-    const middleNe = Math.floor(this.viewCols / 2);
-    const middleSe = Math.floor(this.viewRows / 2);
-    const bottom = Math.max(0, this.viewRows - 1 - CORNER_INSET);
+    const middleNe = Math.floor(this.world.viewCols / 2);
+    const middleSe = Math.floor(this.world.viewRows / 2);
+    const bottom = Math.max(0, this.world.viewRows - 1 - CORNER_INSET);
     this.createGroup({
       name: 'Parked',
       color: GROUP_COLORS[0],
@@ -316,7 +311,7 @@ export class CrowdScene extends World {
   }
 
   start(): void {
-    if (this.phase !== 'setup' || this.mobs.length === 0) {
+    if (this.phase !== 'setup' || this.world.getMobs().length === 0) {
       return;
     }
     this.phase = 'running';
@@ -372,14 +367,12 @@ export class CrowdScene extends World {
     }
   }
 
-  override step(dtMs: number, nowMs: number): void {
+  step(dtMs: number, nowMs: number): void {
     this.nowMs = nowMs;
     if (this.restartAt !== null && nowMs >= this.restartAt) {
       this.restart();
     }
-    this.paused = this.phase !== 'running';
-    this.timeScale = this.speed;
-    super.step(dtMs, nowMs);
+    this.world.step(dtMs, nowMs, this.phase === 'running' ? this.speed : 0);
     if (this.phase !== 'running') {
       return;
     }
@@ -388,9 +381,9 @@ export class CrowdScene extends World {
     this.checkEnd();
   }
 
-  override resize(viewCols: number, viewRows: number): void {
-    const first = this.viewCols === 0;
-    super.resize(viewCols, viewRows);
+  resize(viewCols: number, viewRows: number): void {
+    const first = this.world.viewCols === 0;
+    this.world.resize(viewCols, viewRows);
     if (this.pendingImport) {
       const shared = this.pendingImport;
       this.pendingImport = null;
@@ -426,18 +419,16 @@ export class CrowdScene extends World {
     }
   }
 
-  override reset(): void {
-    super.reset();
+  reset(): void {
+    this.world.reset();
     this.applyTemplate('crossing');
     this.defaultFingerprint = this.fingerprint();
   }
 
-  protected override goalFor(mob: Mob): Waypoint | null {
+  private goalOf(mob: Mob): Waypoint | null {
     const group = this.groups.find(g => g.id === mob.group);
     return group?.released ? group.config.goal : null;
   }
-
-  protected override onArrived(_mob: Mob): void {}
 
   private createGroup(config: GroupConfig): number {
     const id = this.nextGroupId++;
@@ -454,7 +445,7 @@ export class CrowdScene extends World {
   }
 
   private placeMobs(): void {
-    this.dropMobs(() => true);
+    this.world.dropMobs(() => true);
     const taken = new Set<number>();
     for (const group of this.groups) {
       this.placeGroupMobs(group, taken);
@@ -471,21 +462,21 @@ export class CrowdScene extends World {
         }
         const x = cell.ne * CELL_SIZE + CELL_SIZE / 2 + dx;
         const y = cell.se * CELL_SIZE + CELL_SIZE / 2 + dy;
-        this.spawnMob(x, y, this.mobSpeed(group.config), group.id);
+        this.world.spawnMob(x, y, this.mobSpeed(group.config), group.id);
         placed++;
       }
     }
   }
 
   private spawnCells(start: Waypoint, count: number, taken: Set<number>): Waypoint[] {
-    const cols = this.getCols();
+    const cols = this.world.getCols();
     const cells: Waypoint[] = [];
     const seen = new Set<number>([start.ne + start.se * cols]);
     const queue: Waypoint[] = [start];
     while (queue.length > 0 && cells.length < count) {
       const cell = queue.shift()!;
       const key = cell.ne + cell.se * cols;
-      if (!this.cellBlocked(cell.ne, cell.se) && !taken.has(key) && this.inView(cell)) {
+      if (!this.world.cellBlocked(cell) && !taken.has(key) && this.world.isInView(cell)) {
         cells.push(cell);
         taken.add(key);
       }
@@ -498,23 +489,22 @@ export class CrowdScene extends World {
     for (const [dNe, dSe] of NEIGHBOR_OFFSETS) {
       const next = { ne: cell.ne + dNe, se: cell.se + dSe };
       const nextKey = next.ne + next.se * cols;
-      if (this.inView(next) && !seen.has(nextKey)) {
+      if (this.world.isInView(next) && !seen.has(nextKey)) {
         seen.add(nextKey);
         queue.push(next);
       }
     }
   }
 
-  private inView(cell: Waypoint): boolean {
-    return cell.ne >= 0 && cell.se >= 0 && cell.ne < this.viewCols && cell.se < this.viewRows;
-  }
-
   private clampToView(cell: Waypoint): Waypoint {
-    return this.freeNear({ ne: Math.min(cell.ne, this.viewCols - 1), se: Math.min(cell.se, this.viewRows - 1) });
+    return this.freeNear({
+      ne: Math.min(cell.ne, this.world.viewCols - 1),
+      se: Math.min(cell.se, this.world.viewRows - 1),
+    });
   }
 
   private freeNear(cell: Waypoint): Waypoint {
-    return this.nearestFreeCell(cell) ?? cell;
+    return this.world.nearestFreeCell(cell) ?? cell;
   }
 
   private mobSpeed(config: GroupConfig): number {
@@ -532,17 +522,17 @@ export class CrowdScene extends World {
       }
     }
     if (released) {
-      this.goalsChanged();
+      this.world.goalsChanged();
     }
   }
 
   private resendGroup(group: GroupState): void {
-    for (const mob of this.mobs) {
+    for (const mob of this.world.getMobs()) {
       if (mob.group === group.id) {
-        this.sendToTarget(mob);
+        this.world.sendToTarget(mob);
       }
     }
-    this.goalsChanged();
+    this.world.goalsChanged();
   }
 
   private checkEnd(): void {
@@ -556,7 +546,7 @@ export class CrowdScene extends World {
         group.finishedAt = this.simTime;
       }
     }
-    if (this.mobs.length === 0) {
+    if (this.world.getMobs().length === 0) {
       return;
     }
     if (open === 0) {
@@ -571,16 +561,16 @@ export class CrowdScene extends World {
     let arrived = 0;
     let open = 0;
     let stuck = 0;
-    for (const mob of this.mobs) {
+    for (const mob of this.world.getMobs()) {
       if (mob.group !== group.id) {
         continue;
       }
       total++;
-      if (this.hasArrived(mob)) {
+      if (this.world.hasArrived(mob)) {
         arrived++;
       } else {
         open++;
-        const state = this.agentState(mob);
+        const state = this.world.agentState(mob);
         if (group.released && (state === 'STUCK' || state === 'UNREACHABLE')) {
           stuck++;
         }

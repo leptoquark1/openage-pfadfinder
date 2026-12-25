@@ -1,10 +1,10 @@
 import { BrickWall, ChevronUp, Dices, type LucideIcon, RotateCcw } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { MODES, type Mode, type ModeDescriptor } from '../theme.js';
-import type { Scene } from './SceneSwitch.js';
+import type { SceneKind } from './SceneSwitch.js';
 
 interface PaintPanelProps {
-  scene: Scene;
+  scene: SceneKind;
   mode: Mode | null;
   onMode: (mode: Mode) => void;
   mazeActive: boolean;
@@ -22,7 +22,7 @@ interface WallExtras {
 }
 
 const OBSTACLE_MODES = MODES.filter(m => m.type === 'obstacle');
-const OBJECT_MODES: Record<Scene, readonly ModeDescriptor[]> = {
+const OBJECT_MODES: Record<SceneKind, readonly ModeDescriptor[]> = {
   sandbox: MODES.filter(m => m.id === 'target' || m.id === 'mob'),
   crowds: MODES.filter(m => m.id === 'target' || m.id === 'start'),
 };

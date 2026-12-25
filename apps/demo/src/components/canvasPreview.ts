@@ -1,6 +1,7 @@
 import type { Waypoint } from '@leptoquark1/openage-pfadfinder';
 import { type Mode, terrainOfMode } from '../theme.js';
-import type { Mob, MovingObstacle, World, WorldStats } from '../world/world.js';
+import type { Scene } from '../world/scene.js';
+import type { Mob, MovingObstacle, WorldStats } from '../world/world.js';
 import { TERRAINS, type TerrainId } from '../world/terrain.js';
 
 const CROSSHAIR_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
@@ -85,7 +86,8 @@ export function isSameStats(a: WorldStats, b: WorldStats): boolean {
   return a.mobs === b.mobs && a.obstacles === b.obstacles && a.blocked === b.blocked && a.hasTarget === b.hasTarget;
 }
 
-export function evaluatePreview(world: World, mode: Mode, x: number, y: number): Preview | null {
+export function evaluatePreview(scene: Scene, mode: Mode, x: number, y: number): Preview | null {
+  const { world } = scene;
   let valid = false;
   let eraseCandidate: Preview['eraseCandidate'] = null;
 
@@ -99,11 +101,13 @@ export function evaluatePreview(world: World, mode: Mode, x: number, y: number):
   switch (mode) {
     case 'target':
     case 'start':
-      valid = world.canPlaceTarget(x, y);
+      valid = scene.canPlaceTarget(x, y);
       break;
     case 'mob':
-      valid = world.canPlaceMob(x, y);
-      eraseCandidate = world.mobAt(x, y);
+      if (scene.kind === 'sandbox') {
+        valid = world.canPlaceMob(x, y);
+        eraseCandidate = world.mobAt(x, y);
+      }
       break;
     case 'obstacle':
       valid = world.canPlaceWall(x, y);

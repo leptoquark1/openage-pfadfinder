@@ -18,7 +18,7 @@ import {
   SECTOR_SIZE,
   type World,
 } from '../world/world.js';
-import { CrowdScene } from '../world/scene.js';
+import type { CrowdScene, Scene } from '../world/scene.js';
 import { type TerrainId, terrainByCost } from '../world/terrain.js';
 import type { CanvasPoint } from './canvasPointer.js';
 import { type Preview, snapsToCell } from './canvasPreview.js';
@@ -46,7 +46,7 @@ const TERRAIN_ALPHA = 0.32;
 
 export function draw(
   ctx: CanvasRenderingContext2D,
-  world: World,
+  scene: Scene,
   width: number,
   height: number,
   showFlow: boolean,
@@ -60,6 +60,7 @@ export function draw(
   ctx.fillRect(0, 0, width, height);
   drawCanvasTitle(ctx, width);
 
+  const { world } = scene;
   drawTerrain(ctx, world);
   drawGrid(ctx, width, height);
 
@@ -74,17 +75,17 @@ export function draw(
   drawWalls(ctx, world);
   drawObstacles(ctx, world);
   drawTarget(ctx, world);
-  if (world instanceof CrowdScene) {
-    drawGroups(ctx, world);
+  if (scene.kind === 'crowds') {
+    drawGroups(ctx, scene);
   }
   if (showTraces) {
     drawPatrolRoutes(ctx, world);
-    drawTraces(ctx, world);
+    drawTraces(ctx, scene);
   }
   if (showAnchors) {
-    drawAnchors(ctx, world);
+    drawAnchors(ctx, scene);
   }
-  drawMobs(ctx, world);
+  drawMobs(ctx, scene);
   if (preview) {
     ctx.save();
     if (snapsToCell(preview)) {
@@ -373,7 +374,8 @@ function drawTarget(ctx: CanvasRenderingContext2D, world: World): void {
 }
 
 /** The cells each mob will pass through, traced along its route. */
-function drawTraces(ctx: CanvasRenderingContext2D, world: World): void {
+function drawTraces(ctx: CanvasRenderingContext2D, scene: Scene): void {
+  const { world } = scene;
   ctx.globalAlpha = 0.35;
   ctx.lineWidth = 1.5;
   ctx.setLineDash([4, 4]);
@@ -382,7 +384,7 @@ function drawTraces(ctx: CanvasRenderingContext2D, world: World): void {
     if (mob.trace.length < 2) {
       continue;
     }
-    ctx.strokeStyle = mobColor(world, mob);
+    ctx.strokeStyle = mobColor(scene, mob);
     ctx.beginPath();
     ctx.moveTo(mob.x, mob.y);
     for (let i = 1; i < mob.trace.length; i++) {
@@ -396,18 +398,19 @@ function drawTraces(ctx: CanvasRenderingContext2D, world: World): void {
   ctx.globalAlpha = 1;
 }
 
-function mobColor(world: World, mob: Mob): string {
-  return world instanceof CrowdScene ? world.colorOf(mob.group) : COLORS.mob;
+function mobColor(scene: Scene, mob: Mob): string {
+  return scene.kind === 'crowds' ? scene.colorOf(mob.group) : COLORS.mob;
 }
 
-function drawAnchors(ctx: CanvasRenderingContext2D, world: World): void {
+function drawAnchors(ctx: CanvasRenderingContext2D, scene: Scene): void {
+  const { world } = scene;
   ctx.lineWidth = 1;
   for (const mob of world.getMobs()) {
     const anchors = world.agentAnchors(mob);
     if (!anchors) {
       continue;
     }
-    ctx.strokeStyle = mobColor(world, mob);
+    ctx.strokeStyle = mobColor(scene, mob);
     ctx.globalAlpha = 0.6;
     ctx.beginPath();
     if (anchors.target) {
@@ -470,9 +473,10 @@ function drawGroups(ctx: CanvasRenderingContext2D, scene: CrowdScene): void {
   ctx.globalAlpha = 1;
 }
 
-function drawMobs(ctx: CanvasRenderingContext2D, world: World): void {
+function drawMobs(ctx: CanvasRenderingContext2D, scene: Scene): void {
+  const { world } = scene;
   for (const mob of world.getMobs()) {
-    ctx.fillStyle = world.agentState(mob) === 'YIELDING' ? COLORS.yielding : mobColor(world, mob);
+    ctx.fillStyle = world.agentState(mob) === 'YIELDING' ? COLORS.yielding : mobColor(scene, mob);
     ctx.globalAlpha = mob.blocked ? 0.4 : 1;
     ctx.beginPath();
     ctx.arc(mob.x, mob.y, 6, 0, Math.PI * 2);

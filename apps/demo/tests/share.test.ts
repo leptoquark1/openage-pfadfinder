@@ -1,5 +1,6 @@
 import { COST_IMPASSABLE } from '@leptoquark1/openage-pfadfinder';
 import { describe, expect, it } from 'vitest';
+import { SandboxScene } from '../src/world/sandbox-scene.js';
 import { CrowdScene } from '../src/world/scene.js';
 import {
   decodeShareHash,
@@ -11,7 +12,7 @@ import {
   type SharedSandbox,
   type SharedScene,
 } from '../src/world/share.js';
-import { CELL_SIZE, World } from '../src/world/world.js';
+import { CELL_SIZE } from '../src/world/world.js';
 
 const px = (cell: number) => cell * CELL_SIZE + CELL_SIZE / 2;
 
@@ -19,10 +20,13 @@ function customScene(): CrowdScene {
   const scene = new CrowdScene();
   scene.resize(40, 24);
   scene.applyTemplate('parking');
-  scene.setCrowdSettings({ solver: 'orca', options: { orca: { timeHorizon: 3.5 }, sideRule: { overtake: false } } });
-  scene.paintWall(px(10), px(5));
-  scene.paintTerrain(px(11), px(5), 'swamp');
-  scene.addMovingObstacle(px(30), px(18));
+  scene.world.setCrowdSettings({
+    solver: 'orca',
+    options: { orca: { timeHorizon: 3.5 }, sideRule: { overtake: false } },
+  });
+  scene.world.paintWall(px(10), px(5));
+  scene.world.paintTerrain(px(11), px(5), 'swamp');
+  scene.world.addMovingObstacle(px(30), px(18));
   return scene;
 }
 
@@ -46,7 +50,7 @@ describe('scene sharing', () => {
   it('applies the settings before the first resize, so panels mounted meanwhile show them', () => {
     const scene = new CrowdScene();
     scene.importScene(customScene().exportScene());
-    expect(scene.getCrowdSettings().options.orca.timeHorizon).toBe(3.5);
+    expect(scene.world.getCrowdSettings().options.orca.timeHorizon).toBe(3.5);
   });
 
   it('survives the link encoding and the JSON text', async () => {
@@ -60,7 +64,7 @@ describe('scene sharing', () => {
 
   it('clips a scene shared from a larger screen', () => {
     const scene = customScene();
-    scene.paintWall(px(39), px(23));
+    scene.world.paintWall(px(39), px(23));
     const restored = roundTrip(scene.exportScene(), 16, 16).exportScene();
     expect(restored.map).toHaveLength(16);
     expect(restored.map.every(row => row.length === 16)).toBe(true);
@@ -97,13 +101,13 @@ describe('scene sharing', () => {
     expect(scene.isCustomized()).toBe(false);
     scene.resize(40, 24);
     expect(scene.isCustomized()).toBe(false);
-    scene.addMovingObstacle(px(30), px(18));
+    scene.world.addMovingObstacle(px(30), px(18));
     expect(scene.isCustomized()).toBe(true);
     scene.reset();
     expect(scene.isCustomized()).toBe(false);
-    scene.setCrowdSettings({ options: { orca: { timeHorizon: 3.5 } } });
+    scene.world.setCrowdSettings({ options: { orca: { timeHorizon: 3.5 } } });
     expect(scene.isCustomized()).toBe(true);
-    scene.setCrowdSettings({ options: { orca: { timeHorizon: 1 } } });
+    scene.world.setCrowdSettings({ options: { orca: { timeHorizon: 1 } } });
     expect(scene.isCustomized()).toBe(false);
   });
 
@@ -118,38 +122,38 @@ describe('scene sharing', () => {
   it('still reports a customized scene after a resize', () => {
     const scene = new CrowdScene();
     scene.resize(40, 24);
-    scene.setCrowdSettings({ options: { orca: { timeHorizon: 3.5 } } });
+    scene.world.setCrowdSettings({ options: { orca: { timeHorizon: 3.5 } } });
     expect(scene.isCustomized()).toBe(true);
     scene.resize(20, 12);
     expect(scene.isCustomized()).toBe(true);
   });
 
   it('shares the sandbox with its target and mobs', async () => {
-    const sandbox = new World();
+    const sandbox = new SandboxScene();
     sandbox.resize(40, 24);
     expect(sandbox.isCustomized()).toBe(false);
-    sandbox.paintWall(px(10), px(5));
-    sandbox.paintTerrain(px(12), px(7), 'mud');
-    sandbox.addMovingObstacle(px(30), px(18));
+    sandbox.world.paintWall(px(10), px(5));
+    sandbox.world.paintTerrain(px(12), px(7), 'mud');
+    sandbox.world.addMovingObstacle(px(30), px(18));
     sandbox.setTargetAt(px(20), px(12));
-    sandbox.addMob(px(3), px(3));
-    sandbox.addMob(px(4), px(9));
+    sandbox.world.addMob(px(3), px(3));
+    sandbox.world.addMob(px(4), px(9));
     expect(sandbox.isCustomized()).toBe(true);
 
     const shared = sandbox.exportScene();
     const loaded = await parseShareInput(await encodeShareHash(shared));
-    const restored = new World();
+    const restored = new SandboxScene();
     restored.importScene(loaded);
     restored.resize(40, 24);
     expect(restored.exportScene()).toEqual(shared);
-    expect(restored.getTarget()).toEqual({ ne: 20, se: 12 });
-    expect(restored.getMobs()).toHaveLength(2);
+    expect(restored.world.getTarget()).toEqual({ ne: 20, se: 12 });
+    expect(restored.world.getMobs()).toHaveLength(2);
   });
 
   it('places imported mobs on the nearest free cell instead of dropping them', () => {
-    const sandbox = new World();
+    const sandbox = new SandboxScene();
     sandbox.resize(40, 24);
-    sandbox.paintWall(px(7), px(7));
+    sandbox.world.paintWall(px(7), px(7));
     const shared: SharedSandbox = {
       ...(sandbox.exportScene() as SharedSandbox),
       mobs: [
@@ -158,17 +162,17 @@ describe('scene sharing', () => {
         { x: 7, y: 7, speed: 3 },
       ],
     };
-    const restored = new World();
+    const restored = new SandboxScene();
     restored.importScene(shared);
     restored.resize(40, 24);
-    const mobs = restored.getMobs();
+    const mobs = restored.world.getMobs();
     expect(mobs).toHaveLength(3);
     const wallCell = Math.floor(mobs[2]!.x / CELL_SIZE) + Math.floor(mobs[2]!.y / CELL_SIZE) * 40;
-    expect(restored.getStaticCost()[wallCell]).not.toBe(COST_IMPASSABLE);
+    expect(restored.world.getStaticCost()[wallCell]).not.toBe(COST_IMPASSABLE);
   });
 
   it('keeps off-center mob positions instead of snapping them to the cell center', () => {
-    const sandbox = new World();
+    const sandbox = new SandboxScene();
     sandbox.resize(40, 24);
     const shared: SharedSandbox = {
       ...(sandbox.exportScene() as SharedSandbox),
@@ -177,10 +181,10 @@ describe('scene sharing', () => {
         { x: 5.8, y: 5.2, speed: 3 },
       ],
     };
-    const restored = new World();
+    const restored = new SandboxScene();
     restored.importScene(shared);
     restored.resize(40, 24);
-    expect(restored.getMobs().map(({ x, y }) => ({ x, y }))).toEqual([
+    expect(restored.world.getMobs().map(({ x, y }) => ({ x, y }))).toEqual([
       { x: 5.125 * CELL_SIZE, y: 5.875 * CELL_SIZE },
       { x: 5.8 * CELL_SIZE, y: 5.2 * CELL_SIZE },
     ]);
@@ -188,7 +192,7 @@ describe('scene sharing', () => {
   });
 
   it('clips sandbox mobs that fall outside the smaller view', () => {
-    const sandbox = new World();
+    const sandbox = new SandboxScene();
     sandbox.resize(40, 24);
     const shared: SharedSandbox = {
       ...(sandbox.exportScene() as SharedSandbox),
@@ -200,29 +204,29 @@ describe('scene sharing', () => {
         { x: 50.5, y: 5.5, speed: 3 },
       ],
     };
-    const restored = new World();
+    const restored = new SandboxScene();
     restored.importScene(shared);
     restored.resize(33, 24);
-    const mobs = restored.getMobs();
+    const mobs = restored.world.getMobs();
     expect(mobs).toHaveLength(1);
     expect(mobs[0]!.x).toBe(31.5 * CELL_SIZE);
     expect(mobs[0]!.y).toBe(5.5 * CELL_SIZE);
   });
 
   it('keeps the sandbox variant in the shared scene', async () => {
-    const sandbox = new World();
-    sandbox.setCrowdHandling(false);
+    const sandbox = new SandboxScene();
+    sandbox.world.setCrowdHandling(false);
     expect(sandbox.exportScene().scene).toBe('sandbox');
-    sandbox.setCrowdHandling(true);
+    sandbox.world.setCrowdHandling(true);
     const shared = sandbox.exportScene() as SharedSandbox;
     expect(shared.scene).toBe('crowdSandbox');
 
-    const restored = new World();
-    restored.setCrowdHandling(false);
+    const restored = new SandboxScene();
+    restored.world.setCrowdHandling(false);
     restored.importScene(await parseShareInput(JSON.stringify(shared)));
-    expect(restored.hasCrowdHandling()).toBe(true);
+    expect(restored.world.hasCrowdHandling()).toBe(true);
     restored.importScene({ ...shared, scene: 'sandbox' });
-    expect(restored.hasCrowdHandling()).toBe(false);
+    expect(restored.world.hasCrowdHandling()).toBe(false);
   });
 
   it('reads a scene without a scene field as a Crowds scene', () => {
@@ -231,8 +235,8 @@ describe('scene sharing', () => {
   });
 
   it('keeps each scene to its own kind', () => {
-    expect(() => new World().importScene(customScene().exportScene())).toThrow();
-    expect(() => new CrowdScene().importScene(new World().exportScene())).toThrow();
+    expect(() => new SandboxScene().importScene(customScene().exportScene())).toThrow();
+    expect(() => new CrowdScene().importScene(new SandboxScene().exportScene())).toThrow();
   });
 
   it('rejects a damaged link', async () => {

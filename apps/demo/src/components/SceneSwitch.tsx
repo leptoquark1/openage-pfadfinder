@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 import { Shapes, Users } from 'lucide-react';
 
-export type Scene = 'sandbox' | 'crowds';
+export type SceneKind = 'sandbox' | 'crowds';
 
 interface SceneSwitchProps {
-  scene: Scene;
-  onScene: (scene: Scene) => void;
+  scene: SceneKind;
+  onScene: (scene: SceneKind) => void;
   crowdBehavior: boolean;
   onCrowdBehavior: (enabled: boolean) => void;
 }

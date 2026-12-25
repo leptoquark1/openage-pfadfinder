@@ -9,7 +9,8 @@ import {
   type Preview,
 } from '../src/components/canvasPreview.js';
 import type { Mode } from '../src/theme.js';
-import { CELL_SIZE, type MovingObstacle, World } from '../src/world/world.js';
+import { SandboxScene } from '../src/world/sandbox-scene.js';
+import { CELL_SIZE, type MovingObstacle } from '../src/world/world.js';
 
 const basePreview: Preview = {
   mode: 'mob',
@@ -99,18 +100,18 @@ describe('evaluatePreview', () => {
   const spotCell = { ne: 5, se: 5 };
   const anchor = { x: px(12), y: px(12) };
 
-  function createWorld(): World {
-    const world = new World();
-    world.resize(30, 30);
-    return world;
+  function createScene(): SandboxScene {
+    const scene = new SandboxScene();
+    scene.resize(30, 30);
+    return scene;
   }
 
-  const evaluateSpot = (world: World, mode: Mode) => evaluatePreview(world, mode, spot.x, spot.y);
+  const evaluateSpot = (scene: SandboxScene, mode: Mode) => evaluatePreview(scene, mode, spot.x, spot.y);
 
   const modes: Mode[] = ['target', 'start', 'mob', 'obstacle', 'movingObstacle', 'patrolObstacle', 'forest'];
 
   it.each(modes)('allows %s on free ground', mode => {
-    expect(evaluateSpot(createWorld(), mode)).toEqual({
+    expect(evaluateSpot(createScene(), mode)).toEqual({
       mode,
       ...spot,
       valid: true,
@@ -120,49 +121,49 @@ describe('evaluatePreview', () => {
   });
 
   it.each(modes)('rejects %s outside the map', mode => {
-    expect(evaluatePreview(createWorld(), mode, -1, -1)).toMatchObject({ valid: false, eraseCandidate: null });
+    expect(evaluatePreview(createScene(), mode, -1, -1)).toMatchObject({ valid: false, eraseCandidate: null });
   });
 
   it.each(modes)('rejects %s on a wall and offers the wall only to the wall mode', mode => {
-    const world = createWorld();
-    world.paintWall(spot.x, spot.y);
-    expect(evaluateSpot(world, mode)).toMatchObject({
+    const scene = createScene();
+    scene.world.paintWall(spot.x, spot.y);
+    expect(evaluateSpot(scene, mode)).toMatchObject({
       valid: false,
       eraseCandidate: mode === 'obstacle' ? spotCell : null,
     });
   });
 
   it('offers painted terrain only to its own mode and keeps the cell paintable', () => {
-    const world = createWorld();
-    world.paintTerrain(spot.x, spot.y, 'forest');
-    expect(evaluateSpot(world, 'forest')).toMatchObject({ valid: true, eraseCandidate: spotCell });
-    expect(evaluateSpot(world, 'mob')).toMatchObject({ valid: true, eraseCandidate: null });
+    const scene = createScene();
+    scene.world.paintTerrain(spot.x, spot.y, 'forest');
+    expect(evaluateSpot(scene, 'forest')).toMatchObject({ valid: true, eraseCandidate: spotCell });
+    expect(evaluateSpot(scene, 'mob')).toMatchObject({ valid: true, eraseCandidate: null });
   });
 
   it('offers the mob under the cursor to the mob mode', () => {
-    const world = createWorld();
-    world.addMob(spot.x, spot.y);
-    expect(evaluateSpot(world, 'mob')?.eraseCandidate).toMatchObject(spot);
-    expect(evaluateSpot(world, 'target')?.eraseCandidate).toBeNull();
+    const scene = createScene();
+    scene.world.addMob(spot.x, spot.y);
+    expect(evaluateSpot(scene, 'mob')?.eraseCandidate).toMatchObject(spot);
+    expect(evaluateSpot(scene, 'target')?.eraseCandidate).toBeNull();
   });
 
   it.each<Mode>(['movingObstacle', 'patrolObstacle'])('offers the obstacle under the cursor to %s', mode => {
-    const world = createWorld();
-    world.addMovingObstacle(spot.x, spot.y);
-    expect(evaluateSpot(world, mode)).toMatchObject({ valid: false, eraseCandidate: spot });
+    const scene = createScene();
+    scene.world.addMovingObstacle(spot.x, spot.y);
+    expect(evaluateSpot(scene, mode)).toMatchObject({ valid: false, eraseCandidate: spot });
   });
 
   it('offers no obstacle to the patrol mode while its anchor is pending', () => {
-    const world = createWorld();
-    world.addMovingObstacle(spot.x, spot.y);
-    world.beginPatrolObstacle(anchor.x, anchor.y);
-    expect(evaluateSpot(world, 'patrolObstacle')).toMatchObject({ eraseCandidate: null, patrolAnchor: anchor });
-    expect(evaluateSpot(world, 'movingObstacle')).toMatchObject({ eraseCandidate: spot, patrolAnchor: anchor });
+    const scene = createScene();
+    scene.world.addMovingObstacle(spot.x, spot.y);
+    scene.world.beginPatrolObstacle(anchor.x, anchor.y);
+    expect(evaluateSpot(scene, 'patrolObstacle')).toMatchObject({ eraseCandidate: null, patrolAnchor: anchor });
+    expect(evaluateSpot(scene, 'movingObstacle')).toMatchObject({ eraseCandidate: spot, patrolAnchor: anchor });
   });
 
   it('reports the pending patrol anchor to terrain modes', () => {
-    const world = createWorld();
-    world.beginPatrolObstacle(anchor.x, anchor.y);
-    expect(evaluateSpot(world, 'forest')?.patrolAnchor).toEqual(anchor);
+    const scene = createScene();
+    scene.world.beginPatrolObstacle(anchor.x, anchor.y);
+    expect(evaluateSpot(scene, 'forest')?.patrolAnchor).toEqual(anchor);
   });
 });

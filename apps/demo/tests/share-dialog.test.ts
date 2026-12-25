@@ -2,21 +2,21 @@ import { createElement } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { initialLoadOpen, ShareDialog } from '../src/components/ShareDialog.js';
-import type { World } from '../src/world/world.js';
+import type { Scene } from '../src/world/scene.js';
 
-const fakeWorld = {
+const fakeScene = {
   isCustomized: () => false,
-  hasCrowdHandling: () => false,
+  world: { hasCrowdHandling: () => false },
   exportScene: () => {
     throw new Error('not reached in the initial render');
   },
-} as unknown as World;
+} as unknown as Scene;
 
 function renderDialog(overrides: Partial<Parameters<typeof ShareDialog>[0]> = {}): string {
   return renderToString(
     createElement(ShareDialog, {
       open: false,
-      world: fakeWorld,
+      scene: fakeScene,
       initialError: null,
       onImport: vi.fn(),
       onClose: vi.fn(),

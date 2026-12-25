@@ -2,25 +2,27 @@ import { useCallback, useMemo, useState } from 'react';
 import { MazeConfirmDialog } from './components/MazeConfirmDialog.js';
 import { PathfinderCanvas } from './components/PathfinderCanvas.js';
 import { ShareDialog } from './components/ShareDialog.js';
-import type { Scene } from './components/SceneSwitch.js';
+import type { SceneKind } from './components/SceneSwitch.js';
 import { WelcomeDialog } from './components/WelcomeDialog.js';
 import { useDeselectOnEscape, useLabyrinth, useSceneAndMode, useShareDialog } from './appState.js';
 import { modeForScene, scatterHint, statusText } from './sceneUi.js';
 import { isUnseen, markSeen, WELCOME_KEY } from './seen.js';
+import { SandboxScene } from './world/sandbox-scene.js';
 import { CrowdScene } from './world/scene.js';
 import type { SharedScene } from './world/share.js';
-import { World, type WorldStats } from './world/world.js';
+import type { WorldStats } from './world/world.js';
 
 const EMPTY_STATS: WorldStats = { mobs: 0, obstacles: 0, blocked: 0, hasTarget: false };
 
 export function App() {
   const sandbox = useMemo(() => {
-    const world = new World();
-    world.setCrowdHandling(false);
-    return world;
+    const scene = new SandboxScene();
+    scene.world.setCrowdHandling(false);
+    return scene;
   }, []);
   const crowds = useMemo(() => new CrowdScene(), []);
-  const { scene, setScene, world, mode, setMode, handleMode, handleTargetPlaced } = useSceneAndMode(sandbox, crowds);
+  const { scene, setSceneKind, mode, setMode, handleMode, handleTargetPlaced } = useSceneAndMode(sandbox, crowds);
+  const { world } = scene;
   const [showFlow, setShowFlow] = useState(true);
   const [showTraces, setShowTraces] = useState(true);
   const [showAnchors, setShowAnchors] = useState(false);
@@ -39,7 +41,7 @@ export function App() {
 
   const handleCrowdBehavior = useCallback(
     (enabled: boolean) => {
-      sandbox.setCrowdHandling(enabled);
+      sandbox.world.setCrowdHandling(enabled);
       setCrowdBehavior(enabled);
     },
     [sandbox],
@@ -48,25 +50,25 @@ export function App() {
   useDeselectOnEscape(handleMode);
 
   const handleScene = useCallback(
-    (next: Scene) => {
+    (next: SceneKind) => {
       world.cancelPatrolAnchor();
-      setScene(next);
-      setMazeActive((next === 'crowds' ? crowds : sandbox).hasLabyrinth());
+      setSceneKind(next);
+      setMazeActive((next === 'crowds' ? crowds : sandbox).world.hasLabyrinth());
       setStats(EMPTY_STATS);
       const offeredMode = modeForScene(mode, next);
       if (offeredMode !== mode) {
         setMode(offeredMode);
       }
     },
-    [world, crowds, sandbox, mode, setScene, setMazeActive, setMode],
+    [world, crowds, sandbox, mode, setSceneKind, setMazeActive, setMode],
   );
 
   const importScene = useCallback(
     (shared: SharedScene) => {
       const sharedScene = shared.scene === 'crowds' ? 'crowds' : 'sandbox';
       (sharedScene === 'crowds' ? crowds : sandbox).importScene(shared);
-      setCrowdBehavior(sandbox.hasCrowdHandling());
-      if (sharedScene !== scene) {
+      setCrowdBehavior(sandbox.world.hasCrowdHandling());
+      if (sharedScene !== scene.kind) {
         handleScene(sharedScene);
       }
       setMazeActive(false);
@@ -84,13 +86,13 @@ export function App() {
   }, []);
 
   const handleReset = useCallback(() => {
-    world.reset();
+    scene.reset();
     setMazeActive(false);
     setStats(EMPTY_STATS);
-    if (scene === 'sandbox') {
+    if (scene.kind === 'sandbox') {
       setMode('target');
     }
-  }, [world, scene, setMazeActive, setMode]);
+  }, [scene, setMazeActive, setMode]);
 
   const handleScatterWalls = useCallback(() => {
     world.scatterWallsAroundTarget();
@@ -99,7 +101,6 @@ export function App() {
   return (
     <div className="flex h-screen w-screen bg-bg font-sans text-fg">
       <PathfinderCanvas
-        world={world}
         scene={scene}
         onScene={handleScene}
         crowdBehavior={crowdBehavior}
@@ -109,7 +110,7 @@ export function App() {
         mazeActive={mazeActive}
         onToggleLabyrinth={handleToggleLabyrinth}
         onScatterWalls={handleScatterWalls}
-        scatterHint={scatterHint(scene, stats)}
+        scatterHint={scatterHint(scene.kind, stats)}
         onReset={handleReset}
         showFlow={showFlow}
         onShowFlow={setShowFlow}
@@ -117,7 +118,7 @@ export function App() {
         onShowTraces={setShowTraces}
         showAnchors={showAnchors}
         onShowAnchors={setShowAnchors}
-        status={statusText(scene, stats, mode)}
+        status={statusText(scene.kind, stats, mode)}
         onStats={setStats}
         onTargetPlaced={handleTargetPlaced}
         onShare={openShare}
@@ -125,7 +126,7 @@ export function App() {
       />
       <ShareDialog
         open={shareOpen}
-        world={world}
+        scene={scene}
         initialError={shareError}
         onImport={importScene}
         onClose={closeShare}

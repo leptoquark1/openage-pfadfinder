@@ -55,7 +55,8 @@ export interface Mob {
 
 export interface MobRules {
   goalOf(mob: Mob): Waypoint | null;
-  onArrived(mob: Mob): void;
+  /** Send a mob back to its spawn point once it arrives; otherwise it stays at its goal. */
+  readonly respawnOnArrival: boolean;
 }
 
 export interface MobMotionParts {
@@ -83,7 +84,8 @@ export class MobMotion {
   private crowdAccumulator = 0;
   private obstacleViews: ObstacleView[] = [];
   private readonly agentPosition: Vec2 = { x: 0, y: 0 };
-  private readonly directRoutes = new Map<number, FlowRoute | null>();
+  /** Routes per goal and walkable area of a sector. */
+  private readonly directRoutes = new Map<Waypoint, Map<number, FlowRoute | null>>();
 
   constructor(parts: MobMotionParts) {
     this.parts = parts;
@@ -187,7 +189,7 @@ export class MobMotion {
     }
   }
 
-  respawn(mob: Mob): void {
+  private respawn(mob: Mob): void {
     if (this.crowd) {
       this.crowd.teleport(mob.agent, { x: mob.spawnX / CELL_SIZE, y: mob.spawnY / CELL_SIZE });
       this.sendToGoal(mob);
@@ -385,8 +387,8 @@ export class MobMotion {
       crowd.step();
       this.determinismCheck?.afterStep();
       for (const mob of this.mobs) {
-        if (crowd.hasArrived(mob.agent)) {
-          this.parts.rules.onArrived(mob);
+        if (this.parts.rules.respawnOnArrival && crowd.hasArrived(mob.agent)) {
+          this.respawn(mob);
         }
       }
     }
@@ -440,12 +442,16 @@ export class MobMotion {
     if (area === 0) {
       return null;
     }
-    const goalKey = (target.ne + target.se * layers.cols) * layers.cols * layers.rows;
-    const key = (goalKey + sector.getId()) * (SECTOR_SIZE * SECTOR_SIZE + 1) + area;
-    let route = this.directRoutes.get(key);
+    let routes = this.directRoutes.get(target);
+    if (!routes) {
+      routes = new Map();
+      this.directRoutes.set(target, routes);
+    }
+    const key = sector.getId() * (SECTOR_SIZE * SECTOR_SIZE + 1) + area;
+    let route = routes.get(key);
     if (route === undefined) {
       route = pathfinder.getFlowRoute({ gridId: grid.getId(), start: cell, target });
-      this.directRoutes.set(key, route);
+      routes.set(key, route);
     }
     return route;
   }
@@ -474,8 +480,8 @@ export class MobMotion {
     this.slide(mob, 'x', velocity.x * dt, stuck);
     this.slide(mob, 'y', velocity.y * dt, stuck);
     const goalPoint = cellCenter(goal);
-    if (Math.hypot(mob.x - goalPoint.x, mob.y - goalPoint.y) < ARRIVAL_DISTANCE) {
-      rules.onArrived(mob);
+    if (rules.respawnOnArrival && Math.hypot(mob.x - goalPoint.x, mob.y - goalPoint.y) < ARRIVAL_DISTANCE) {
+      this.respawn(mob);
     }
   }
 
