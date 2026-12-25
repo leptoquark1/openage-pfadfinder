@@ -48,9 +48,9 @@ build and package validation. Only PRs that change nothing but documentation
    `<package>@<version>` per package (e.g. `@leptoquark1/openage-pfadfinder@<version>`) and creates a GitHub Release
    for each. `prepublishOnly` runs `pnpm check` first.
 
-The crowd plugin has the library as a peer dependency (`^2.0.0`). A major
-version of the library makes Changesets bump the plugin's major version too;
-widen the peer range in the same PR.
+The crowd plugin has the library as a peer dependency (range in
+`packages/crowd/package.json`). A major version of the library makes Changesets
+bump the plugin's major version too; widen the peer range in the same PR.
 
 Manual fallback (no provenance, no GitHub Release):
 `pnpm run version`, commit, then `NODE_AUTH_TOKEN=<token> pnpm run release` and

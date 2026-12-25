@@ -840,7 +840,7 @@ Some public members are no longer used by the library code. Removing them would 
 | `IntegrationField` | `resetDynamicFlags()`                                                                      |
 | `FlowField`        | `constructorFromIntegration()`, `resetDynamicFlags()`, unused parameter `_other`           |
 | `Integrator`       | Unused parameter `_withLos` of `buildPortal()`                                             |
-| `FieldCache`       | `evict()`, `isCached()`, `getIntegrationField()`, `getFlowField()`, `getCostFieldVersion()`, `setCostFieldVersion()`, `makeCacheKey()` |
+| `FieldCache`       | `isCached()`, `getIntegrationField()`, `getFlowField()`, `getCostFieldVersion()`, `setCostFieldVersion()`, `makeCacheKey()` |
 
 ## 10. The demo as a reference consumer
 

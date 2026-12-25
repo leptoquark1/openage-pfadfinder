@@ -86,7 +86,8 @@ class FlowRoute {
 
 ```typescript
 function isLineWalkable(grid: Grid, fromNe, fromSe, toNe, toSe): boolean;
-// true when every cell on the Bresenham line between two global cells is passable
+// true when the straight line between the centers of two global cells crosses passable cells only;
+// touching a corner counts as crossing both cells next to it (the start cell itself is not tested)
 ```
 
 ## Portal graph
@@ -109,7 +110,7 @@ function portalAStar(
 ): PortalStarResult;
 ```
 
-A* on the portal graph with a Euclidean heuristic (costs are `round(euclidean × 10)`). Search state is kept in lightweight wrappers, so shared `PortalNode` objects are never mutated. If no target is reachable, the closest node's backtrace is returned with `partial: true`.
+A* on the portal graph with a Euclidean heuristic (costs are `round(euclidean × 10)`). Search state is kept in lightweight wrappers. While a search runs, each reached `PortalNode` refers to its wrapper in `search`; the reference is cleared at the end. If no target is reachable, the closest node's backtrace is returned with `partial: true`.
 
 ### `PortalNode`
 
@@ -257,11 +258,11 @@ Per-cell movement cost for one square sector (edge length `size`). Values are `0
 
 | Member | Description |
 | ------ | ----------- |
-| `new CostField(size)` | All cells start at `COST_INIT` (0, unset/passable). Set every cell before integrating. |
+| `new CostField(size)` | All cells start at `COST_MIN` (1, passable). |
 | `getSize()` | Edge length in cells. |
 | `getCost(pos: TileDelta)` / `getCost(x, y)` / `getCost(idx)` | Cost overloads. |
 | `getCosts(): Uint8Array` | The raw backing array (live view — prefer the setters). |
-| `setCost(...)` | Same three overloads; bumps the field version on change. |
+| `setCost(...)` | Same three overloads; bumps the field version on every call, also when the cost stays the same. |
 | `setCosts(cells: Uint8Array)` | Replace all cells from a same-sized buffer (bumps version once). |
 | `isImpassable(idx)` | Cost ≥ `COST_IMPASSABLE`. |
 | `getVersion()` / `isDirty(sinceVersion)` | Monotonic change counter used for cache invalidation. |
@@ -276,7 +277,7 @@ Accumulated cost from the target, per cell: `Uint16Array` costs + `Uint8Array` f
 | `getSize()` | Edge length. |
 | `getCost(idx)`, `getFlags(idx)`, `getCosts(): Uint16Array`, `getFlagsArray(): Uint8Array` | Raw accessors (live views). |
 | `reset()` / `clone()` | Clear to initial state / deep copy (used by the cache's copy-on-read semantics). |
-| `resetDynamicFlags()` | Clear LOS/wavefront flags but keep costs — cached fields are stored in this state and re-run on reuse. |
+| `resetDynamicFlags()` | Clear LOS/wavefront flags but keep costs — cached portal fields are stored in this state. |
 | `integrateLos(costField, target): number[]` | Phase 1: wavefront + Bresenham shadowcasting; marks reachable cells with the LOS flag and returns the blocked wavefront for cost integration. |
 | `integrateLosPortal(costField, other, otherSectorId, portal, target)` | Same for a sector entered through a portal: the LOS/wavefront flags of the portal cells are taken over from the neighboring sector's integration field (`other`), and the wave starts from the portal cells that see the target. `target` is in this sector's local frame and may lie outside it. On its own it only reaches cells in sight of the target, so run it on a field `integrateCostPortal()` has filled, as `Integrator.integratePortal()` does. |
 | `integrateCost(costField, target)` | Phase 2 without LOS: Dijkstra-like 4-connected cost accumulation from the target. |
@@ -289,14 +290,15 @@ Per-cell direction toward the lowest-cost neighbor: one byte per cell with a 4-b
 
 | Member | Description |
 | ------ | ----------- |
-| `new FlowField(size)` / `FlowField.constructorFromIntegration(integrationField)` | Empty field, or a pre-built one from an integration field (static helper used by the integrator). |
+| `new FlowField(size)` | Empty field. |
+| `constructorFromIntegration(integrationField)` | Same as `build(integrationField)`; the library does not use it. |
 | `getSize()` | Edge length. |
 | `getCell(idx)` / `getCell(x, y)`, `getCells(): Uint8Array` | Raw cell access (live view). |
 | `getDir(idx): FlowDir` | Direction nibble only. |
 | `build(integrationField)` | Gradient-descent build over the integration costs. |
 | `buildPortal(integrationField, other, otherSectorId, portal)` | Build with fixed flow directions on the portal cells pointing into the connected sector. |
 | `reset()` / `clone()` | Clear to `FLOW_INIT` / deep copy. |
-| `resetDynamicFlags()` | Clear LOS flags (cached fields are stored without them). |
+| `resetDynamicFlags()` | Clear LOS flags (cached portal fields are stored without them). |
 | `transferDynamicFlags(integrationField)` | Copy the integration field's LOS marks onto this flow field. |
 
 ### `Integrator`
@@ -426,7 +428,7 @@ Everything below is importable from `@leptoquark1/openage-pfadfinder`.
 
 | Constant | Value | Meaning |
 | -------- | ----- | ------- |
-| `COST_INIT` | `0` | Unset cost field cell. |
+| `COST_INIT` | `0` | Zero cost; counts as `COST_MIN` in the integrated cost. New cost fields start at `COST_MIN`. |
 | `COST_MIN` | `1` | Cheapest passable cost. |
 | `COST_MAX` | `254` | Most expensive passable cost. |
 | `COST_IMPASSABLE` | `255` | Blocked. |
