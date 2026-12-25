@@ -2,7 +2,7 @@ import { CostField } from '../core/cost-field.js';
 import { Grid, type GridOptions } from '../graph/grid.js';
 import { Sector } from '../graph/sector.js';
 import { COST_IMPASSABLE } from '../../shared/constants.js';
-import type { GridId, Size2s, TileDelta } from '../../shared/types.js';
+import type { GridId, Size2s, TileDelta, Vector2s } from '../../shared/types.js';
 
 /**
  * Helpers for apps that keep their map as one global cost array
@@ -20,6 +20,26 @@ export function buildGrid(
   gridId: GridId = 0,
   options: GridOptions = {},
 ): Grid {
+  assertMapFitsSectors(costs, size, sectorSize);
+
+  const sectorsX = size.width / sectorSize;
+  const sectorsY = size.height / sectorSize;
+  const grid = new Grid(gridId, { width: sectorsX, height: sectorsY }, sectorSize, options);
+
+  let sectorId = 0;
+  for (let sy = 0; sy < sectorsY; sy++) {
+    for (let sx = 0; sx < sectorsX; sx++) {
+      const position = { x: sx, y: sy };
+      grid.addSector(new Sector(sectorId++, position, sectorCostField(costs, size.width, sectorSize, position)));
+    }
+  }
+
+  grid.initPortals();
+  grid.initPortalNodes();
+  return grid;
+}
+
+function assertMapFitsSectors(costs: Uint8Array, size: Size2s, sectorSize: number): void {
   if (!Number.isInteger(sectorSize) || sectorSize <= 0) {
     throw new RangeError(`sector size must be a positive integer, got ${sectorSize}`);
   }
@@ -29,28 +49,17 @@ export function buildGrid(
   if (costs.length !== size.width * size.height) {
     throw new Error(`cost map has ${costs.length} cells, expected ${size.width * size.height}`);
   }
+}
 
-  const sectorsX = size.width / sectorSize;
-  const sectorsY = size.height / sectorSize;
-  const grid = new Grid(gridId, { width: sectorsX, height: sectorsY }, sectorSize, options);
-
-  let sectorId = 0;
-  for (let sy = 0; sy < sectorsY; sy++) {
-    for (let sx = 0; sx < sectorsX; sx++) {
-      const local = new Uint8Array(sectorSize * sectorSize);
-      for (let y = 0; y < sectorSize; y++) {
-        const row = (sy * sectorSize + y) * size.width + sx * sectorSize;
-        local.set(costs.subarray(row, row + sectorSize), y * sectorSize);
-      }
-      const costField = new CostField(sectorSize);
-      costField.setCosts(local);
-      grid.addSector(new Sector(sectorId++, { x: sx, y: sy }, costField));
-    }
+function sectorCostField(costs: Uint8Array, mapWidth: number, sectorSize: number, position: Vector2s): CostField {
+  const local = new Uint8Array(sectorSize * sectorSize);
+  for (let y = 0; y < sectorSize; y++) {
+    const row = (position.y * sectorSize + y) * mapWidth + position.x * sectorSize;
+    local.set(costs.subarray(row, row + sectorSize), y * sectorSize);
   }
-
-  grid.initPortals();
-  grid.initPortalNodes();
-  return grid;
+  const costField = new CostField(sectorSize);
+  costField.setCosts(local);
+  return costField;
 }
 
 /**
