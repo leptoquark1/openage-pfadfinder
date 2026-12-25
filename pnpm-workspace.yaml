@@ -1,6 +1,14 @@
 packages:
   - 'packages/*'
   - 'apps/*'
+catalog:
+  '@arethetypeswrong/cli': 0.18.5
+  '@types/node': 26.6.11
+  '@vitest/coverage-v8': 5.1.2
+  publint: 0.3.25
+  typescript: 7.0.2
+  vite: 8.4.1
+  vitest: 5.1.2
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:

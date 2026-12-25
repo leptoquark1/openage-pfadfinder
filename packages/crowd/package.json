@@ -62,13 +62,13 @@
     "@leptoquark1/openage-pfadfinder": "^2.2.0"
   },
   "devDependencies": {
-    "@arethetypeswrong/cli": "0.18.5",
+    "@arethetypeswrong/cli": "catalog:",
     "@leptoquark1/openage-pfadfinder": "workspace:*",
-    "@types/node": "26.6.6",
-    "@vitest/coverage-v8": "5.1.1",
-    "publint": "0.3.25",
-    "typescript": "7.0.2",
-    "vite": "8.3.8",
-    "vitest": "5.1.1"
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
+    "publint": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }
