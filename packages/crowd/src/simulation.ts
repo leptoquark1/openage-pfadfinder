@@ -22,7 +22,8 @@ import type { VelocitySolver } from './solvers/types.js';
 import { HoldPosition } from './arrival/hold-position.js';
 import type { ArrivalAction, ArrivalBehavior } from './arrival/types.js';
 import { CellCenterTargets } from './targets/cell-center.js';
-import type { TargetAssigner, TargetRequest } from './targets/types.js';
+import { assignPendingTargets, reassignTargetsNear } from './targets/pending-targets.js';
+import type { TargetAssigner } from './targets/types.js';
 import type { PreferredVelocityModifier } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
 import { cellCost, integer, nonNegative, positive } from './options.js';
@@ -453,68 +454,8 @@ export class CrowdSimulation {
       touched = ids;
     }
     this.guidance.invalidate(touched, Invalidation.UNSAFE);
-    this.reassignTargetsNear(changes.filter(({ ne, se }, k) => this.nav.cost(ne, se) !== costsBefore[k]));
-  }
-
-  private reassignTargetsNear(changes: readonly CostChange[]): void {
-    const store = this.store;
-    store.compact();
-    const changedCells = new Set(changes.map(({ ne, se }) => ne + se * this.nav.width));
-    for (let i = 0; i < store.count; i++) {
-      if (store.goalSet[i] && !store.tgtPending[i] && this.isTargetNear(i, changedCells)) {
-        store.tgtPending[i] = 1;
-      }
-    }
-  }
-
-  private isTargetNear(i: number, cells: ReadonlySet<number>): boolean {
-    const ne = Math.floor(this.store.tgtX[i]!);
-    const se = Math.floor(this.store.tgtY[i]!);
-    for (let dSe = -1; dSe <= 1; dSe++) {
-      for (let dNe = -1; dNe <= 1; dNe++) {
-        if (cells.has(ne + dNe + (se + dSe) * this.nav.width)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
-  private assignPendingTargets(): void {
-    const store = this.store;
-    this.targets.prepare?.(this.ctx);
-    const batches: number[][] = [];
-    const batchByKey = new Map<string, number[]>();
-    for (let i = 0; i < store.count; i++) {
-      if (!store.tgtPending[i]) {
-        continue;
-      }
-      const key = `${store.grp[i]},${store.goalX[i]},${store.goalY[i]}`;
-      let batch = batchByKey.get(key);
-      if (!batch) {
-        batch = [];
-        batchByKey.set(key, batch);
-        batches.push(batch);
-      }
-      batch.push(i);
-    }
-    for (const agents of batches) {
-      const first = agents[0]!;
-      const request: TargetRequest = {
-        group: store.grp[first]!,
-        goalNe: store.goalX[first]!,
-        goalSe: store.goalY[first]!,
-        agents,
-        targetX: new Float64Array(agents.length),
-        targetY: new Float64Array(agents.length),
-      };
-      this.targets.assign(this.ctx, request);
-      agents.forEach((i, k) => {
-        store.tgtX[i] = request.targetX[k]!;
-        store.tgtY[i] = request.targetY[k]!;
-        store.tgtPending[i] = 0;
-      });
-    }
+    const changed = changes.filter(({ ne, se }, k) => this.nav.cost(ne, se) !== costsBefore[k]);
+    reassignTargetsNear(this.store, this.nav, changed);
   }
 
   /**
@@ -529,7 +470,7 @@ export class CrowdSimulation {
     const store = this.store;
     store.compact();
     this.ensureHash();
-    this.assignPendingTargets();
+    assignPendingTargets(store, this.targets, this.ctx);
     this.guidance.prepare(this.ctx);
     const unreachable = stateCode(AgentState.UNREACHABLE);
     for (let i = 0; i < store.count; i++) {
@@ -555,7 +496,7 @@ export class CrowdSimulation {
     const n = store.count;
     this.ensureScratch(n);
     this.ensureHash();
-    this.assignPendingTargets();
+    assignPendingTargets(store, this.targets, this.ctx);
     this.updateCongestion();
     this.guidance.prepare(this.ctx);
     for (const component of [...this.modifiers, this.solver, this.arrival]) {
