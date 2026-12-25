@@ -471,6 +471,7 @@ For applications that keep their map as one global cost array (`costs[ne + se * 
 ```typescript
 // Build a Grid (with sectors, portals and portal nodes initialized) from a global cost map.
 // size is in cells and must be a multiple of sectorSize (a positive integer) on both axes; throws otherwise.
+// Sector sizes above 16 can exceed the integrated cost limit on long detours over expensive terrain.
 buildGrid(costs: Uint8Array, size: Size2s, sectorSize: number, gridId?: GridId): Grid;
 
 // 4-connected flood fill over passable cells; mask with 1 per reachable cell,

@@ -826,6 +826,9 @@ Anyone using or extending the package should know these properties:
   state per portal.
 - **`Pathfinder` routes have LOS in the target sector only.** This matches `los_depth = 1` in openage.
 - **Any cell with a cost above `1` blocks line of sight**, including passable terrain.
+- **Integrated costs stop at 65534.** Where the cheapest way through one sector costs more, the flow field has no
+  direction and a reachable target can yield `NOT_FOUND`. Sectors of up to 16×16 cells never get there
+  (`16² × 254 = 65024`); larger ones only do on long detours over expensive terrain.
 - **Computation is synchronous.** Large updates and many first-time integrations run on the calling thread.
 
 Some public members are no longer used by the library code. Removing them would be a breaking change:
