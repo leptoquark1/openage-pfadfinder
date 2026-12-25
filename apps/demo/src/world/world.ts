@@ -1,20 +1,13 @@
-import {
-  COST_MIN,
-  FLOW_PATHABLE_MASK,
-  type FlowField,
-  type FlowRoute,
-  type Grid,
-  type SectorId,
-  type Waypoint,
-} from '@leptoquark1/openage-pfadfinder';
+import { COST_MIN, type FlowRoute, type Grid, type SectorId, type Waypoint } from '@leptoquark1/openage-pfadfinder';
 import type { Crowd, CrowdSettings, CrowdSettingsPatch } from './crowd.js';
 import type { DeterminismReport } from './determinism-check.js';
-import { CELL_SIZE, type CellRange, cellsIn, cellsUnderBox, type Point, SECTOR_SIZE } from './geometry.js';
+import { CELL_SIZE, type CellRange, cellsIn, cellsUnderBox, type Point } from './geometry.js';
 import { GridSync } from './grid-sync.js';
 import { MapLayers } from './map-layers.js';
 import { type Mob, MOB_RADIUS, MOB_SPEED_MAX, MOB_SPEED_MIN, MobMotion } from './mob-motion.js';
 import { type MovingObstacle, ObstacleSystem } from './obstacle-system.js';
 import { PerfMeter } from './perf.js';
+import { RouteOverlay } from './route-overlay.js';
 import { type SharedLayout, type SharedMob, type SharedSandbox, type SharedScene, sharedSandbox } from './share.js';
 import { type TerrainId, terrainById } from './terrain.js';
 
@@ -32,9 +25,6 @@ export interface WorldStats {
   readonly hasTarget: boolean;
 }
 
-/** Mob traces refreshed per planning tick, so a large crowd spreads over ticks. */
-const TRACES_PER_TICK = 12;
-
 export class World {
   private readonly layers = new MapLayers();
   protected target: Waypoint | null = null;
@@ -50,11 +40,6 @@ export class World {
   private pendingSandbox: SharedSandbox | null = null;
 
   private lastPlanMs = 0;
-  private traceCursor = 0;
-  /** Merged flow cells of the routes in use, rebuilt on demand for the overlay. */
-  private readonly flowOverlay: Map<SectorId, Uint8Array> = new Map();
-  private flowOverlayStale = true;
-
   /** Pulse phase for the target ring, advanced by `step()`. */
   private elapsedMs = 0;
 
@@ -68,6 +53,8 @@ export class World {
     perf: this.perf,
     rules: { goalOf: mob => this.goalFor(mob), onArrived: mob => this.onArrived(mob) },
   });
+
+  private readonly overlay = new RouteOverlay(this.layers, this.motion, this.perf, mob => this.goalFor(mob));
 
   protected get mobs(): readonly Mob[] {
     return this.motion.mobs;
@@ -111,52 +98,12 @@ export class World {
    * several routes cover a cell, the first one wins.
    */
   getFlowOverlay(): ReadonlyMap<SectorId, Uint8Array> {
-    if (this.flowOverlayStale) {
-      this.flowOverlayStale = false;
-      this.rebuildFlowOverlay();
-    }
-    return this.flowOverlay;
-  }
-
-  private rebuildFlowOverlay(): void {
-    this.flowOverlay.clear();
-    const merged = new Set<FlowField>();
-    for (const route of this.activeRoutes()) {
-      for (const { sector, flowField } of route.getSteps()) {
-        if (!merged.has(flowField)) {
-          merged.add(flowField);
-          this.mergeIntoFlowOverlay(sector.getId(), flowField.getCells());
-        }
-      }
-    }
-  }
-
-  private mergeIntoFlowOverlay(sectorId: SectorId, source: Uint8Array): void {
-    let cells = this.flowOverlay.get(sectorId);
-    if (!cells) {
-      cells = new Uint8Array(SECTOR_SIZE * SECTOR_SIZE);
-      this.flowOverlay.set(sectorId, cells);
-    }
-    for (let i = 0; i < cells.length; i++) {
-      if ((cells[i]! & FLOW_PATHABLE_MASK) === 0) {
-        cells[i] = source[i]!;
-      }
-    }
+    return this.overlay.flowCells();
   }
 
   /** The distinct routes the mobs currently follow. */
   getActiveRoutes(): readonly FlowRoute[] {
-    return [...this.activeRoutes()];
-  }
-
-  private activeRoutes(): Set<FlowRoute> {
-    const routes = new Set<FlowRoute>();
-    for (const mob of this.mobs) {
-      if (mob.route) {
-        routes.add(mob.route);
-      }
-    }
-    return routes;
+    return this.overlay.activeRoutes();
   }
 
   getElapsedMs(): number {
@@ -666,9 +613,8 @@ export class World {
     this.lastPlanMs = nowMs;
     this.syncGrid();
     this.motion.plan();
-    this.flowOverlayStale = true;
     this.updateGraphCounters();
-    this.traceBudget();
+    this.overlay.refresh();
   }
 
   private syncGrid(): void {
@@ -678,37 +624,6 @@ export class World {
     this.perf.begin('Grid');
     this.motion.syncGrid();
     this.perf.end('Grid');
-  }
-
-  private traceBudget(): void {
-    if (this.mobs.length === 0) {
-      this.perf.setCounter('Traces', 0);
-      return;
-    }
-    const staleFirst: Mob[] = [];
-    const rest: Mob[] = [];
-    for (const mob of this.mobs) {
-      (mob.traceVersion < this.motion.version ? staleFirst : rest).push(mob);
-    }
-    this.perf.begin('Traces');
-    let traced = 0;
-    for (const mob of staleFirst) {
-      if (traced >= TRACES_PER_TICK) {
-        break;
-      }
-      this.traceMob(mob);
-      traced++;
-    }
-    const roundRobin = Math.min(TRACES_PER_TICK - traced, rest.length);
-    for (let i = 0; i < roundRobin; i++) {
-      this.traceMob(rest[(this.traceCursor + i) % rest.length]!);
-    }
-    traced += roundRobin;
-    this.perf.end('Traces');
-    this.perf.setCounter('Traces', traced);
-    if (rest.length > 0) {
-      this.traceCursor = (this.traceCursor + roundRobin) % rest.length;
-    }
   }
 
   /** Size of the structures the planning tick works on, for the perf panel. */
@@ -723,62 +638,6 @@ export class World {
     this.perf.setCounter('Portals', portals / 2);
     this.perf.setCounter('Cells', this.layers.cols * this.layers.rows);
     this.perf.setCounter('Mobs', this.mobs.length);
-  }
-
-  /**
-   * Follow the mob's route from its cell to the target. The trace is the line
-   * drawn on the canvas; `blocked` means the library has no way to the target.
-   */
-  private traceMob(mob: Mob): void {
-    mob.traceVersion = this.motion.version;
-
-    const target = this.goalFor(mob);
-    const start = this.cellAt(mob.x, mob.y);
-    if (!target || !start) {
-      mob.trace = [];
-      mob.blocked = target !== null;
-      return;
-    }
-
-    const path = this.motion.pathOf(mob);
-    if (path !== undefined) {
-      mob.trace = path ? [start, ...path] : [start];
-      mob.blocked = this.motion.isUnreachable(mob);
-      return;
-    }
-    this.traceViaRoute(mob, start, target);
-  }
-
-  private traceViaRoute(mob: Mob, start: Waypoint, target: Waypoint): void {
-    const route = mob.route;
-    if (!route) {
-      const approach = this.motion.straightApproachOf(mob);
-      const leavesCell = approach && (approach.ne !== start.ne || approach.se !== start.se);
-      mob.trace = leavesCell ? [start, approach] : [start];
-      mob.blocked = this.motion.isUnreachable(mob);
-      return;
-    }
-    const walked = this.walkRouteTrace(route, start, target);
-    mob.trace = walked.trace;
-    mob.blocked = walked.reached ? false : this.motion.isUnreachable(mob);
-  }
-
-  private walkRouteTrace(route: FlowRoute, start: Waypoint, target: Waypoint): { trace: Waypoint[]; reached: boolean } {
-    const trace: Waypoint[] = [start];
-    let current = start;
-    const maxSteps = this.layers.cols * this.layers.rows;
-    for (let i = 0; i < maxSteps; i++) {
-      if (current.ne === target.ne && current.se === target.se) {
-        return { trace, reached: true };
-      }
-      const next = route.next(current.ne, current.se);
-      if (!next) {
-        break;
-      }
-      trace.push(next);
-      current = next;
-    }
-    return { trace, reached: false };
   }
 
   /** Nearest cell a mob in a blocked cell can walk to, by breadth-first search. */
