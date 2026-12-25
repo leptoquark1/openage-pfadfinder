@@ -25,7 +25,7 @@ import { CellCenterTargets } from './targets/cell-center.js';
 import type { TargetAssigner, TargetRequest } from './targets/types.js';
 import type { PreferredVelocityModifier } from './steering/types.js';
 import { type AgentId, type AgentParams, AgentState } from './types.js';
-import { integer, nonNegative, positive } from './options.js';
+import { cellCost, integer, nonNegative, positive } from './options.js';
 import { componentFingerprint, SnapshotError, SnapshotReader, SnapshotWriter } from './snapshot.js';
 import { nativeMath, strictMath } from './strict-math.js';
 import type { Vec2 } from './vec2.js';
@@ -420,10 +420,17 @@ export class CrowdSimulation {
    * model holds surcharges (it keeps base and surcharge apart). Routes
    * through sectors whose costs changed are replanned at once (changes to
    * the cost a cell already has are ignored); agents now inside a wall are
-   * pushed out on the next tick.
+   * pushed out on the next tick. Throws a `RangeError` before any change
+   * when a coordinate is not an integer or a cost is not an integer from 0
+   * to 255.
    */
   applyTerrain(changes: readonly CostChange[]): void {
     this.assertUsable();
+    for (const { ne, se, cost } of changes) {
+      integer('ne', ne);
+      integer('se', se);
+      cellCost('cost', cost);
+    }
     const costsBefore = changes.map(({ ne, se }) => this.nav.cost(ne, se));
     let touched: ReadonlySet<SectorId>;
     if (this.congestion?.applyTerrain) {

@@ -171,6 +171,24 @@ describe('DensityCostModel', () => {
     expect(field.getCost(6, 4)).toBe(COST_MIN);
   });
 
+  it('rejects invalid terrain changes before any of them applies', () => {
+    const model = new DensityCostModel();
+    const { world, sim } = bottlenecks(12, model);
+    const costs = () => world.grid.getSectors().map(sector => [...sector.getCostField().getCosts()]);
+    const before = costs();
+    for (const invalid of [
+      { ne: 6, se: 3, cost: 300 },
+      { ne: 6, se: 3, cost: -1 },
+      { ne: 6, se: 3, cost: 1.5 },
+      { ne: 6.5, se: 3, cost: 1 },
+      { ne: 6, se: Number.NaN, cost: 1 },
+    ]) {
+      expect(() => sim.applyTerrain([{ ne: 6, se: 3, cost: 10 }, invalid])).toThrow(RangeError);
+      expect(model.baseCostAt(6, 3)).toBe(COST_MIN);
+      expect(costs()).toEqual(before);
+    }
+  });
+
   it('takes over terrain changed behind its back and reports it unsafe', () => {
     const model = new DensityCostModel();
     const { world, sim } = bottlenecks(12, model);

@@ -512,7 +512,7 @@ A crowd on one grid of a pathfinder, advanced in fixed timesteps.
 | `getState` | `(id): AgentState` | |
 | `hasArrived` | `(id): boolean` | `ARRIVED`, or `YIELDING` with a goal. |
 | `forEachNeighbor` | `(id, radius, cb: (neighbor: AgentId, distance: number) => void): void` | Other agents within `radius`, ascending id; the callback may change the crowd. |
-| `applyTerrain` | `(changes: readonly CostChange[]): void` | Change terrain costs; use it instead of `Grid.updateCosts()` while congestion holds surcharges. Routes through changed sectors are replanned at once. |
+| `applyTerrain` | `(changes: readonly CostChange[]): void` | Change terrain costs; use it instead of `Grid.updateCosts()` while congestion holds surcharges. Routes through changed sectors are replanned at once. Throws a `RangeError` before any change when a coordinate is not an integer or a cost is not an integer from 0 to 255. |
 | `plan` | `(): void` | Plan routes for every agent with a goal without moving or advancing the tick. |
 | `step` | `(): void` | Advance by one `timestep`. |
 | `snapshot` | `(): Uint8Array` | Complete state; throws `SnapshotError` when the guidance or congestion model cannot save state. |
