@@ -23,6 +23,38 @@ export function stateCode(state: AgentState): number {
   return STATE_CODE[state];
 }
 
+type AgentValues = Float64Array<ArrayBuffer> | Int32Array<ArrayBuffer> | Uint8Array<ArrayBuffer>;
+type AgentField = {
+  [K in keyof AgentStore]: AgentStore[K] extends AgentValues ? K : never;
+}[keyof AgentStore];
+
+/** Every per-agent array except `alive`, in the order of the snapshot; a missing one is a type error. */
+const SAVED_FIELD_NAMES: Readonly<Record<Exclude<AgentField, 'alive'>, true>> = {
+  ids: true,
+  px: true,
+  py: true,
+  pvx: true,
+  pvy: true,
+  rad: true,
+  speed: true,
+  accel: true,
+  grp: true,
+  goalX: true,
+  goalY: true,
+  goalSet: true,
+  stateCode: true,
+  refX: true,
+  refY: true,
+  stall: true,
+  tgtX: true,
+  tgtY: true,
+  tgtPending: true,
+  homeXs: true,
+  homeYs: true,
+};
+const SAVED_FIELDS = Object.keys(SAVED_FIELD_NAMES) as (keyof typeof SAVED_FIELD_NAMES)[];
+const AGENT_FIELDS: readonly AgentField[] = [...SAVED_FIELDS, 'alive'];
+
 export class AgentStore implements AgentView {
   count = 0;
   ids = new Float64Array(16);
@@ -99,40 +131,21 @@ export class AgentStore implements AgentView {
     if (this.dead === 0) {
       return;
     }
-    let w = 0;
-    for (let r = 0; r < this.count; r++) {
-      if (!this.alive[r]) {
-        continue;
+    const kept: number[] = [];
+    for (let i = 0; i < this.count; i++) {
+      if (this.alive[i]) {
+        kept.push(i);
       }
-      if (w !== r) {
-        this.ids[w] = this.ids[r]!;
-        this.px[w] = this.px[r]!;
-        this.py[w] = this.py[r]!;
-        this.pvx[w] = this.pvx[r]!;
-        this.pvy[w] = this.pvy[r]!;
-        this.rad[w] = this.rad[r]!;
-        this.speed[w] = this.speed[r]!;
-        this.accel[w] = this.accel[r]!;
-        this.grp[w] = this.grp[r]!;
-        this.goalX[w] = this.goalX[r]!;
-        this.goalY[w] = this.goalY[r]!;
-        this.goalSet[w] = this.goalSet[r]!;
-        this.stateCode[w] = this.stateCode[r]!;
-        this.alive[w] = 1;
-        this.refX[w] = this.refX[r]!;
-        this.refY[w] = this.refY[r]!;
-        this.stall[w] = this.stall[r]!;
-        this.tgtX[w] = this.tgtX[r]!;
-        this.tgtY[w] = this.tgtY[r]!;
-        this.tgtPending[w] = this.tgtPending[r]!;
-        this.homeXs[w] = this.homeXs[r]!;
-        this.homeYs[w] = this.homeYs[r]!;
-        this.indexById.set(this.ids[w]!, w);
-      }
-      w++;
     }
-    this.count = w;
+    for (const field of AGENT_FIELDS) {
+      const values = this[field];
+      for (let i = 0; i < kept.length; i++) {
+        values[i] = values[kept[i]!]!;
+      }
+    }
+    this.count = kept.length;
     this.dead = 0;
+    this.indexAgents();
   }
 
   clear(): void {
@@ -232,21 +245,14 @@ export class AgentStore implements AgentView {
     writer.number(n);
     writer.number(this.nextId);
     writer.number(this.maxRadius);
-    for (const values of [this.ids, this.px, this.py, this.pvx, this.pvy, this.rad, this.speed, this.accel, this.grp]) {
-      writer.numbers(values.subarray(0, n));
+    for (const field of SAVED_FIELDS) {
+      const values = this[field].subarray(0, n);
+      if (values instanceof Uint8Array) {
+        writer.byteArray(values);
+      } else {
+        writer.numbers(values);
+      }
     }
-    writer.numbers(this.goalX.subarray(0, n));
-    writer.numbers(this.goalY.subarray(0, n));
-    writer.byteArray(this.goalSet.subarray(0, n));
-    writer.byteArray(this.stateCode.subarray(0, n));
-    writer.numbers(this.refX.subarray(0, n));
-    writer.numbers(this.refY.subarray(0, n));
-    writer.numbers(this.stall.subarray(0, n));
-    writer.numbers(this.tgtX.subarray(0, n));
-    writer.numbers(this.tgtY.subarray(0, n));
-    writer.byteArray(this.tgtPending.subarray(0, n));
-    writer.numbers(this.homeXs.subarray(0, n));
-    writer.numbers(this.homeYs.subarray(0, n));
   }
 
   loadState(reader: SnapshotReader): void {
@@ -258,66 +264,32 @@ export class AgentStore implements AgentView {
     this.count = n;
     this.nextId = reader.number();
     this.maxRadius = reader.number();
-    for (const values of [this.ids, this.px, this.py, this.pvx, this.pvy, this.rad, this.speed, this.accel, this.grp]) {
-      values.set(readExactly(reader.numbers(), n));
+    for (const field of SAVED_FIELDS) {
+      const values = this[field];
+      values.set(readExactly(values instanceof Uint8Array ? reader.byteArray() : reader.numbers(), n));
     }
-    this.goalX.set(readExactly(reader.numbers(), n));
-    this.goalY.set(readExactly(reader.numbers(), n));
-    this.goalSet.set(readExactly(reader.byteArray(), n));
-    this.stateCode.set(readExactly(reader.byteArray(), n));
-    this.refX.set(readExactly(reader.numbers(), n));
-    this.refY.set(readExactly(reader.numbers(), n));
-    this.stall.set(readExactly(reader.numbers(), n));
-    this.tgtX.set(readExactly(reader.numbers(), n));
-    this.tgtY.set(readExactly(reader.numbers(), n));
-    this.tgtPending.set(readExactly(reader.byteArray(), n));
-    this.homeXs.set(readExactly(reader.numbers(), n));
-    this.homeYs.set(readExactly(reader.numbers(), n));
     this.alive.fill(1, 0, n);
-    for (let i = 0; i < n; i++) {
+    this.indexAgents();
+  }
+
+  private indexAgents(): void {
+    for (let i = 0; i < this.count; i++) {
       this.indexById.set(this.ids[i]!, i);
     }
   }
 
   private grow(capacity: number): void {
-    const f64 = (a: Float64Array) => {
-      const b = new Float64Array(capacity);
-      b.set(a);
-      return b;
-    };
-    const i32 = (a: Int32Array) => {
-      const b = new Int32Array(capacity);
-      b.set(a);
-      return b;
-    };
-    const u8 = (a: Uint8Array) => {
-      const b = new Uint8Array(capacity);
-      b.set(a);
-      return b;
-    };
-    this.ids = f64(this.ids);
-    this.px = f64(this.px);
-    this.py = f64(this.py);
-    this.pvx = f64(this.pvx);
-    this.pvy = f64(this.pvy);
-    this.rad = f64(this.rad);
-    this.speed = f64(this.speed);
-    this.accel = f64(this.accel);
-    this.grp = f64(this.grp);
-    this.goalX = i32(this.goalX);
-    this.goalY = i32(this.goalY);
-    this.goalSet = u8(this.goalSet);
-    this.stateCode = u8(this.stateCode);
-    this.alive = u8(this.alive);
-    this.refX = f64(this.refX);
-    this.refY = f64(this.refY);
-    this.stall = f64(this.stall);
-    this.tgtX = f64(this.tgtX);
-    this.tgtY = f64(this.tgtY);
-    this.tgtPending = u8(this.tgtPending);
-    this.homeXs = f64(this.homeXs);
-    this.homeYs = f64(this.homeYs);
+    for (const field of AGENT_FIELDS) {
+      Object.assign(this, { [field]: grown(this[field], capacity) });
+    }
   }
+}
+
+function grown(values: AgentValues, capacity: number): AgentValues {
+  const ArrayType = values.constructor as new (length: number) => AgentValues;
+  const larger = new ArrayType(capacity);
+  larger.set(values);
+  return larger;
 }
 
 function readExactly<T extends ArrayLike<number>>(values: T, length: number): T {
