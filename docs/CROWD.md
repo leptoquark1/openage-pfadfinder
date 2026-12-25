@@ -166,9 +166,9 @@ new CrowdSimulation(pathfinder, 0, { timestep: 1 / 20, ...crowdPresets.orca(), n
 `DensityCostModel` writes `base + surcharge` into the sectors' cost fields, one version bump per sector and write. Impassable cells are never touched and a passable cell never becomes impassable, so no portal rebuild is needed; the pathfinder drops its cached fields of that sector and the next routes steer around the crowd.
 
 - **Ownership contract.** The model keeps the base costs of every sector it wrote to. While it is active, change terrain through `CrowdSimulation.applyTerrain()`, not `Grid.updateCosts()`. Safety net: a cost field changed behind its back is re-based (every cell that differs from `base + surcharge` becomes its new base) and reported `UNSAFE`, so `dispose()` never restores outdated terrain.
-- **Limitation.** The portal graph's costs are geometric (portal distances), so congestion changes *how* a route crosses a sector, not *which* sectors it passes. Two bottlenecks in one sector: the crowd spreads over both. Two bottlenecks in different sectors: it does not.
+- **Limitation.** By default, the portal graph's costs are geometric (portal distances), so congestion changes *how* a route crosses a sector, not *which* sectors it passes. Two bottlenecks in one sector: the crowd spreads over both. Two bottlenecks in different sectors: it does not. On a grid with [`portalCosts: 'terrain'`](API.md#portal-costs), new routes also avoid jammed sectors. The model refreshes the portal costs of a sector with every write; a custom `CongestionModel` calls `Grid.refreshPortalCosts()` itself.
 - **Line of sight.** The pathfinder treats every cell costing more than `COST_MIN` as an obstacle for line of sight. In a surcharged area routes therefore follow the flow cell by cell instead of heading straight for the goal (the guidance's `lookahead` still smooths the path).
-- **Feedback loop.** Jam → detour → jam elsewhere can oscillate. Smoothing, asymmetric hysteresis, the change cap and the dwell time dampen it; they do not rule it out. The limitation above also confines it to alternatives within a sector.
+- **Feedback loop.** Jam → detour → jam elsewhere can oscillate. Smoothing, asymmetric hysteresis, the change cap and the dwell time dampen it; they do not rule it out. With distance costs, the limitation above also confines it to alternatives within a sector.
 
 ### Stale and unsafe routes
 
@@ -204,8 +204,8 @@ const copy = CrowdSimulation.restore(pathfinder, gridId, { timestep: 1 / 20, con
 - **Contents**: Agents with ids, goals, targets, pending target assignments, homes, states and progress tracking, plus the tick and the neighbor grid layout. Routes are saved with their flow fields, budgets and invalidations, and congestion with its density field and surcharges.
 - **Why not `addAgent()`**: A copy rebuilt from positions and velocities loses this state and diverges. Agents get other ids, `ARRIVED` and `STUCK` start over, and stale routes are planned again on today's costs.
 - **Numbers**: Values are written as little-endian float64, so every bit survives, including `-0`.
-- **Restore target**: Pass the same options with fresh component instances, and a pathfinder with the same terrain. The congestion model writes its surcharges back onto the grid.
-- **Mismatches**: Other options, another map size or other terrain throw a `SnapshotError` instead of diverging silently.
+- **Restore target**: Pass the same options with fresh component instances, and a pathfinder with the same terrain and the same `portalCosts`. The congestion model writes its surcharges back onto the grid.
+- **Mismatches**: Other options, another map size, other terrain or other `portalCosts` throw a `SnapshotError` instead of diverging silently.
 - **Lockstep**: Together with `math: 'strict'`, a snapshot continues bit-identically on another JavaScript engine or in another process.
 - **Custom components**: Guidance providers and congestion models need `saveState(writer)` and `loadState(reader)` for snapshots; without them `snapshot()` throws. Modifiers, solvers and forces with state of their own implement the same pair. Every component is compared by its `kind` and, when it exposes an `options` getter, by its options. Without a `kind`, the class name counts, which minifiers change; set `readonly kind = 'my-guidance'` so that snapshots work across builds. A subclass of a built-in component inherits its `kind`; give it one of its own when it behaves differently.
 

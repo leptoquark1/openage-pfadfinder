@@ -653,7 +653,7 @@ export class CrowdSimulation {
       simulation.loadSnapshot(snapshot);
     } catch (error) {
       simulation.dispose();
-      restoreSectorCosts(sectorCostsBeforeRestore);
+      restoreSectorCosts(simulation.grid, sectorCostsBeforeRestore);
       throw error;
     }
     return simulation;
@@ -662,7 +662,7 @@ export class CrowdSimulation {
   private captureSectorCosts(): SectorCosts[] {
     return this.grid.getSectors().map(sector => {
       const costField = sector.getCostField();
-      return { costField, version: costField.getVersion(), costs: costField.getCosts().slice() };
+      return { id: sector.getId(), costField, version: costField.getVersion(), costs: costField.getCosts().slice() };
     });
   }
 
@@ -714,6 +714,7 @@ export class CrowdSimulation {
       arrival: componentFingerprint(this.arrival),
       overlap: componentFingerprint(this.overlap),
       congestion: componentFingerprint(this.congestion),
+      portalCosts: this.grid.getPortalCosts() === 'terrain' ? 'terrain' : undefined,
     });
   }
 
@@ -943,15 +944,17 @@ const YIELDING_CODE = stateCode(AgentState.YIELDING);
 const FLOAT64_BITS = new DataView(new ArrayBuffer(8));
 
 interface SectorCosts {
+  readonly id: SectorId;
   readonly costField: CostField;
   readonly version: number;
   readonly costs: Uint8Array;
 }
 
-function restoreSectorCosts(sectorCosts: readonly SectorCosts[]): void {
-  for (const { costField, version, costs } of sectorCosts) {
+function restoreSectorCosts(grid: Grid, sectorCosts: readonly SectorCosts[]): void {
+  for (const { id, costField, version, costs } of sectorCosts) {
     if (costField.getVersion() !== version) {
       costField.setCosts(costs);
+      grid.refreshPortalCosts([id]);
     }
   }
 }

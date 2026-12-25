@@ -48,9 +48,10 @@ interface SectorState {
  *
  * Impassable cells are never touched and a passable cell never becomes
  * impassable, so no portal rebuild is needed: the pathfinder's cache for
- * the sector is dropped and the flow fields steer around the crowd. The
- * portal graph's costs are geometric, so the surcharge does not change
- * which sectors a route passes, only how it crosses them.
+ * the sector is dropped and the flow fields steer around the crowd. On a
+ * grid with `portalCosts: 'terrain'` the surcharge also changes which
+ * sectors a route passes; with the default distance costs it only changes
+ * how a route crosses them.
  *
  * **Ownership:** the model keeps the base costs of every sector it wrote
  * to. While it is active, change terrain through
@@ -278,7 +279,7 @@ export class DensityCostModel implements CongestionModel {
     for (const state of this.sectors.values()) {
       this.rebase(state);
       if (hasSurcharge(state)) {
-        state.sector.getCostField().setCosts(state.base);
+        this.writeCosts(state.sector, state.base);
       }
     }
     this.sectors.clear();
@@ -314,7 +315,10 @@ export class DensityCostModel implements CongestionModel {
       if (base.some((cost, c) => (cost === COST_IMPASSABLE) !== (current[c] === COST_IMPASSABLE))) {
         throw new SnapshotError(`walls of sector ${id} differ from the snapshot`);
       }
-      costField.setCosts(base.map((cost, c) => compose(cost, surcharge[c]!)));
+      this.writeCosts(
+        sector,
+        base.map((cost, c) => compose(cost, surcharge[c]!)),
+      );
       this.sectors.set(id!, {
         sector,
         base,
@@ -366,10 +370,14 @@ export class DensityCostModel implements CongestionModel {
     if (!changed) {
       return false;
     }
-    const costField = state.sector.getCostField();
-    costField.setCosts(next);
-    state.written = costField.getVersion();
+    this.writeCosts(state.sector, next);
+    state.written = state.sector.getCostField().getVersion();
     return true;
+  }
+
+  private writeCosts(sector: Sector, costs: Uint8Array): void {
+    sector.getCostField().setCosts(costs);
+    this.grid!.refreshPortalCosts([sector.getId()]);
   }
 
   private nextSurcharge(current: number, density: number): number {

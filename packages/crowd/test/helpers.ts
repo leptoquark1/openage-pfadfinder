@@ -1,4 +1,11 @@
-import { buildGrid, COST_IMPASSABLE, COST_MIN, type Grid, Pathfinder } from '@leptoquark1/openage-pfadfinder';
+import {
+  buildGrid,
+  COST_IMPASSABLE,
+  COST_MIN,
+  type Grid,
+  type GridOptions,
+  Pathfinder,
+} from '@leptoquark1/openage-pfadfinder';
 import { AgentStore } from '../src/agents.ts';
 import type { CrowdContext } from '../src/context.ts';
 import { type CrowdOptions, CrowdSimulation } from '../src/simulation.ts';
@@ -13,7 +20,7 @@ export interface World {
   readonly pathfinder: Pathfinder;
 }
 
-export function worldFromRows(rows: readonly string[], sectorSize = 8): World {
+export function worldFromRows(rows: readonly string[], sectorSize = 8, options: GridOptions = {}): World {
   const width = Math.ceil(Math.max(...rows.map(r => r.length)) / sectorSize) * sectorSize;
   const height = Math.ceil(rows.length / sectorSize) * sectorSize;
   const costs = new Uint8Array(width * height).fill(COST_MIN);
@@ -24,15 +31,21 @@ export function worldFromRows(rows: readonly string[], sectorSize = 8): World {
       }
     }
   });
-  return worldFromCosts(costs, width, height, sectorSize);
+  return worldFromCosts(costs, width, height, sectorSize, options);
 }
 
 export function openWorld(width: number, height: number, sectorSize = 8): World {
   return worldFromCosts(new Uint8Array(width * height).fill(COST_MIN), width, height, sectorSize);
 }
 
-export function worldFromCosts(costs: Uint8Array, width: number, height: number, sectorSize = 8): World {
-  const grid = buildGrid(costs, { width, height }, sectorSize);
+export function worldFromCosts(
+  costs: Uint8Array,
+  width: number,
+  height: number,
+  sectorSize = 8,
+  options: GridOptions = {},
+): World {
+  const grid = buildGrid(costs, { width, height }, sectorSize, 0, options);
   const pathfinder = new Pathfinder();
   pathfinder.addGrid(grid);
   return { costs, width, height, grid, pathfinder };

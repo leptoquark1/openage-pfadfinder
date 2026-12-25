@@ -988,7 +988,7 @@ and sources are in the [crowd documentation](CROWD.md).
 | Map view | `navigation.ts` | `Grid.getSector()`, live `CostField.getCosts()` arrays |
 | Local steering | `steering/*`, `solvers/*`, `collision/*` | — |
 | Targets and arrival | `targets/*`, `arrival/*` | — |
-| Congestion | `congestion/*` | `CostField.setCosts()`, `Grid.updateCosts()` |
+| Congestion | `congestion/*` | `CostField.setCosts()`, `Grid.updateCosts()`, `Grid.refreshPortalCosts()` |
 
 How it relies on the core's contracts:
 
@@ -998,8 +998,8 @@ How it relies on the core's contracts:
 - **Stale routes stay intact.** A dropped cache entry is released, never reset or reused, so a `FlowRoute` planned before
   a change still holds valid (old) fields. The plugin keeps following such routes while only costs changed (`STALE`)
   and replans at once when passability may have changed (`UNSAFE`), told apart by cost field versions.
-- **Known limits carry over** (section 9): congestion cannot change portal selection, and surcharged cells (cost above
-  `COST_MIN`) block line of sight, so string-pulling stops in a jam.
+- **Known limits carry over** (section 9): congestion changes portal selection only with `portalCosts: 'terrain'`, and
+  surcharged cells (cost above `COST_MIN`) block line of sight, so string-pulling stops in a jam.
 
 Strategies differ along three independent axes, each behind one interface; a preset (`crowdPresets`) combines one
 implementation per axis:
