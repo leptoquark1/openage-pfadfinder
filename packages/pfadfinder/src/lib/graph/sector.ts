@@ -151,26 +151,10 @@ export class Sector {
    * Must be called after all sectors and portals are initialized.
    */
   connectExits(portalCosts: PortalCosts = 'distance'): void {
-    const size = this.costField.getSize();
-    const areas = this.getAreas();
     const portals = this.portals.slice();
     const count = portals.length;
 
-    // The areas each portal's passable entry cells on this side lie in
-    const portalAreas = portals.map(portal => {
-      const entryStart = portal.getEntryStart(this.id);
-      const entryEnd = portal.getEntryEnd(this.id);
-      const found = new Set<number>();
-      for (let y = entryStart.se; y <= entryEnd.se; y++) {
-        for (let x = entryStart.ne; x <= entryEnd.ne; x++) {
-          const area = areas[xyToIndex(x, y, size)]!;
-          if (area !== 0) {
-            found.add(area);
-          }
-        }
-      }
-      return found;
-    });
+    const portalAreas = portals.map(portal => this.entryAreas(portal));
     const centers = portals.map(portal => portal.getEntryCenter(this.id));
 
     const { maxCost, costsFrom } = portalCosts === 'terrain' ? this.terrainCosts() : this.distanceCosts();
@@ -189,6 +173,23 @@ export class Sector {
       }
       portals[i]!.setExitRow(this.id, table, i);
     }
+  }
+
+  private entryAreas(portal: Portal): Set<number> {
+    const size = this.costField.getSize();
+    const areas = this.getAreas();
+    const entryStart = portal.getEntryStart(this.id);
+    const entryEnd = portal.getEntryEnd(this.id);
+    const found = new Set<number>();
+    for (let y = entryStart.se; y <= entryEnd.se; y++) {
+      for (let x = entryStart.ne; x <= entryEnd.ne; x++) {
+        const area = areas[xyToIndex(x, y, size)]!;
+        if (area !== 0) {
+          found.add(area);
+        }
+      }
+    }
+    return found;
   }
 
   private distanceCosts(): CenterCosts {

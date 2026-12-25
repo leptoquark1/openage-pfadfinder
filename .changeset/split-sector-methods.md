@@ -1,4 +1,4 @@
 ---
 ---
 
-Split the portal scan and area labeling of `Sector` into smaller helpers; behavior stays the same.
+Split the portal scan, area labeling and exit connection of `Sector` into smaller helpers; behavior stays the same.
