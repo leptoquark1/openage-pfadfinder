@@ -71,7 +71,7 @@ jobs:
           # Docs never trigger a verify step.
           DOCS_ONLY_RE='(\.md$|^docs/|^LICENSE$)'
           # Workspace-wide inputs (dependencies, toolchain, this workflow): verify everything.
-          SHARED_RE='^(package\.json|pnpm-[^/]+\.yaml|biome\.json|\.nvmrc|\.npmrc|\.github/workflows/ci\.yml)$'
+          SHARED_RE='^(package\.json|pnpm-[^/]+\.yaml|tsconfig\.base\.json|vitest\.shared\.ts|biome\.json|\.nvmrc|\.npmrc|\.github/workflows/ci\.yml)$'
           # Library sources, tests, scripts and configs.
           LIB_RE='^packages/'
           # Apps (the demo bundles the library, so library changes rebuild it too).

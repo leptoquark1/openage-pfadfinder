@@ -8,6 +8,7 @@ on:
       - "apps/**"
       - "package.json"
       - "pnpm-*.yaml"
+      - "tsconfig.base.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 

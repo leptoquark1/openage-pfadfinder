@@ -118,7 +118,7 @@ const resolveRef = (ref: string): string | undefined => {
 };
 
 /**
- * Exports this package at a commit into a temp dir and builds it there with
+ * Exports the repo at a commit into a temp dir and builds this package there with
  * this checkout's TypeScript. Only committed files count, local changes don't.
  */
 const buildRef = (ref: string, commit: string): { dir: string; label: string } => {
@@ -130,19 +130,20 @@ const buildRef = (ref: string, commit: string): { dir: string; label: string } =
   }
 
   try {
-    // The package dir in the repo, e.g. "packages/pfadfinder/"; its tree is archived at the root.
+    // The package dir in the repo, e.g. "packages/pfadfinder/".
     const prefix = exec('git', ['rev-parse', '--show-prefix']).trim();
-    const pkg = join(tmp, 'package');
-    mkdirSync(pkg);
-    // From a subdir, git archive would limit even a tree to that subdir.
+    const repo = join(tmp, 'repo');
+    const pkg = join(repo, prefix);
+    mkdirSync(repo);
+    // From a subdir, git archive would limit the export to that subdir.
     const root = exec('git', ['rev-parse', '--show-toplevel']).trim();
     try {
       exec('git', ['cat-file', '-e', `${commit}:${prefix}tsconfig.build.json`], root);
     } catch {
       return fail(`Then ref "${ref}" has no buildable package at ${prefix}, try its npm version instead`);
     }
-    exec('git', ['archive', '--format=tar', '-o', join(tmp, 'src.tar'), `${commit}:${prefix}`], root);
-    exec('tar', ['-xf', join(tmp, 'src.tar'), '-C', pkg]);
+    exec('git', ['archive', '--format=tar', '-o', join(tmp, 'src.tar'), commit], root);
+    exec('tar', ['-xf', join(tmp, 'src.tar'), '-C', repo]);
     exec('pnpm', ['exec', 'tsc', '-p', join(pkg, 'tsconfig.build.json')]);
     return { dir: join(pkg, 'dist'), label };
   } catch (error) {

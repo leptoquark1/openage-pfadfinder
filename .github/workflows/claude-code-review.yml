@@ -20,6 +20,8 @@ on:
       - '.github/**'
       - 'package.json'
       - 'pnpm-*.yaml'
+      - 'tsconfig.base.json'
+      - 'vitest.shared.ts'
       - 'biome.json'
       - '.nvmrc'
       - '.npmrc'
