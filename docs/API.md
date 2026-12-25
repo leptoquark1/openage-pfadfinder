@@ -253,7 +253,7 @@ getExitRangeKey(sectorId): CacheKey  // key of the portal's cells in the sector 
 
 ### `CostField`
 
-Per-cell movement cost for one square sector (edge length `size`). Values are `0..255`; only `COST_IMPASSABLE` (255) blocks movement, and a cost of 0 is passable (it simply adds nothing to the integrated cost).
+Per-cell movement cost for one square sector (edge length `size`). Values are `0..255`; only `COST_IMPASSABLE` (255) blocks movement, and a cost of 0 is passable and counts as `COST_MIN` (1) in the integrated cost.
 
 | Member | Description |
 | ------ | ----------- |

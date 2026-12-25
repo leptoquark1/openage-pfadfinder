@@ -234,7 +234,7 @@ export class IntegrationField {
 
   private setBlockedCost(idx: number, waveCost: number, cellCost: number): void {
     // Clamp: see updateNeighbor for the overflow rationale.
-    this.costs[idx] = Math.min(waveCost - 1 + cellCost, INTEGRATED_COST_UNREACHABLE - 1);
+    this.costs[idx] = Math.min(waveCost - 1 + Math.max(cellCost, COST_MIN), INTEGRATED_COST_UNREACHABLE - 1);
   }
 
   private castShadows(costField: CostField, target: TileDelta, blockerIdx: number, wavefrontBlocked: number[]): void {
@@ -358,7 +358,7 @@ export class IntegrationField {
     // for "not yet integrated" and must never appear as a real cost. A
     // wrapped Uint16 would otherwise make cells past the wrap look closer
     // than they are and corrupt the flow field.
-    const cost = Math.min(integratedCost + cellCost, INTEGRATED_COST_UNREACHABLE - 1);
+    const cost = Math.min(integratedCost + Math.max(cellCost, COST_MIN), INTEGRATED_COST_UNREACHABLE - 1);
     if (cost < this.costs[idx]!) {
       this.costs[idx] = cost;
       wave.push(idx);
@@ -401,5 +401,5 @@ function findLosCorners(costField: CostField, target: TileDelta, blocker: TileDe
 
 function hasMinCost(costField: CostField, x: number, y: number): boolean {
   const size = costField.getSize();
-  return x >= 0 && y >= 0 && x < size && y < size && costField.getCost(x, y) === COST_MIN;
+  return x >= 0 && y >= 0 && x < size && y < size && costField.getCost(x, y) <= COST_MIN;
 }

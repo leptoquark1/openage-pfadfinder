@@ -378,7 +378,7 @@ All fields are flat typed arrays with `size × size` entries.
 
 | Field              | Storage       | Value range                                                         |
 | ------------------ | ------------- | ------------------------------------------------------------------- |
-| `CostField`        | `Uint8Array`  | `1` default, up to `254` expensive, `255` impassable. `0` passable. |
+| `CostField`        | `Uint8Array`  | `1` default, up to `254` expensive, `255` impassable. `0` counts as `1`. |
 | `IntegrationField` | `Uint16Array` | `0` to `65534`, clamped there. `65535` means "not reached".         |
 | `IntegrationField` | `Uint8Array`  | Flags per cell                                                      |
 | `FlowField`        | `Uint8Array`  | 4 bits direction and 4 bits flags                                   |
