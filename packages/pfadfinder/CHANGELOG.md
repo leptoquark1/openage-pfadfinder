@@ -1,5 +1,27 @@
 # @leptoquark1/openage-pfadfinder
 
+## 2.3.0
+
+### Minor Changes
+
+- 3f913e5: New grid option `portalCosts: 'terrain'` for `new Grid()` and `buildGrid()`: routes choose their sectors by the terrain cost between portals instead of the distance, so they avoid expensive sectors. The default `'distance'` keeps today's routes. With `firstLegCosts: 'distance'`, a `PathRequest` counts the way to the first portal as distance.
+  
+  `Grid.refreshPortalCosts()` updates these costs after a cost field was written directly. `Grid.getPortalCosts()` returns the option.
+- 5a72020: Invalid input throws a `RangeError` instead of giving wrong results:
+  
+  - `Grid.updateCosts()` rejects costs that are not integers from 0 to 255 and coordinates that are not integers, before it changes any cell. A cost of 300 used to be stored as 44.
+  - `Pathfinder.getPath()` and `getFlowRoute()` reject fractional coordinates, which used to give no route. Convert positions with `Math.floor()` first.
+  - `buildGrid()` rejects sector sizes that are not positive integers.
+  - `new Grid()` and `addSector()` reject sectors that do not come row by row.
+  
+  Sectors with ids of their own (not `x + y * width`) now get the same routes as numbered ones: `getSectorPosition()` and the portal search use the position of the sector instead of deriving it from the id.
+
+### Patch Changes
+
+- 0a31ef3: Mark public members the library does not use as `@deprecated`: the search fields and `generateBacktrace()` of `PortalNode`, `FlowField.constructorFromIntegration()`, both `resetDynamicFlags()`, the per-field accessors of `FieldCache`, `makeCacheKey()`, and the exports `BinaryHeap` and `bresenhamLine`. Version 3.0 removes them.
+- 3f78d25: The package no longer contains source maps. They referred to TypeScript sources that were never part of the package, and they made up 40 to 45 % of its unpacked size.
+- c398233: Cells with a cost of `0` count as `COST_MIN` for integrated costs and line of sight. Neighboring zero-cost cells used to get equal integrated costs, so `FlowRoute.next()` could alternate between two cells forever and `getPath()` returned `NOT_FOUND` for reachable targets. Routes on maps without zero-cost cells stay the same.
+
 ## 2.2.0
 
 ### Minor Changes
