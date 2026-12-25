@@ -24,31 +24,37 @@ export function sliceSector(costs: Uint8Array, x: number, y: number): Uint8Array
 }
 
 export function floodRanks(areas: Uint16Array | Int32Array): { ranks: Int16Array; max: number; count: number } {
-  const size = SECTOR_SIZE;
-  const ranks = new Int16Array(size * size).fill(-1);
+  const ranks = new Int16Array(SECTOR_SIZE * SECTOR_SIZE).fill(-1);
   let max = 0;
   let count = 0;
   for (let seed = 0; seed < ranks.length; seed++) {
-    if (areas[seed] === 0 || ranks[seed]! >= 0) {
-      continue;
-    }
-    count++;
-    ranks[seed] = 0;
-    const queue = [seed];
-    for (let head = 0; head < queue.length; head++) {
-      const idx = queue[head]!;
-      const x = idx % size;
-      const around = [idx - size, x > 0 ? idx - 1 : -1, idx + size, x < size - 1 ? idx + 1 : -1];
-      for (const next of around) {
-        if (next >= 0 && next < ranks.length && areas[next] === areas[idx] && ranks[next]! < 0) {
-          ranks[next] = ranks[idx]! + 1;
-          max = Math.max(max, ranks[next]!);
-          queue.push(next);
-        }
-      }
+    if (areas[seed] !== 0 && ranks[seed]! < 0) {
+      count++;
+      max = Math.max(max, rankAreaFrom(seed, areas, ranks));
     }
   }
   return { ranks, max, count };
+}
+
+function rankAreaFrom(seed: number, areas: Uint16Array | Int32Array, ranks: Int16Array): number {
+  ranks[seed] = 0;
+  const queue = [seed];
+  for (const idx of queue) {
+    for (const next of neighborsInSector(idx)) {
+      if (areas[next] === areas[seed] && ranks[next]! < 0) {
+        ranks[next] = ranks[idx]! + 1;
+        queue.push(next);
+      }
+    }
+  }
+  const farthest = queue.at(-1)!;
+  return ranks[farthest]!;
+}
+
+function neighborsInSector(idx: number): number[] {
+  const x = idx % SECTOR_SIZE;
+  const around = [idx - SECTOR_SIZE, x > 0 ? idx - 1 : -1, idx + SECTOR_SIZE, x < SECTOR_SIZE - 1 ? idx + 1 : -1];
+  return around.filter(next => next >= 0 && next < SECTOR_SIZE * SECTOR_SIZE);
 }
 
 export function portalView(grid: Grid, portal: Portal): PortalView {
