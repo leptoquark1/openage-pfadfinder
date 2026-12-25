@@ -17,7 +17,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/leptoquark1/openage-pfadfinder.git"
+    "url": "git+https://github.com/leptoquark1/openage-pfadfinder.git",
+    "directory": "packages/pfadfinder"
   },
   "license": "GPL-3.0-or-later",
   "author": "David Fecke (leptoquark1)",
